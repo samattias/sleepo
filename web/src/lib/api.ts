@@ -122,6 +122,12 @@ export type RewriteCtx = { kind: 'email' | 'chat'; item_id?: number | null; ids?
 export type LiveNote = { id: string; title: string; meeting_at: string; url: string }
 export type LiveState = { event: { id: string; subject: string; attendees: string[]; start: string | null; end: string | null } | null; note: LiveNote | null; notes: LiveNote[]
   turns: { who: string; text: string }[]; chars: number; fetched: string | null; grew: string | null; signed_in: boolean; error: string }
+// the conversation behind a draft (assist/draft_chat.py; Sam, 26 Nov 2026): each request typed under it, from the Inbox, Drafts
+// or the chat, with what came of it
+export type DraftRequest = { id: number; words: string; how: 'draft' | 'revise' | 'fresh' | 'chat'; where: 'inbox' | 'drafts' | 'chat'
+  at: string; state: 'running' | 'revised' | 'new' | 'unchanged' | 'error' | 'answered' | 'stopped'; error: string }
+export type DraftChat = { thread: string | null; items: DraftRequest[] }
+export type DraftShown = { to?: string[]; cc?: string[]; subject?: string; body: string }
 export type ReplyJob = { running: boolean; ok: boolean | null; subject: string; body: string; notes: string; error: string; reply_to: string; revised?: boolean; unchanged?: boolean }
 // Inbox › Drafts (assist/new_mail.py, Sam 26 Oct 2026): Outlook's drafts (read from Apple Mail, never stored), new emails written in
 // SleePO, replies in progress, and new emails SleePO recommends (email actions on task steps)
@@ -649,8 +655,9 @@ export const api = {
   mailRefresh: async () => { const r = await fetch('/api/refresh-mail', { method: 'POST' }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText); return r.json() as Promise<{ ok: boolean; secs: number; new: { inbox?: number; sent?: number }; last: string | null; mail_running: boolean; loops_ok: boolean; read?: number; unread?: number }> },
   // current: the draft on screen, to revise with the instructions as feedback (assist/replies.py REVISE) instead of writing anew
   // current: the draft on screen, to revise; base: the last text SleePO wrote (the rest is Sam's own wording); history: his earlier asks
-  replyGenerate: async (item_id: number, instructions: string, mode: 'reply' | 'replyall' | 'forward' | 'followup' = 'reply', add: string[] = [], length = 3, current = '', base = '', history: string[] = []) => {
-    const r = await fetch('/api/replies/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_id, instructions, mode, add, length, current, base, history }) })
+  // shown: the draft on screen when Sam asked (a Write new replaces it), kept in the draft's conversation (assist/draft_chat.py)
+  replyGenerate: async (item_id: number, instructions: string, mode: 'reply' | 'replyall' | 'forward' | 'followup' = 'reply', add: string[] = [], length = 3, current = '', base = '', history: string[] = [], shown = '') => {
+    const r = await fetch('/api/replies/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_id, instructions, mode, add, length, current, base, history, shown }) })
     if (!r.ok) throw new Error(await r.text()); return (await r.json()) as { job: string }
   },
   replyAttachments: (id: number) => get<ReplyAttachment[]>(`/api/replies/${id}/attachments`),
@@ -678,7 +685,9 @@ export const api = {
   draftWriteStep: (stepId: number, index: number, b: { ask: string; length?: number; fresh?: boolean; base?: string; history?: string[] }) => send<{ job: string }>('POST', `/api/drafts/step/${stepId}/${index}/write`, b),
   draftJob: (job: string) => get<DraftJob>(`/api/drafts/jobs/${job}`),
   draftOutlook: (id: number) => send<{ id: string; web_link: string | null }>('POST', `/api/drafts/${id}/outlook`, {}),
-  draftChat: (b: { to: string[]; cc: string[]; subject: string; body: string; notes?: string; ask?: string; draft?: number }) => send<{ thread: string }>('POST', '/api/drafts/chat', b),
+  // the conversation behind a draft (ref: reply:<email id>, draft:<id>, step:<step id>-<index>): its requests, and Continue in Ask SleePO
+  draftConversation: (ref: string) => get<DraftChat>(`/api/draft-chat?ref=${encodeURIComponent(ref)}`),
+  draftConversationOpen: (ref: string, shown: DraftShown, mode?: string) => send<{ thread: string }>('POST', '/api/draft-chat/open', { ref, shown, mode }),
   draftFromOutlook: (key: string) => send<{ item_id?: number; draft?: number }>('POST', `/api/drafts/from-outlook/${encodeURIComponent(key)}`, {}),
   draftsSuggest: () => send<{ started: boolean }>('POST', '/api/drafts/suggest', {}),
   draftsExclude: (step: number, index: number, undo = false) => send<{ ok: boolean }>('POST', `/api/drafts/step/${step}/${index}/exclude`, { undo }),

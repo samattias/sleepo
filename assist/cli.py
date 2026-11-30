@@ -36,6 +36,7 @@
   assist ask-today               today's date and time in London (in-app chat)
   assist ask-read REF            one mail, message, meeting (m-45), document (sp-12), open item (l-7) or decision (d-9) in full (in-app chat)
   assist ask-file PATH           the text of a Word, Excel, PowerPoint, PDF or text file on this Mac (in-app chat)
+  assist ask-open LINK           open a link SleePO holds or the user gave: a Claude artifact, a mail/Teams/SharePoint link, a web page (in-app chat; assist/open_link.py)
   assist ask-copy PATH           copy a file into the chat conversation's workspace folder (in-app chat)
   assist ask-do PLAN             ask to do steps on this Mac (folders, copy, move, download, open); waits for the user's answer in the app (in-app chat)
   assist ask-sharepoint "WORDS"  one read-only SharePoint and OneDrive search: files with their links (in-app chat)
@@ -582,6 +583,11 @@ def main(argv=None):
         from . import sp_index
         q, flt = sp_index.parse_args(argv[1:])
         print(sp_index.folder_lookup(flt["folder"]) if flt.get("folder") else sp_index.lookup(q, **flt))
+    elif cmd == "ask-open":   # the chat opens a link: a Claude artifact, an email or message by its link, a web page (assist/open_link.py)
+        from . import open_link
+        con.close()   # an artifact read takes about 10 seconds: hold no database connection meanwhile
+        print(open_link.open_link(" ".join(argv[1:])))
+        sys.exit(0)
     elif cmd == "ask-review":   # the chat's view of a shared file's review (assist/file_review.py as_text)
         from . import file_review
         arg = " ".join(argv[1:]).strip().removeprefix("ca-")

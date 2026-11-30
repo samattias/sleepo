@@ -15,6 +15,7 @@ import { Avatar, Empty, Loading } from '@/components/ui'
 import { FillEditor, countFills } from '@/components/FillEditor'
 import { DictateButton } from '@/components/Dictate'
 import { ReviseBar, RevisedStrip } from '@/components/ReviseBar'
+import { DraftTalk, asksSinceFresh, useDraftChat, useDraftChatRefresh, type PendingAsk } from '@/components/DraftTalk'
 import { openChatThread } from '@/components/Chat'
 import { OutlookLogo } from '@/components/OutlookLogo'
 import { openCompose } from '@/lib/outlook'
@@ -310,7 +311,19 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
   const [showChanges, setShowChanges] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
   const [unchanged, setUnchanged] = useState(false)
-  const [asks, setAsks] = useState<string[]>([])   // his requests for this email in this session (assist/revise.py)
+  const [asks, setAsks] = useState<string[]>([])   // his requests for this email (assist/revise.py), from its conversation
+  // every request is a question in the email's own Ask SleePO conversation (assist/draft_chat.py, Sam 26 Nov 2026): shown above
+  // the box, and Continue in chat opens it
+  const talk = d ? `draft:${d.id}` : `step:${r!.step_id}-${r!.index}`
+  const talkQ = useDraftChat(talk)
+  const talkRefresh = useDraftChatRefresh(talk)
+  const [pending, setPending] = useState<PendingAsk | null>(null)
+  const tookAsks = useRef(false)
+  useEffect(() => {
+    if (tookAsks.current || !talkQ.data) return
+    tookAsks.current = true
+    setAsks((x) => (x.length ? x : asksSinceFresh(talkQ.data.items)))
+  }, [talkQ.data])
   const base = useRef(a?.body ?? d?.first_body ?? '')   // the last text SleePO wrote: what differs is Sam's own wording
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -371,6 +384,7 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
         setBody(nb); setSubject(ns); if (!split(to).length && nt.length) setTo(nt.join(', '))
         setNotes(j.notes); setPrev(j.revised ? np : null); setShowChanges(false); setUnchanged(!!(j.revised && j.unchanged))
         if (!j.revised) setAsks([])
+        void talkRefresh()
         base.current = nb
         if (!first.current) first.current = nb
         saved.current = JSON.stringify([!split(to).length && nt.length ? nt.join(', ') : to, cc, ns, nb, j.revised ? '' : ask])
@@ -394,10 +408,12 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
       await save()
       const b = { ask: text, length, fresh, ...(revising ? { base: base.current, history: asks } : {}) }
       if (revising) setAsks((x) => [...x, text])
+      setPending({ words: text.trim(), how: revising ? 'revise' : hasText ? 'fresh' : 'draft' })
       const { job } = d ? await api.draftWrite(d.id, b) : await api.draftWriteStep(r!.step_id, r!.index, b)
       setJid(job)
+      void talkRefresh().then(() => setPending(null))
       await follow(job)
-    } catch (e) { setJid(''); if (alive.current) setErr(msg(e)) }
+    } catch (e) { setJid(''); setPending(null); void talkRefresh(); if (alive.current) setErr(msg(e)) }
     if (alive.current) setBusy(false)
   }
 
@@ -428,9 +444,10 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
     }
     if (r) api.feedback({ target_type: 'action', target_id: `task-${r.task_id}`, copied: true, edit_ratio: editRatio(first.current, body) })
   }
+  // Continue in chat: the email's own conversation (made now if it has none), with the email as it is on screen
   const toChat = async () => {
     setChatting(true); setErr('')
-    try { await save(); const { thread } = await api.draftChat({ to: split(to), cc: split(cc), subject, body, notes, ask, draft: d?.id }); openChatThread(thread) } catch (e) { setErr(msg(e)) }
+    try { await save(); const { thread } = await api.draftConversationOpen(talk, { to: split(to), cc: split(cc), subject, body }); openChatThread(thread) } catch (e) { setErr(msg(e)) }
     setChatting(false)
   }
   const discard = async () => {
@@ -549,6 +566,8 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
       {hasText && <>
         {prev != null && <RevisedStrip note={notes} unchanged={unchanged} showChanges={showChanges} setShowChanges={setShowChanges}
           onUndo={() => { setBody(prev); setPrev(null); setShowChanges(false); setUnchanged(false); setAsks((x) => x.slice(0, -1)) }} />}
+        {/* what he asked, kept in the email's conversation; the bar's Continue in chat opens it */}
+        <DraftTalk draft={talk} pending={pending} chatButton={false} className="mt-3" />
         <ReviseBar busy={busy} focus={startTweak} onChat={() => void toChat()} chatting={chatting} onRevise={(t) => void write(false, t)} onFresh={(t) => void write(true, t)} />
       </>}
     </div>

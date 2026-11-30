@@ -2,6 +2,20 @@
 
 Newest first. The website shows the latest three.
 
+## 30 Nov 2026
+- **Ask SleePO opens links.** A Claude artifact someone sends you (a deck slide by slide, a Claude Doc, a page), a web page
+  or PDF, or a link to an email or Teams message: ask about it and SleePO reads it. It opens only links in your mail,
+  messages and documents or ones you paste, and never links that would do something when opened, such as unsubscribe or
+  approve.
+
+## 27 Nov 2026
+- **A simpler sidebar.** The pages you use every day are larger icons with their names under them, as in Slack. Knowledge
+  and System are one icon each that opens a sidebar of their pages, which stays while you click through them.
+- **Choose your Knowledge pages.** Product and Sales pages are optional: **Customise pages** at the foot of the Knowledge
+  sidebar turns each one on or off.
+- **What you asked of a draft stays on screen.** Each Revise or Write new request is listed above the box with what came
+  of it, and Continue in Ask SleePO picks up the conversation with every version of the draft.
+
 ## 26 Nov 2026
 - **Updates from inside SleePO.** SleePO checks GitHub for a new version once a day and puts a dot on your picture when
   one is out. **Check for updates** is in the menu under your picture; **Update now** backs up the database, installs the

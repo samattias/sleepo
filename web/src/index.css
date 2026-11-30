@@ -162,9 +162,6 @@ mark { background: var(--accent); color: #0a0a0a; }
 :root[data-theme="dark"] .mailpaper { padding: 12px 14px; }
 
 /* The icon rail's labels (Layout.tsx): volt, slid in from the icon. */
-@keyframes rail-tip-in { from { opacity: 0; transform: translateX(-4px); } to { opacity: 1; transform: none; } }
-.rail-tip { animation: rail-tip-in .12s ease-out; }
-@media (prefers-reduced-motion: reduce) { .rail-tip { animation: none; } }
 /* Ask SleePO's page chip (components/Chat.tsx PageChip): pale volt, inside the message box like an attachment */
 .page-chip { background: color-mix(in oklab, var(--accent) 20%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 50%, var(--line)); }
 /* a Markdown excerpt in a chip's hover card (components/ContextChip.tsx): a meeting's notes or brief at the card's size */

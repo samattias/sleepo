@@ -9,7 +9,7 @@ export type Profile = {
   second_timezone: string; second_timezone_label: string; manager: string; meeting_days: string; meeting_hours: string
   plan_file: string; plan_title: string; role_soul_file: string; manager_pronouns: string
 }
-export type Org = { name: string; domains: string[]; crm_regions: string[]; roadmap_owner: string }
+export type Org = { name: string; domains: string[]; crm_regions: string[]; roadmap_owner: string; has?: { crm: boolean; roadmap: boolean; code: boolean } }   // has: systems the org pack sets up (the sidebar's optional pages)
 
 const EMPTY: Profile = {
   full_name: '', first_name: '', emails: [], aliases: [], names: [], speaker_label: '', role: '', role_short: '', pronouns: '',

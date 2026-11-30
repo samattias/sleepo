@@ -682,10 +682,18 @@ _write = JOBS.write
 job = JOBS.get
 
 
-def start(con, item_id, instructions, cwd, mode="reply", add=None, length=None, current=None, base=None, history=()):
+def start(con, item_id, instructions, cwd, mode="reply", add=None, length=None, current=None, base=None, history=(), shown=None):
+    """shown: the draft on screen when Sam asked (a Write new replaces it): with his words it becomes a turn of the draft's
+    conversation in Ask SleePO (assist/draft_chat.py), answered when the run ends."""
     pr, m = prompt(con, item_id, instructions, mode, add, length, current=current, base=base, history=history)
     if not pr:
         raise ValueError("unknown message")
+    from . import draft_chat
+    how = "revise" if (current or "").strip() else "fresh" if (shown or "").strip() else "draft"
+    try:
+        tid, qid = draft_chat.ask(con, f"reply:{item_id}", instructions, how, {"body": current or shown or ""}, mode)
+    except Exception:   # the draft is written all the same
+        tid, qid = None, None
     from . import remember   # what Sam asks of a draft may be worth remembering (assist/remember.py)
     try:
         subj = (m["subject"] or "")[:80]
@@ -693,10 +701,19 @@ def start(con, item_id, instructions, cwd, mode="reply", add=None, length=None, 
         subj = ""
     remember.heard("revise" if (current or "").strip() else "reply", instructions, f"item:{item_id}",
                    f"{'revising' if (current or '').strip() else 'asking for'} a reply on “{subj}”")
-    return JOBS.start({"subject": "", "body": "", "notes": "", "reply_to": m["graph_id"], "item_id": item_id,
-                       "conversation_id": m["conversation_id"], "mode": mode, "length": length or 3, "started": time.strftime("%H:%M:%S"),
-                       "current": current or "", "ask": instructions or "", "revised": bool((current or "").strip())},
-                      ["reply-job"], prompt=pr, cwd=cwd)
+    try:
+        jid = JOBS.start({"subject": "", "body": "", "notes": "", "reply_to": m["graph_id"], "item_id": item_id,
+                          "conversation_id": m["conversation_id"], "mode": mode, "length": length or 3, "started": time.strftime("%H:%M:%S"),
+                          "current": current or "", "ask": instructions or "", "revised": bool((current or "").strip()),
+                          "thread": tid, "question": qid, "draft_ref": f"reply:{item_id}" if tid else None},
+                         ["reply-job"], prompt=pr, cwd=cwd)
+    except Exception:
+        if qid:
+            draft_chat.dropped(con, qid)
+        raise
+    if qid:
+        draft_chat.started(con, qid, jid)
+    return jid
 
 
 def run_job(jid, cwd):
@@ -734,6 +751,9 @@ def run_job(jid, cwd):
         j["ok"], j["error"] = False, str(e)
     finally:
         pf.unlink(missing_ok=True)
+    if j.get("thread"):   # the answer in the draft's conversation, before the job says it is done (assist/draft_chat.py)
+        from . import draft_chat
+        draft_chat.answered(j)
     j["running"] = False
     _write(jid, j)
 

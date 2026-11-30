@@ -120,6 +120,42 @@ def api_chat_thread(tid: str):
     return _nocache(t)
 
 
+# ---------------------------------------------------------------- the conversation behind a draft (assist/draft_chat.py)
+@router.get("/api/draft-chat")
+def api_draft_chat(ref: str):
+    """The draft's conversation and every request in it, with what came of each (reads only). ref: reply:<email id>,
+    draft:<SleePO draft id> or step:<task step id>-<action index>."""
+    from .. import draft_chat
+    c = con()
+    try:
+        return _nocache(draft_chat.requests(c, ref))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        c.close()
+
+
+class DraftChatOpen(BaseModel):
+    ref: str
+    shown: dict = {}          # the draft on screen: {body} for a reply, with to, cc and subject for a new email
+    mode: Optional[str] = None
+
+
+@router.post("/api/draft-chat/open", dependencies=[Depends(json_only)])
+def api_draft_chat_open(body: DraftChatOpen):
+    """Continue in Ask SleePO: the draft's conversation (made now when it has none). Returns {thread}."""
+    from .. import draft_chat
+    shown = {k: (v[:20000] if isinstance(v, str) else [str(x)[:200] for x in v[:30]] if isinstance(v, list) else "")
+             for k, v in (body.shown or {}).items() if k in ("to", "cc", "subject", "body")}
+    c = con()
+    try:
+        return {"thread": draft_chat.open_for(c, body.ref, shown, body.mode)}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        c.close()
+
+
 @router.delete("/api/chat/threads/{tid}")
 def api_chat_delete(tid: str):
     from .. import chat

@@ -29,7 +29,8 @@ import { hi, profile } from '@/lib/profile'
 type Made = { name: string; size: number }   // a file the turn wrote in the conversation's folder
 type Turn = { role: 'user' | 'assistant'; text: string; steps?: string[]; error?: string | null; secs?: number | null; page?: string | null; at?: string; made?: Made[]
   ctx?: PageCtx   // ctx: the chip the question was asked with, drawn above it (this visit only; saved turns keep page)
-  acts?: string[]; run?: string; asks?: boolean }   // steps on the Mac it asked to do (components/ChatDesktop.tsx): saved ids, or this run's while it is live
+  acts?: string[]; run?: string; asks?: boolean   // steps on the Mac it asked to do (components/ChatDesktop.tsx): saved ids, or this run's while it is live
+  via?: { from: 'inbox' | 'drafts'; how?: string; result?: string; start?: boolean } | null }   // asked or written under the draft, not in the chat (assist/draft_chat.py)
 // a change the model proposes (a ```changes block): shown as a card, applied only by Sam's click
 type Change = { type: 'loop' | 'action' | 'refresh' | 'decide'; id?: number | string; status?: string; snooze_until?: string; note?: string; mode?: 'mail' | 'sync' | 'full'; label?: string
   subject?: string; question?: string; choice?: string; task_id?: number | null; decided?: boolean }   // decide: Sam's call in a conversation started from an initiative's or topic's page
@@ -443,7 +444,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     for (const t of threads) { const l = dayGroup(t.updated_at); if (g.at(-1)?.label !== l) g.push({ label: l, rows: [] }); g.at(-1)!.rows.push(t) }
     return g
   }, [threads])
-  const title = current?.title ?? (turns.length ? turns[0].text : '')
+  const title = current?.title ?? (turns.find((t) => t.role === 'user')?.text ?? '')   // a conversation that starts with an answer (a draft's, a briefing's) is named by its first question until History has it
   const hint = opened && opened.thread === tid && loaded === tid && turns.length <= 2 ? opened.hint : ''   // the seed's two turns, nothing asked yet
 
   startRef.current = startHere
@@ -726,7 +727,8 @@ function Question({ m, size }: { m: Turn; size: string }) {
         <span className="sr-only">You: </span><div className="whitespace-pre-wrap break-words">{m.text}</div>
       </div>
       <div className="mt-1 flex h-5 items-center gap-1 pr-1 text-[11.5px] text-ink3">
-        {m.page && !m.ctx && <span>on {m.page}</span>}
+        {m.via ? <span title="Asked under the draft; SleePO's drafting run wrote the answer">{m.via.from === 'drafts' ? 'in Drafts' : 'in the Inbox'}</span>
+          : m.page && !m.ctx && <span>on {m.page}</span>}
         <span className="flex items-center opacity-0 transition-opacity group-hover/q:opacity-100 focus-within:opacity-100"><CopyBtn text={m.text} /></span>
       </div>
     </div>
@@ -772,7 +774,7 @@ function Answer({ m, live, size, onRetry, onFollow, k, turn = -1 }: { m: Turn; l
           <div className={cn('mt-1.5 flex h-6 items-center gap-0.5 text-[11.5px] text-ink3 transition-opacity', !onRetry && 'opacity-0 group-hover/a:opacity-100 focus-within:opacity-100')}>
             {body && <CopyBtn text={body} label />}
             {onRetry && (m.error || !body) && <button onClick={onRetry} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-panel2 hover:text-ink"><RotateCcw size={12} aria-hidden />Try again</button>}
-            {m.at && <span className="px-1.5">{hm(m.at)}</span>}
+            {m.at && <span className="px-1.5">{hm(m.at)}{m.via && !m.via.start ? ` · written ${m.via.from === 'drafts' ? 'in Drafts' : 'in the Inbox'}` : ''}</span>}
           </div>)}
       </div>
     </div>

@@ -587,9 +587,24 @@ def start(con, cwd, draft=None, step=None, ask="", length=None, fresh=False, bas
     from . import remember   # what Sam asks of a draft may be worth remembering (assist/remember.py)
     remember.heard("revise" if current.strip() else "ask", ask, f"draft:{draft}" if draft is not None else f"step:{step[0]}",
                    f"{'revising' if current.strip() else 'writing'} a new email “{subject[:80]}”")
-    jid = JOBS.start({"draft": draft, "step": list(step) if step else None, "subject": "", "body": "", "notes": "", "revised": bool(current.strip()),
-                      "current": current, "ask": ask or "",
-                      "started": time.strftime("%H:%M:%S")}, ["mail-draft-job"], prompt=pr, cwd=cwd)
+    # Sam's request as a turn of the draft's conversation in Ask SleePO, answered when the run ends (assist/draft_chat.py)
+    from . import draft_chat
+    ref = f"draft:{draft}" if draft is not None else f"step:{step[0]}-{step[1]}"
+    how = "revise" if current.strip() else "fresh" if body.strip() else "draft"
+    try:
+        tid, qid = draft_chat.ask(con, ref, ask, how, {"to": to, "cc": cc, "subject": subject, "body": body})
+    except Exception:   # the email is written all the same
+        tid, qid = None, None
+    try:
+        jid = JOBS.start({"draft": draft, "step": list(step) if step else None, "subject": "", "body": "", "notes": "", "revised": bool(current.strip()),
+                          "current": current, "ask": ask or "", "thread": tid, "question": qid, "draft_ref": ref if tid else None,
+                          "started": time.strftime("%H:%M:%S")}, ["mail-draft-job"], prompt=pr, cwd=cwd)
+    except Exception:
+        if qid:
+            draft_chat.dropped(con, qid)
+        raise
+    if qid:
+        draft_chat.started(con, qid, jid)
     if draft is not None:
         con.execute("UPDATE mail_drafts SET job=?, ask=?, length=?, updated_at=? WHERE id=?", (jid, (ask or "")[:4000], length, _now(), draft))
         con.commit()
@@ -636,6 +651,9 @@ def run_job(jid, cwd):
         j["ok"], j["error"] = False, str(e)[-400:]
     finally:
         pf.unlink(missing_ok=True)
+    if j.get("thread"):   # the answer in the draft's conversation, before the job says it is done (assist/draft_chat.py)
+        from . import draft_chat
+        draft_chat.answered(j)
     j["running"] = False
     JOBS.write(jid, j)
 

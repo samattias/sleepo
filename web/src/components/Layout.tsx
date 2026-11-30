@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, Outlet, useRouter, useRouterState } from '@tanstack/react-router'
 import { useBackTarget, useNavRecorder } from '@/lib/nav'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAgents } from '@/lib/agents'
 import { api } from '@/lib/api'
 import { AccountMenu } from './AccountMenu'
 import { useLive } from '@/lib/live'
-import { cn, usePersisted } from '@/lib/util'
-import { wall } from '@/lib/time'
+import { cn } from '@/lib/util'
 import { Logo } from './Logo'
 import { HeaderSearch } from './HeaderSearch'
 import { LivePill } from './LivePill'
@@ -15,7 +13,8 @@ import { RefreshButton } from './RefreshButton'
 import { DocViewerHost } from './DocViewer'
 import { ChatHost, ChatProvider } from './Chat'
 import { EntityPanelHost } from './EntityPanel'
-import { ArrowLeft, Zap, Brain, Map as MapIcon, Bot, ChevronDown, ChevronRight, Loader2, Pin, X, TrendingUp, Handshake, Repeat, ListTodo, CalendarDays, Compass, Files, FolderGit2, Inbox as InboxIcon, Menu, MessagesSquare, Package, PanelLeftClose, PanelLeftOpen, Plug, Sparkles, Sun, Moon, Target, Users, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Menu, Sun, Moon } from 'lucide-react'
+import { NAV, NavRail, isSub, navLinks, useSection, type NavSub } from './NavRail'
 import { profile } from '@/lib/profile'
 
 // Light / dark switch, in the header left of Refresh (27 Oct 2026; the sidebar's footer is gone). Names the mode it switches
@@ -38,36 +37,8 @@ function ThemeToggle() {
   )
 }
 
-// Sidebar: the daily tier (Actions + Work) is always open; the reference sections fold away and remember it.
-// A folded section opens by itself while you are on one of its pages. An entry can be a sub-list (Knowledge › Product:
-// Roadmap; Knowledge › Sales: Pipeline, Retention) that folds the same way; the icon rail shows its pages in line.
-// Pinned (Sam, 29 Oct 2026): the top-of-mind topics he pinned sit under Work, one row each, opening the topic's page; × on
-// hover unpins. The section shows only while something is pinned (assist/topics.py pins; components/TopOfMind.tsx).
-type NavLink = { to: string; label: string; icon: LucideIcon; count?: string; badge?: 'needs' | 'meetings' }   // badge: a live count (needs: asks for attention; meetings: information)
-type NavSub = { label: string; icon: LucideIcon; items: NavLink[] }
-type NavGroup = { group: string; label?: boolean; fold?: boolean; foldDefault?: boolean; items: (NavLink | NavSub)[] }
-const isSub = (e: NavLink | NavSub): e is NavSub => 'items' in e
-const navLinks = (g: NavGroup) => g.items.flatMap((e) => (isSub(e) ? e.items : [e]))
-const NAV: NavGroup[] = [
-  // Actions replaced Today, the widget board (Sam, 25 Nov 2026: "get rid of the dashboard page"): reactive and proactive actions
-  { group: 'Overview', label: false, items: [{ to: '/assistant', label: 'Assistant', icon: Sparkles }, { to: '/', label: 'Actions', icon: Zap }] },
-  { group: 'Work', items: [{ to: '/tasks', label: 'Tasks', icon: ListTodo }, { to: '/initiatives', label: 'Initiatives', icon: Target, count: 'initiatives' }, { to: '/meetings', label: 'Meetings', icon: CalendarDays, badge: 'meetings' }, { to: '/inbox', label: 'Inbox', icon: InboxIcon, badge: 'needs' }, { to: '/messages', label: 'Messages', icon: MessagesSquare }] },
-  // Context is gone: People, renamed Relationships (people and companies), moved to Knowledge (Sam, 27 Oct 2026).
-  // Explore first, above Relationships (Sam, 30 Oct 2026)
-  { group: 'Knowledge', fold: true, items: [{ to: '/explore', label: 'Explore', icon: Compass, count: 'library' }, { to: '/people', label: 'Relationships', icon: Users, count: 'people' }, { to: '/documents', label: 'Documents', icon: Files, count: 'documents' },
-    // Product holds the roadmap (Sam, 30 Oct 2026: "create a products subsection and put roadmap in it"; then "Product. No S.")
-    // Code base: the GitLab clones the assistant reads when the docs don't answer (Sam, 20 Nov 2026; views/code.tsx)
-    { label: 'Product', icon: Package, items: [{ to: '/roadmap', label: 'Roadmap', icon: MapIcon }, { to: '/code', label: 'Code base', icon: FolderGit2 }] },
-    { label: 'Sales', icon: Handshake, items: [{ to: '/pipeline', label: 'Pipeline', icon: TrendingUp, count: 'pipeline' }, { to: '/retention', label: 'Retention', icon: Repeat }] }] },
-  { group: 'System', fold: true, foldDefault: true, items: [{ to: '/agents', label: 'Agents', icon: Bot }, { to: '/memory', label: 'Memory', icon: Brain }, { to: '/sources', label: 'Sources', icon: Plug }] },
-]
-
-// true while the window is at least this wide (the sidebar is a drawer on a phone)
-function useWide(q = '(min-width: 768px)') {
-  const [wide, setWide] = useState(() => matchMedia(q).matches)
-  useEffect(() => { const m = matchMedia(q); const f = () => setWide(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [q])
-  return wide
-}
+// The sidebar is components/NavRail.tsx (a Slack-like rail of tiles; Knowledge and System open a sidebar of their own beside it,
+// and the page's left margin follows it: 80px, or 300px while that sidebar shows).
 
 const APP = 'SleePO'
 type Crumb = { label: string; to?: string; params?: Record<string, string> }
@@ -192,60 +163,12 @@ export function Layout({ children }: { children?: ReactNode }) {
   useBackKey()
   const qc = useQueryClient()
   const live = useLive(qc)
-  const [folded, setFolded] = usePersisted<Record<string, boolean>>('assist-nav-folded', {})
-  // The sidebar folds to an icon rail on a desktop (remembered; [ toggles it), so mail and other wide pages get the room.
-  const [collapsed, setCollapsed] = usePersisted<boolean>('assist-nav-collapsed', false)
-  const wide = useWide()
-  // Below 1200px the sidebar is the rail by itself (Sam, 28 Oct 2026); opening it there lasts until the window is wide again,
-  // and the remembered choice is for wide windows only.
-  const roomy = useWide('(min-width: 1200px)')
-  const [openNarrow, setOpenNarrow] = useState(false)
-  useEffect(() => { setOpenNarrow(false) }, [roomy])
-  const railed = roomy ? collapsed : !openNarrow
-  const toggleRail = () => (roomy ? setCollapsed(!collapsed) : setOpenNarrow(!openNarrow))
-  const rail = railed && wide
-  // The rail's labels: hovering or tabbing to an icon shows its name beside it in volt. One label for the whole rail, fixed to
-  // the window so the scrolling nav does not clip it; any element in the rail with data-tip gets one.
-  const [tip, setTip] = useState<{ text: string; sub?: string; top: number; left: number } | null>(null)
-  const tipFor = useRef<HTMLElement | null>(null)
-  const placeTip = (el: HTMLElement | null) => {
-    tipFor.current = el
-    const r = el?.getBoundingClientRect()
-    const box = el?.closest('nav')?.getBoundingClientRect()
-    const y = r ? r.top + r.height / 2 : 0
-    if (!el || !r || (box && (y < box.top || y > box.bottom))) { setTip(null); return }   // scrolled out of the rail's view
-    setTip({ text: el.dataset.tip!, sub: el.dataset.tipSub, top: y, left: r.right + 10 })
-  }
-  const showTip = (e: React.SyntheticEvent) => placeTip((e.target as HTMLElement).closest<HTMLElement>('[data-tip]'))
-  const meta = useQuery({ queryKey: ['meta'], queryFn: api.meta })
-  // Inbox badge: mail that needs a reply (Sam, 22 Oct 2026). Same query as the Inbox's Needs reply chip, so his own
-  // add / remove there moves the badge at once
-  const replyFlags = useQuery({ queryKey: ['replyInbox'], queryFn: api.replyInbox, refetchInterval: 120_000 })
-  // pinned topics: the same list Top of mind reads (shared cache), so a pin there shows here at once
-  const topicsQ = useQuery({ queryKey: ['topics', 'all'], queryFn: () => api.topics(), staleTime: 60_000 })
-  const pinned = (topicsQ.data?.topics ?? []).filter((t) => t.pinned)
-  const unpin = async (id: number) => {
-    qc.setQueryData<typeof topicsQ.data>(['topics', 'all'], (d) => d && { ...d, topics: d.topics.map((t) => t.id === id ? { ...t, pinned: false } : t) })
-    try { await api.topicAction(id, 'unpin') } finally { for (const k of [['topics'], ['topic', id], ['portfolio']]) qc.invalidateQueries({ queryKey: k }) }
-  }
-  // Meetings badge: today's real meetings still to come (Sam, 22 Oct 2026): not over yet, people invited, not tentative or
-  // unanswered, not cancelled, not all-day, not personal. Holds he put in with nobody invited do not count. A meeting drops
-  // off when it ends: the clock ticks each minute so the badge does not wait for the next fetch.
-  const todayQ = useQuery({ queryKey: ['today'], queryFn: api.today, refetchInterval: 300_000 })
-  const [clock, setClock] = useState(() => Date.now())
-  useEffect(() => { const t = setInterval(() => setClock(Date.now()), 60_000); return () => clearInterval(t) }, [])
-  // The server's today is London's, which runs to 09:00 the next morning in Lisbon: keep the meetings on this Mac's today.
-  const meetingsToday = (todayQ.data?.calendar_today ?? []).filter((e) => wall(e.end).getTime() > clock && wall(e.start).toDateString() === new Date(clock).toDateString() && e.attendees.length > 0 && !e.cancelled && !e.all_day
-    && e.reply !== 'tentative' && e.reply !== 'not answered' && e.reply !== 'declined' && !/personal/i.test(e.skip || '')).length
-  const badges: Record<string, number> = { needs: (replyFlags.data ?? []).filter((x) => x.needs_reply).length, meetings: meetingsToday }
-  const badgeTip = (k: string, n: number) => k === 'needs' ? `${n} email${n > 1 ? 's' : ''} need${n > 1 ? '' : 's'} a reply` : `${n} meeting${n > 1 ? 's' : ''} still to come today`
-  const badgeTone = (k: string) => k === 'needs' ? 'bg-hot text-white' : 'border border-line bg-panel2 text-ink'   // magenta only for what asks for attention
-  const agents = useAgents()
   const path = useRouterState({ select: (s) => s.location.pathname })
   const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> })
   const [menu, setMenu] = useState(false)
-  useEffect(() => { setTip(null) }, [rail, path])
   const crumbs = useCrumbs(path, search)
+  const section = useSection(path)
+  const side = section.open ? 'md:ml-[300px]' : 'md:ml-[80px]'
   useEffect(() => { setMenu(false) }, [path])
   useEffect(() => { const page = crumbs.length > 1 ? crumbs[crumbs.length - 1].label : 'Actions'; document.title = `${page} · ${APP}` }, [crumbs])
   useEffect(() => {
@@ -253,14 +176,9 @@ export function Layout({ children }: { children?: ReactNode }) {
       const t = e.target as HTMLElement
       if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable) return
       if (e.key === '/') { e.preventDefault(); document.getElementById('globalsearch')?.focus() }
-      if (e.key === '[') { e.preventDefault(); toggleRail() }
     }
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k)
-  }, [collapsed, setCollapsed, roomy, openNarrow]) // eslint-disable-line react-hooks/exhaustive-deps
-  // pages reached by older links light up the entry that replaced them: /prep is Meetings, /commitments and /decisions are Open items
-  const alias: Record<string, string> = { '/strategy': '/initiatives', '/companies': '/people', '/company': '/people', '/prep': '/meetings', '/commitments': '/tasks', '/decisions': '/tasks', '/loops': '/tasks', '/actions': '/tasks', '/action-types': '/agents' }   // Tasks replaced Actions and Open items (22 Oct 2026)
-  const at = alias[path] ?? (path.startsWith('/topics/') ? (pinned.some((t) => path === `/topics/${t.id}`) ? path : '/initiatives') : path.startsWith('/companies/') ? '/people' : path === '/soul' || path.startsWith('/soul/') ? '/agents' : path)   // Soul and Action types are tabs of Agents   // a company page is under Relationships (Relationships › Companies)
-  const active = (to: string) => (to === '/company' ? path === '/company' : to === '/' ? path === '/' : at === to || at.startsWith(to + '/'))
+  }, [])
   return (
     <ChatProvider>
       <div className="min-h-screen pt-12">
@@ -281,118 +199,20 @@ export function Layout({ children }: { children?: ReactNode }) {
         </header>
         <div>
           {menu && <div className="fixed inset-0 top-12 z-20 bg-black/30 md:hidden" onClick={() => setMenu(false)} />}
-          <aside id="sidebar" onMouseOver={rail ? showTip : undefined} onFocus={rail ? showTip : undefined} onMouseLeave={() => placeTip(null)} onBlur={() => placeTip(null)}
-            className={cn('fixed bottom-0 left-0 top-12 z-30 w-[min(300px,85vw)] flex-col border-r border-line bg-panel shadow-2xl md:fixed md:bottom-0 md:top-12 md:z-20 md:flex md:shadow-none', rail ? 'md:w-14' : 'md:w-[250px]', menu ? 'flex' : 'hidden')}>
-            {rail ? <nav aria-label="Sections" onScroll={() => tipFor.current && placeTip(tipFor.current)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5">
-              {NAV.map((g, gi) => (
-                <div key={g.group} className={gi ? 'mt-1.5 border-t border-line2 pt-1.5' : 'mt-1'}>
-                  {navLinks(g).map((it) => {
-                    const on = active(it.to)
-                    const working = it.to === '/agents' ? !!agents.data?.running.length : agents.data?.busy_pages.includes(it.to)
-                    const n = it.count ? meta.data?.counts[it.count] : undefined
-                    return (
-                      <Link key={it.to} to={it.to} aria-label={it.label} aria-current={on ? 'page' : undefined} data-tip={it.label}
-                        data-tip-sub={working ? 'working…' : it.badge && badges[it.badge] ? badgeTip(it.badge, badges[it.badge]) : n?.toLocaleString()}
-                        className={cn('relative flex h-9 w-full items-center justify-center border-l-2 no-underline', on ? 'border-accent bg-accentbg text-ink' : 'border-transparent text-ink3 hover:bg-panel2 hover:text-ink')}>
-                        <it.icon aria-hidden size={17} strokeWidth={on ? 2.25 : 1.75} />
-                        {working && <span aria-label="an agent is working" className="absolute right-2.5 top-1.5 size-1.5 animate-pulse rounded-full bg-accent ring-1 ring-ink/30" />}
-                        {it.badge && badges[it.badge] > 0 && <span aria-label={badgeTip(it.badge, badges[it.badge])} className={cn('absolute right-1 top-0.5 min-w-[16px] rounded-full px-1 text-center text-[10px] font-semibold leading-[16px] tabular-nums', badgeTone(it.badge))}>{badges[it.badge]}</span>}
-                      </Link>)
-                  })}
-                  {g.group === 'Work' && pinned.length > 0 && <div className="mt-1.5 border-t border-line2 pt-1.5" aria-label="Pinned topics">
-                    {pinned.map((t) => { const on = path === `/topics/${t.id}`
-                      return <Link key={t.id} to="/topics/$id" params={{ id: String(t.id) }} aria-label={`Pinned: ${t.title}`} aria-current={on ? 'page' : undefined}
-                        data-tip={t.title} data-tip-sub={t.initiative ?? 'Pinned topic'}
-                        className={cn('flex h-9 w-full items-center justify-center border-l-2 no-underline', on ? 'border-accent bg-accentbg text-ink' : 'border-transparent text-ink3 hover:bg-panel2 hover:text-ink')}>
-                        <Pin aria-hidden size={16} strokeWidth={on ? 2.25 : 1.75} className={cn(on && 'fill-current')} /></Link> })}
-                  </div>}
-                </div>))}
-            </nav> : <>
-            <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5 pr-3">
-              {NAV.map((g) => {
-                const shut = !!g.fold && (folded[g.group] ?? !!g.foldDefault) && !navLinks(g).some((it) => active(it.to))
-                const isBusy = (it: NavLink) => (it.to === '/agents' ? !!agents.data?.running.length : !!agents.data?.busy_pages.includes(it.to))
-                const busy = navLinks(g).some(isBusy)
-                const row = (it: NavLink, inSub = false) => (
-                  <Link key={it.to} to={it.to} className={cn('flex items-center gap-2.5 border-l-2 py-[5px] pr-2.5 text-[13.5px] no-underline', inSub ? 'pl-7' : 'pl-2.5', active(it.to) ? 'border-accent bg-accentbg font-medium text-ink' : 'border-transparent text-ink2 hover:bg-panel2 hover:text-ink')}>
-                    <it.icon aria-hidden size={15} strokeWidth={active(it.to) ? 2.25 : 1.75} className={cn('shrink-0', active(it.to) ? 'text-ink' : 'text-ink3')} />{it.label}
-                    {isBusy(it) && <Loader2 aria-label="an agent is working" size={13} className={cn('shrink-0 animate-spin text-ink2', !it.count && 'ml-auto')} />}
-                    {it.count && meta.data && <small className="ml-auto text-[11.5px] font-normal tabular-nums text-ink3">{meta.data.counts[it.count]?.toLocaleString()}</small>}
-                    {it.badge && badges[it.badge] > 0 && <span title={badgeTip(it.badge, badges[it.badge])} aria-label={badgeTip(it.badge, badges[it.badge])}
-                      className={cn('min-w-[18px] rounded-full px-1.5 text-center text-[11px] font-semibold leading-[18px] tabular-nums', badgeTone(it.badge), !isBusy(it) && 'ml-auto')}>{badges[it.badge]}</span>}
-                  </Link>)
-                const pins = g.group === 'Work' && pinned.length > 0 && (
-                  <div key="pinned" className="mt-3" aria-label="Pinned topics">
-                    <h5 className="mx-3 mb-0.5 py-0.5 text-[12.5px] font-semibold text-ink">Pinned</h5>
-                    {pinned.map((t) => { const on = path === `/topics/${t.id}`
-                      return (
-                        <div key={t.id} className="group relative">
-                          <Link to="/topics/$id" params={{ id: String(t.id) }} title={t.initiative ? `${t.title} · ${t.initiative}` : t.title}
-                            className={cn('flex items-center gap-2.5 border-l-2 py-[5px] pl-2.5 pr-8 text-[13.5px] no-underline', on ? 'border-accent bg-accentbg font-medium text-ink' : 'border-transparent text-ink2 hover:bg-panel2 hover:text-ink')}>
-                            <Pin aria-hidden size={15} strokeWidth={on ? 2.25 : 1.75} className={cn('shrink-0', on ? 'fill-current text-ink' : 'text-ink3')} />
-                            <span className="min-w-0 truncate">{t.title}</span>
-                          </Link>
-                          <button onClick={() => void unpin(t.id)} aria-label={`Unpin ${t.title}`} title="Unpin"
-                            className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-ink3 opacity-0 transition hover:bg-panel2 hover:text-ink focus:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"><X size={13} aria-hidden /></button>
-                        </div>)
-                    })}
-                  </div>)
-                return [
-                  <div key={g.group} className={g.label === false ? 'mt-1' : 'mt-3'}>
-                    {g.label !== false && (g.fold
-                      ? <button onClick={() => setFolded({ ...folded, [g.group]: !shut })} aria-expanded={!shut}
-                          className="group mx-1.5 mb-0.5 flex w-[calc(100%-0.375rem)] items-center gap-1 px-1.5 py-0.5 text-left text-[12.5px] font-semibold text-ink hover:bg-panel2">
-                          <span className="flex-1">{g.group}</span>
-                          {shut && busy && <Loader2 aria-label="an agent is working in this section" size={12} className="animate-spin text-ink2" />}
-                          {shut ? <ChevronRight size={14} className="text-ink3 group-hover:text-ink" aria-hidden /> : <ChevronDown size={14} className="text-ink3 group-hover:text-ink" aria-hidden />}
-                        </button>
-                      : <h5 className="mx-3 mb-0.5 py-0.5 text-[12.5px] font-semibold text-ink">{g.group}</h5>)}
-                    {!shut && g.items.map((e) => {
-                      if (!isSub(e)) return row(e)
-                      const key = `${g.group}/${e.label}`, here = e.items.some((it) => active(it.to))
-                      const closed = !!folded[key] && !here
-                      return (
-                        <div key={key}>
-                          <button onClick={() => setFolded({ ...folded, [key]: !closed })} aria-expanded={!closed}
-                            className={cn('group flex w-full items-center gap-2.5 border-l-2 border-transparent py-[5px] pl-2.5 pr-1.5 text-left text-[13.5px] hover:bg-panel2 hover:text-ink', here ? 'font-medium text-ink' : 'text-ink2')}>
-                            <e.icon aria-hidden size={15} strokeWidth={here ? 2.25 : 1.75} className={cn('shrink-0', here ? 'text-ink' : 'text-ink3')} />
-                            <span className="flex-1">{e.label}</span>
-                            {closed && e.items.some(isBusy) && <Loader2 aria-label="an agent is working in this list" size={12} className="animate-spin text-ink2" />}
-                            {closed ? <ChevronRight size={14} className="text-ink3 group-hover:text-ink" aria-hidden /> : <ChevronDown size={14} className="text-ink3 group-hover:text-ink" aria-hidden />}
-                          </button>
-                          {!closed && e.items.map((it) => row(it, true))}
-                        </div>)
-                    })}
-                  </div>, pins]
-              })}
-            </nav></>}
-            {/* The sidebar's own fold control (Sam, 16 Nov 2026: out of the header, "in the sidebar itself in the bottom left-hand
-                corner"). Pinned under the scrolling nav, in the same spot folded and open (so a second click undoes the first) and in
-                line with the icons above it; [ does the same. Not in the phone drawer, which the header's menu button opens. */}
-            <div className="hidden shrink-0 border-t border-line2 py-1.5 md:block">
-              <button onClick={toggleRail} aria-controls="sidebar" aria-expanded={!rail} aria-label={rail ? 'Expand the sidebar' : 'Collapse the sidebar'}
-                title={rail ? undefined : 'Collapse the sidebar ([)'} data-tip={rail ? 'Expand the sidebar' : undefined} data-tip-sub={rail ? '[' : undefined}
-                className={cn('grid size-8 place-items-center rounded-full text-ink3 hover:bg-panel2 hover:text-ink', rail ? 'mx-auto' : 'ml-1')}>
-                {rail ? <PanelLeftOpen size={17} aria-hidden /> : <PanelLeftClose size={17} aria-hidden />}
-              </button>
-            </div>
+          <aside id="sidebar" aria-label="Sidebar"
+            className={cn('fixed bottom-0 left-0 top-12 z-30 border-r border-line bg-panel shadow-2xl md:z-20 md:flex md:shadow-none', menu ? 'flex' : 'hidden')}>
+            <NavRail path={path} section={section} />
           </aside>
           {/^\/(inbox|messages|documents|assistant|live)(\/|$)/.test(path)
             // Mail-client pages, the Assistant and a live call fill the whole area beside the sidebar: their own panes scroll, the page does not.
-            ? <main className={cn('flex h-[calc(100dvh-3rem)] min-w-0 flex-col overflow-hidden', rail ? 'md:ml-14' : 'md:ml-[250px]')}><BackLine flush /><SetupBar />{children ?? <Outlet />}</main>
+            ? <main className={cn('flex h-[calc(100dvh-3rem)] min-w-0 flex-col overflow-hidden', side)}><BackLine flush /><SetupBar />{children ?? <Outlet />}</main>
             // Meetings has no breadcrumb trail (Sam, 22 Oct 2026: superfluous; its toolbar is the top of the page). A transcript keeps it.
             // Meetings uses the width a wide window has (Sam, 22 Oct 2026): the mini calendar sits beside the grid
             // Meetings and the Explore graph are a fixed canvas with margins (Sam, 22 Oct 2026): the page does not scroll at all (no
             // fallback scroll either: a few pixels over made it bounce), the calendar or graph fills the window and scrolls inside
             // itself. Other pages are documents and scroll as a whole, without the rubber-band bounce (index.css).
             : <main className={cn('min-w-0 px-3 pt-3 md:px-7 md:pt-4', /^\/(meetings|prep|explore\/graph)\/?$/.test(path) ? 'flex h-[calc(100dvh-3rem)] flex-col overflow-hidden pb-3 md:pb-4' : 'pb-24',
-              /^\/(meetings|prep)\/?$/.test(path) ? 'max-w-[1800px]' : 'max-w-[1490px] md:max-w-[1240px]', rail ? 'md:ml-14' : 'md:ml-[250px]')}>{/^\/(account|settings)\/?$/.test(path) ? null : !/^\/(meetings|prep)\/?$/.test(path) ? <Breadcrumbs crumbs={crumbs} /> : <BackLine />}{/^\/settings\/?$/.test(path) ? null : <SetupBar />}{children ?? <Outlet />}</main>}
-          {rail && tip && (
-            <div role="tooltip" key={tip.text} style={{ top: tip.top, left: tip.left }}
-              className="rail-tip pointer-events-none fixed z-50 flex -translate-y-1/2 items-baseline gap-2 whitespace-nowrap border border-onaccent bg-accent py-1 pl-2.5 pr-3 text-[13px] font-semibold leading-tight text-onaccent shadow-[3px_3px_0_0_var(--color-onaccent)]">
-              <span aria-hidden className="absolute -left-[5px] top-1/2 size-2 -translate-y-1/2 rotate-45 border-b border-l border-onaccent bg-accent" />
-              {tip.text}{tip.sub && <span className="text-[12px] font-normal tabular-nums opacity-70">{tip.sub}</span>}
-            </div>)}
+              /^\/(meetings|prep)\/?$/.test(path) ? 'max-w-[1800px]' : 'max-w-[1490px] md:max-w-[1240px]', side)}>{/^\/(account|settings)\/?$/.test(path) ? null : !/^\/(meetings|prep)\/?$/.test(path) ? <Breadcrumbs crumbs={crumbs} /> : <BackLine />}{/^\/settings\/?$/.test(path) ? null : <SetupBar />}{children ?? <Outlet />}</main>}
           <DocViewerHost />
           <ChatHost />
           <EntityPanelHost />

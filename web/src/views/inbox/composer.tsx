@@ -1,7 +1,9 @@
 // The answer panel's Draft response tab: the composer, its lengths, and files to draw on. What the reply should say, and with a
 // draft on screen what should change, are typed in the assistant pill at the bottom of the tab (Sam, 17 Nov 2026: the Messages
 // pill, "part of the draft response at the bottom"; components/AssistPill.tsx): Draft the reply, or Revise and Write new as two
-// equal buttons (Sam, 16 Nov 2026). No quick asks under it (Sam, 17 Nov 2026: "clunky").
+// equal buttons (Sam, 16 Nov 2026). No quick asks under it (Sam, 17 Nov 2026: "clunky"). Each request is a question in the
+// draft's own Ask SleePO conversation, kept without opening the chat; above the pill, what he asked and what came of it, with
+// Continue in Ask SleePO (Sam, 26 Nov 2026; components/DraftTalk.tsx, assist/draft_chat.py).
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, Check, ChevronDown, ClipboardCopy, ExternalLink, Info, FileText, Forward, Link2, MessageSquarePlus, Paperclip, PenLine, RefreshCw, Reply, ReplyAll, RotateCcw, Upload, X } from 'lucide-react'
@@ -13,6 +15,7 @@ import { FillEditor, countFills } from '@/components/FillEditor'
 import { FillQuestions } from '@/components/FillQuestions'
 import { RevisedStrip } from '@/components/ReviseBar'
 import { AssistPill, type PillAction } from '@/components/AssistPill'
+import { DraftTalk, asksSinceFresh, useDraftChat, useDraftChatRefresh, type PendingAsk } from '@/components/DraftTalk'
 import { OutlookLogo } from '@/components/OutlookLogo'
 import { openCompose } from '@/lib/outlook'
 import { USE_DRAFT } from '@/components/Chat'
@@ -117,6 +120,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
         setJob(j); setBody(j.body); setFromPre(false); setKept({ source: 'generated', at: new Date().toISOString() })
         if (revising.current != null) { setPrev(revising.current); setShowChanges(false); setUnchanged(!!j.unchanged); revising.current = null }
         else { setPrev(null); setShowChanges(false); setUnchanged(false); setAsks([]) }
+        void talkRefresh()
         return
       }
       await new Promise((r) => setTimeout(r, 2000))
@@ -131,6 +135,16 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   // his request, the text on screen, the last text SleePO wrote (the difference is his own wording, kept) and his earlier
   // requests for this draft. Write a new one starts from the thread. After a revision: what changed, Changes, Undo.
   const revising = useRef<string | null>(null)
+  const talk = `reply:${m.id}`
+  const talkQ = useDraftChat(talk)
+  const talkRefresh = useDraftChatRefresh(talk)
+  const [pending, setPending] = useState<PendingAsk | null>(null)
+  const tookAsks = useRef(false)
+  useEffect(() => {   // his earlier requests for this draft come from its conversation, so they survive leaving the email
+    if (tookAsks.current || !talkQ.data) return
+    tookAsks.current = true
+    setAsks((a) => (a.length ? a : asksSinceFresh(talkQ.data.items)))
+  }, [talkQ.data])
   const [prev, setPrev] = useState<string | null>(null)
   const [showChanges, setShowChanges] = useState(false)
   const [unchanged, setUnchanged] = useState(false)
@@ -138,16 +152,19 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   const [running, setRunning] = useState<'draft' | 'revise' | 'fresh' | null>(null)   // which one is writing, for its spinner
   const generate = async (fresh = false, text = '') => {
     if (busy) return
-    setBusy(true); setErr(''); setCopied(false); setRunning(fresh ? 'fresh' : job ? 'revise' : 'draft')
+    const how = fresh ? 'fresh' : job ? 'revise' : 'draft'
+    setBusy(true); setErr(''); setCopied(false); setRunning(how)
     try {
       if (mode === 'forward' && !people.length) throw new Error('Add who to forward it to.')
       const current = job && !fresh ? body : ''
       revising.current = current || null
       if (current) setAsks((a) => [...a, text])
-      const { job: id } = await api.replyGenerate(m.id, text, mode, people, length, current, current ? job?.body ?? '' : '', current ? asks : [])
+      if (text || job) setPending({ words: text, how })   // what he asked stays on screen while it is written (components/DraftTalk.tsx)
+      const { job: id } = await api.replyGenerate(m.id, text, mode, people, length, current, current ? job?.body ?? '' : '', current ? asks : [], job && fresh ? body : '')
       setJid(id)
+      void talkRefresh().then(() => setPending(null))
       await follow(id)
-    } catch (e) { setJid(''); if (alive.current) setErr(String(e instanceof Error ? e.message : e)) }
+    } catch (e) { setJid(''); setPending(null); void talkRefresh(); if (alive.current) setErr(String(e instanceof Error ? e.message : e)) }
     if (alive.current) { setBusy(false); setRunning(null) }
   }
   // Open in Outlook: the draft goes into Sam's Outlook as a real reply in the email's thread, then opens there (Sam,
@@ -264,6 +281,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
               setBody(prev); savedText.current = prev; setPrev(null); setShowChanges(false); setUnchanged(false); setAsks((a) => a.slice(0, -1))
               api.replyWorkingPut(m.id, { body: prev, mode, source: 'edit' }).then(() => setKept({ source: 'edit', at: new Date().toISOString() })).catch(() => setErr('Undo was not kept: edit the text once to keep it.'))
             }} />}
+        <DraftTalk draft={talk} pending={pending} shown={() => ({ body })} mode={mode} className="mx-3 mt-3" />
         {pill('mx-3 mb-3 mt-3')}
       </> : <div className="px-4 pb-3 pt-3">
         {m.needs && !pd && !busy && pre.isSuccess && <div className="mb-3 flex items-center gap-2 rounded-lg bg-panel2 px-3 py-2 text-[12.5px] text-ink2">
@@ -272,6 +290,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
           {LENGTH_LABELS.map((l, i) => <button key={l} role="radio" aria-checked={length === i + 1} onClick={() => setLength(i + 1)}
             className={cn('rounded-full px-2.5 py-0.5 text-[12px] transition-colors', length === i + 1 ? 'bg-panel font-medium text-ink shadow-sm' : 'text-ink2 hover:text-ink')}>{l}</button>)}
         </div>
+        <DraftTalk draft={talk} pending={pending} mode={mode} className="mb-3" />
         {pill('')}
       </div>}
       {err && <div role="alert" className="px-4 pb-3 text-[12.5px] text-hot">{err}</div>}
