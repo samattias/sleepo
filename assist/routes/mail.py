@@ -259,6 +259,7 @@ class ReplyRequest(BaseModel):
     current: str = ""       # the draft on screen: revise it with the instructions as feedback, not a new draft
     base: str = ""          # the last text SleePO wrote: what differs is Sam's own wording, kept (assist/revise.py)
     history: list = []      # his earlier requests for this draft, oldest first
+    shown: str = ""         # the draft on screen when he asked (Write new replaces it): kept in the draft's conversation (assist/draft_chat.py)
 
 
 class Compose(BaseModel):
@@ -289,7 +290,7 @@ def api_replies_generate(body: ReplyRequest, request: Request):
         mode = body.mode if body.mode in ("reply", "replyall", "forward", "followup") else "reply"
         return {"job": replies.start(c, body.item_id, body.instructions[:4000], ASSIST, mode, [str(x)[:120] for x in body.add[:20]],
                                    body.length if body.length in (1, 2, 3, 4, 5) else None, body.current[:12000] or None,
-                                   body.base[:12000] or None, [str(x)[:600] for x in body.history[-5:]])}
+                                   body.base[:12000] or None, [str(x)[:600] for x in body.history[-5:]], body.shown[:20000] or None)}
     except ValueError as e:
         raise HTTPException(404, str(e))
     finally:

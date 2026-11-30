@@ -807,11 +807,13 @@ def _meta_profile():
 
 
 def _meta_org():
-    """The organisation for the app (assist/org.py): its name, CRM regions and the roadmap owner."""
+    """The organisation for the app (assist/org.py): its name, CRM regions, the roadmap owner and which systems it has set up."""
     from . import org
     o = org.get()
     return {"name": o.get("name") or "", "domains": o.get("domains") or [], "crm_regions": (o.get("crm") or {}).get("regions") or [],
-            "roadmap_owner": (o.get("roadmap") or {}).get("owner") or ""}
+            "roadmap_owner": (o.get("roadmap") or {}).get("owner") or "",
+            # which optional pages the sidebar shows until the user chooses (Knowledge › Product and Sales; NavRail.tsx OPTIONAL)
+            "has": {k: bool(o.get(k)) for k in ("crm", "roadmap", "code")}}
 
 
 def _last_refresh():

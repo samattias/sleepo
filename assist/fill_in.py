@@ -182,6 +182,23 @@ def _clean(questions, marks):
     return out[:4]
 
 
+def first_json(out):
+    """The first JSON object in a run's output (26 Nov 2026: an answer followed by more text with braces failed with "Extra data"
+    when everything from the first { to the last } was read as one object)."""
+    text = out or ""
+    dec = json.JSONDecoder()
+    i = text.find("{")
+    while i >= 0:
+        try:
+            o, _ = dec.raw_decode(text, i)
+            if isinstance(o, dict):
+                return o
+        except ValueError:
+            pass
+        i = text.find("{", i + 1)
+    return {}
+
+
 def run(jid):
     """Body of `python -m assist.fill_in <job>`: one tool-free run, its result written next to the job."""
     from . import llm
@@ -197,8 +214,7 @@ def run(jid):
             con.close()
         text = pf.read_text()
         out = llm.run(text, db.ASSIST, timeout=240, purpose=purpose, model=model)
-        m = re.search(r"\{[\s\S]*\}", out or "")
-        data = json.loads(m.group(0)) if m else {}
+        data = first_json(out)
         if j.get("kind") == "fill-questions":
             j["questions"] = _clean(data.get("questions"), j.get("blanks") or [])
             j["ok"] = bool(j["questions"])
