@@ -21,7 +21,7 @@ with the replies already drafted and every meeting already prepared.</p>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/01-tasks.png" alt="SleePO's task list: the next step on each task, ranked by your priorities" width="900">
+  <img src="docs/screenshots/01-actions.png" alt="SleePO's Actions page: what people are waiting on you for beside what SleePO recommends you start" width="900">
 </p>
 
 ---
@@ -56,6 +56,8 @@ SleePO turns what it reads into tasks filed under your strategic bets (your "ini
 dates. The **Next** view ranks the next step on every task by what matters most to you: the bet's weight, who is involved,
 whether someone is blocked on you, and the date. Suggestions wait for your OK; nothing lands on your list by itself.
 
+<p align="center"><img src="docs/screenshots/07-tasks.png" alt="A task open in the Next view: its steps, suggested steps to add, and the mail and meetings linked to it" width="900"></p>
+
 ### Replies written before you open the email
 Every email that needs a response gets a recommended reply, written in your voice (learned from your own sent mail).
 Change it with one line ("shorter", "push back on the date", "warmer"), rewrite just the sentence you select, or answer a
@@ -81,7 +83,8 @@ the latest files and messages on it, and turn any of them into a task in one cli
 ### Ask about anything you're looking at
 Press <kbd>⌘</kbd> <kbd>J</kbd> on an email, a person, a meeting or a task and ask. **Ask SleePO** already knows what's on
 screen, searches everything it holds, and answers with sources. It writes emails as cards you edit in place, drafts
-documents, and lays out options when you have a decision to make.
+documents, and lays out options when you have a decision to make. It opens the links in your mail and messages too: a Claude
+artifact a colleague shared (a deck, a doc, a page), a web page or a PDF.
 
 <p align="center"><img src="docs/screenshots/05-assistant.png" alt="Ask SleePO answering a question about the email on screen" width="900"></p>
 

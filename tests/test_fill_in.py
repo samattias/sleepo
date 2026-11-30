@@ -13,6 +13,12 @@ class FillIn(unittest.TestCase):
         self.assertEqual(fill_in.blanks(DRAFT), ["[FILL: day and time]", "[FILL: which pricing sheet]"])
         self.assertEqual(fill_in.blanks("No blanks here."), [])
 
+    def test_the_first_json_object_is_read(self):
+        out = 'Here you go:\n{"questions": [{"question": "When?"}]}\n\n{"note": "one more"} and {braces}'
+        self.assertEqual(fill_in.first_json(out), {"questions": [{"question": "When?"}]})
+        self.assertEqual(fill_in.first_json("no json {here"), {})
+        self.assertEqual(fill_in.first_json('```json\n{"body": "Hi {name}"}\n```'), {"body": "Hi {name}"})
+
     def test_clean(self):
         marks = fill_in.blanks(DRAFT)
         raw = [{"id": "q1", "header": "A very long header", "question": "When?", "multi": False,

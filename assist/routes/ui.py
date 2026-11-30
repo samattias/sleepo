@@ -12,7 +12,10 @@ router = APIRouter()
 
 
 # ---------------------------------------------------------------- page layouts Sam arranges in the app (settings table, key ui:<name>)
-UI_KEYS = {"today_layout"}   # the Today page's widgets: which ones, in which column and order
+# today_layout: the Today page's widgets, which ones, in which column and order (unused since Actions replaced Today)
+# nav_pages: the optional pages the sidebar shows, {"/roadmap": true, "/pipeline": false, ...}; a page not named follows its
+# default (components/NavRail.tsx OPTIONAL; Sam, 27 Nov 2026: Product and Sales "may not be relevant for everyone")
+UI_KEYS = {"today_layout", "nav_pages"}
 
 
 @router.get("/api/ui/{key}")

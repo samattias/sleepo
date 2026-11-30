@@ -4,9 +4,10 @@ briefing (replies.context, action_context._mail_block, briefing.pack), and liste
 Mail text keeps a link as `label<url>` (Outlook) or a bare URL. Signature icons, social links, images, mailto and meeting
 joins are not documents and are left out. A SharePoint or OneDrive link is matched to what SleePO already holds by its
 address or its file name: a SharePoint file the documents pull read, a local file, an attachment of the same name, or a
-file Sam added to the email himself (Inbox: Add a file). SleePO never fetches a link: a GET can confirm a read or trigger
-an action (unsubscribe, approve), and a new sharing link cannot be opened without Microsoft Graph. A link it cannot match
-is named as not read, so the writer says so instead of guessing, and Sam can add the file.
+file Sam added to the email himself (Inbox: Add a file). The writers here never fetch a link: a GET can confirm a read or
+trigger an action (unsubscribe, approve), and a new sharing link cannot be opened without Microsoft Graph. A link it cannot
+match is named as not read, so the writer says so instead of guessing, and Sam can add the file. Ask SleePO can open one
+when asked (ask-open, assist/open_link.py, 30 Nov 2026), with guards against exactly those GETs.
 """
 import json
 import re
@@ -33,11 +34,12 @@ DOWNLOAD_DAYS = 30
 
 
 def _unwrap(url):
-    """Outlook Safe Links wrap the real address in ?url=."""
+    """Outlook Safe Links wrap the real address in ?url=, the company's mail filter (EdgePilot, company590.com) in ?u=."""
     p = urlparse(url)
-    if p.netloc.endswith("safelinks.protection.outlook.com"):
-        real = parse_qs(p.query).get("url")
-        if real:
+    key = "url" if p.netloc.endswith("safelinks.protection.outlook.com") else "u" if p.netloc.endswith("company590.com") else None
+    if key:
+        real = parse_qs(p.query).get(key)
+        if real and real[0].startswith(("http://", "https://")):
             return real[0]
     return url
 
