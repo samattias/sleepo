@@ -16,6 +16,7 @@ import { FileIcon } from '@/components/FileIcon'
 import { ItemRow, WorkBar, useWork, type Work, type WorkItem } from '@/components/InitnfhgjcAlmi'
 import { usePageTitle, useSearchSync } from '@/lib/nav'
 import { NewSince } from '@/components/NewSince'
+import { NextAction } from '@/components/NextAction'
 
 const pill = 'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors disabled:opacity-60'
 const HEALTH: Record<string, string> = { 'on track': 'bg-accent ring-1 ring-ink/30', 'at risk': 'bg-transparent ring-2 ring-inset ring-hot', 'off track': 'bg-hot', blocked: 'bg-hot' }
@@ -95,6 +96,8 @@ export function TopicPage({ id, open }: { id: number; open?: string }) {
             className={cn(pill, 'ml-auto text-ink2 hover:bg-panel2 hover:text-ink')}><X size={13} aria-hidden />Set aside</button>}
         </div>
       </section>
+
+      <NextAction base={base} onTaken={refresh} />
 
       <WorkBar subj={{ kind: 'topic', base, key: `topic-${id}`, name: t.title, work: t.work }} w={w} />
 

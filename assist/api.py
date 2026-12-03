@@ -219,9 +219,9 @@ def log(line):
 # ---- refresh progress: named phases, each timed; past runs give the estimate for the next one
 PHASES = {"sync": ["Calendar", "Granola meetings", "Local files", "Mail sync", "Documents", "Open items"],
           "full": ["Calendar", "Granola meetings", "Local files", "Mail sync", "Mail (Claude)", "Salesforce", "Knowledge base",
-                   "Calendar, Teams, Slack", "Linking", "Documents", "Open items", "Initiatives", "Top of mind", "Tasks", "Meeting prep", "Meeting follow-ups"]}
+                   "Calendar, Teams, Slack", "Linking", "Documents", "Open items", "Initiatives", "Top of mind", "Next actions", "Tasks", "Meeting prep", "Meeting follow-ups"]}
 DEFAULT_SECS = {"Calendar": 5, "Granola meetings": 40, "Local files": 20, "Mail sync": 30, "Mail (Claude)": 180, "Salesforce": 90, "Knowledge base": 300,
-                "Calendar, Teams, Slack": 150, "Linking": 10, "Documents": 60, "Open items": 150, "Initiatives": 90, "Top of mind": 120, "Tasks": 100,
+                "Calendar, Teams, Slack": 150, "Linking": 10, "Documents": 60, "Open items": 150, "Initiatives": 90, "Top of mind": 120, "Next actions": 90, "Tasks": 100,
                 "Meeting prep": 180, "Meeting follow-ups": 150, "sync:Open items": 2}   # mode:phase overrides a phase that differs by mode
 HISTORY = db.db_path().parent / "refresh_history.json"
 
@@ -591,6 +591,8 @@ def refresh(mode):
         ok &= run([PY, "-m", "assist.cli", "ini-tag", "--days", "7"], ASSIST, env)
         phase("Top of mind")   # the topics of the last days, filed under the initiatives (assist/topics.py); tool-free, after who said what
         run([PY, "-m", "assist.cli", "topics"], ASSIST, env)   # a failed run keeps the last set and does not fail the refresh
+        phase("Next actions")   # one next best action per initiative and topic whose material changed (assist/next_action.py), tool-free;
+        run([PY, "-m", "assist.cli", "next-actions"], ASSIST, env)   # a failure keeps the last ones and does not fail the refresh
         phase("Tasks")   # 22 Oct 2026: Tasks replaced Actions. Steps closed by evidence, new register items and the assistant's
         # proposals become suggestions Sam accepts or dismisses (assist/tasks.py); nothing is added to his list without him
         # the past tasks rebuilt from what Sam did (assist/task_history.py): only the last complete week, when it is not built

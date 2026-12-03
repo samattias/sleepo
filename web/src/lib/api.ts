@@ -128,6 +128,8 @@ export type DraftRequest = { id: number; words: string; how: 'draft' | 'revise' 
   at: string; state: 'running' | 'revised' | 'new' | 'unchanged' | 'error' | 'answered' | 'stopped'; error: string }
 export type DraftChat = { thread: string | null; items: DraftRequest[] }
 export type DraftShown = { to?: string[]; cc?: string[]; subject?: string; body: string }
+// an email's message in English (assist/translate.py): lang is the language it was written in; cut when only its first part was translated
+export type Translation = { lang: string; subject: string; text: string; cut?: boolean; created_at?: string }
 export type ReplyJob = { running: boolean; ok: boolean | null; subject: string; body: string; notes: string; error: string; reply_to: string; revised?: boolean; unchanged?: boolean }
 // Inbox › Drafts (assist/new_mail.py, Sam 26 Oct 2026): Outlook's drafts (read from Apple Mail, never stored), new emails written in
 // SleePO, replies in progress, and new emails SleePO recommends (email actions on task steps)
@@ -419,6 +421,12 @@ export type PersonPageData = { id: number; name: string; email: string; teams: s
 export type PersonSummaryRef = { kind: 'item' | 'topic' | 'meeting' | 'email' | 'chat' | 'event'; label: string; url: string; date: string | null }
 export type PersonSummary = { person_id: number; name: string; summary: { situation: string; raise: { text: string; refs: string[] }[] }
   refs: Record<string, PersonSummaryRef>; newest: string | null; created_at: string; prompt_version: string; model?: string | null }
+// the next best action on an initiative or a topic (assist/next_action.py)
+export type NextActionRef = { label: string; url: string; ref_type?: string; ref_id?: number | null; task_id?: number }
+export type NextAction = { subject: string; name: string; kind: 'email' | 'message' | 'document' | 'decide' | 'none'; title: string; why: string; to: string[]
+  brief: string; refs: Record<string, NextActionRef>; item_id: number | null; app: string | null; basis: string | null; created_at: string
+  taken_at: string | null; thread: string | null; model?: string | null }
+export type NextState = { action: NextAction | null; running: boolean; error: string | null; stale: string }
 export type PersonSummaryState = { summary: PersonSummary | null; running: boolean; error: string | null; newer: boolean; activity: string | null }
 export type PersonTopic = { id: number; title: string; summary: string; ask: string; initiative: string | null; initiative_slug: string | null; area_name: string | null
   private: boolean; pinned: boolean; raised: string; last_ts: string | null; is_new: boolean }
@@ -493,6 +501,11 @@ export const api = {
   // every button on the page is a conversation in Ask SleePO: intent email | document | decide ('' = Ask in chat); prompt is
   // its first question, which the app sends at once
   workChat: (base: string, focus: string[], intent = '') => send<{ thread: string; hint: string }>('POST', `${base}/chat`, { focus, intent }),
+  // the page's next best action: the latest, a new one (dismiss: not the current one again), and taking it (a conversation whose
+  // first message, prompt, the app sends at once)
+  nextAction: (base: string) => get<NextState>(`${base}/next`),
+  nextActionStart: (base: string, dismiss = false) => post<{ job: string }>(`${base}/next`, { dismiss }),
+  nextActionTake: (base: string) => post<{ thread: string; prompt: string }>(`${base}/next/take`, {}),
   topic: (id: number) => get<TopicPage>(`/api/topics/${id}`),
   linksReview: (n = 20) => get<{ sample: LinkSample[]; quality: LinkQuality; history: { at: string; precision: number | null; recall: number | null }[] }>(`/api/links/review?n=${n}`),
   itemLinks: (id: number) => get<ItemLink[]>(`/api/items/${id}/links`),
@@ -730,6 +743,9 @@ export const api = {
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText); return (await r.json()) as { job: string }
   },
   rewriteJob: (job: string) => get<ReplyJob & { part: string }>(`/api/replies/jobs/${job}`),
+  // one message of an email in English (assist/translate.py): the translation at once when SleePO made it before, else a job
+  translate: (id: number, b: { text: string; subject?: string }) => send<{ translation?: Translation; job?: string }>('POST', `/api/mail/${id}/translate`, b),
+  translateJob: (job: string) => get<{ running: boolean; ok: boolean | null; error?: string; translation?: Translation }>(`/api/translate/jobs/${job}`),
   // a call in progress (assist/live_call.py): the Granola transcript so far, polled; a question about it is a job
   live: (event?: string, note?: string) => get<LiveState>(`/api/live?${new URLSearchParams({ ...(event ? { event } : {}), ...(note ? { note } : {}) })}`),
   liveAsk: (b: { question: string; note: string; event?: string; history: { q: string; a: string }[] }) => post<{ job: string }>('/api/live/ask', b),

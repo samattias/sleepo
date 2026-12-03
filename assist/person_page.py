@@ -275,7 +275,7 @@ def on_the_table(con, pid, name, limit=5):
     uniq = [n.split(" ")[0].lower() for (n,) in con.execute("SELECT name FROM people")].count(first) == 1
 
     def is_them(n):
-        n = re.sub(r"\s*\(.*\)$", "", (n or "").strip()).lower()   # "Ivo Brook (山田 太郎)"
+        n = re.sub(r"\s*\(.*\)$", "", (n or "").strip()).lower()   # "Nell Harlow (山田 太郎)"
         return bool(n) and n != "you" and (n in names or (uniq and n.split(" ")[0] == first))
 
     out = []

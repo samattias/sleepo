@@ -62,6 +62,7 @@
   assist prep-write <event_id> [--notes "..."] | --upcoming [--days N]   write meeting briefs with a tool-free run (assist/prepgen.py)
   assist remember-learn [--days N] | remember-list   what SleePO remembers from what Sam told it (assist/remember.py)
   assist topics [--days N] [--dry]                   top of mind: the topics Sam discussed in the last days (assist/topics.py)
+  assist next-actions [--all] [--only SLUG]          the next best action on each initiative and topic whose material changed (assist/next_action.py)
   assist embed-sync                                 search by meaning: embed the search index locally (assist/embed.py)
   assist prep-context <event_id>                context pack for one meeting, for the /prep skill
   assist followup-write <meeting_id> [--notes "..."] | --recent [--hours N]   actions from what was said in a recorded meeting (assist/followup.py)
@@ -307,6 +308,22 @@ def main(argv=None):
     elif cmd == "briefing-job":
         from . import briefing
         briefing.run_job(argv[1])
+    elif cmd == "translate-job":   # one message of an email in English (assist/translate.py), from the Inbox's Translate button
+        from . import translate
+        translate.run_job(argv[1])
+    elif cmd == "next-action-job":   # the next best action on one initiative or topic (assist/next_action.py), from its page
+        from . import next_action
+        next_action.run_job(argv[1])
+    elif cmd == "next-actions":   # the next best action on every initiative and topic that has none or whose material changed
+        from . import next_action
+        if "--only" in argv:
+            slug = argv[argv.index("--only") + 1]
+            rec = next_action.write_now(con, slug)
+            next_action._keep(con, slug, rec)
+            print(json.dumps({k: v for k, v in rec.items() if k != "history"}, indent=1, ensure_ascii=False))
+        else:
+            ok, bad = next_action.refresh(con, only_stale="--all" not in argv)
+            print(f"next actions: {ok} written, {bad} failed")
     elif cmd == "person-summary-job":   # where things stand with one person (assist/person_summary.py), from their page
         from . import person_summary
         person_summary.run_job(argv[1])

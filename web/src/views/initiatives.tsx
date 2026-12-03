@@ -24,6 +24,7 @@ import { InitiativeTasks } from '@/views/tasks'
 import { TopOfMind } from '@/components/TopOfMind'
 import { TZ, LOCALE } from '@/lib/time'
 import { NewSince, useGraphChanges } from '@/components/NewSince'
+import { NextAction } from '@/components/NextAction'
 
 const day = (iso?: string | null) => iso ? new Intl.DateTimeFormat(LOCALE, { timeZone: TZ, day: 'numeric', month: 'short' }).format(new Date(iso.length === 10 ? iso + 'T12:00:00Z' : iso)) : ''
 const HEALTH: Record<string, { dot: string; label: string }> = {
@@ -137,6 +138,8 @@ export function InitiativePage({ slug, open }: { slug: string; open?: string }) 
         </div>
         <KeyPeople people={x.people} all={people.data} />
       </header>
+
+      <NextAction base={base} onTaken={reload} />
 
       <WorkBar subj={{ kind: 'initiative', base, key: `ini-${slug}`, name: x.name, work: x.work }} w={w} />
 

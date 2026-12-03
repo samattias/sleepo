@@ -48,6 +48,10 @@ REGISTRY = [
      "Opening a person's page when the last one is out of date", "/people", r"person-summary", r"^You write where things stand"),
     ("brief", "Daily brief", "Writes a daily brief (the three things that matter, decisions and people waiting) when asked; not part of the refresh.", "On demand (/brief)", "/",
      r"brief", r"brief"),
+    ("next", "Next best actions", "Chooses the one next action on each initiative and top-of-mind topic: an email, a message, a document or a decision, done in Ask SleePO with one click.",
+     "Refresh, and opening an initiative or topic page", "/initiatives", r"next-action", r"^You choose the one next best action"),
+    ("translate", "Translation", "Translates a message of an email into English when you click Translate to English; kept a week so it opens translated.",
+     "On demand, from the Inbox", "/inbox", r"translate", r"^You translate an email into English"),
     ("replies", "Reply drafting", "Drafts an email reply in your voice, with no tools.", "On demand", "/inbox", r"repl", r"You are drafting an email"),
     ("drafts", "New emails", "Writes new emails (not replies) in your voice in the Inbox's Drafts, and recommends the new emails you should send, as task suggestions.",
      "Refresh, and Drafts › Suggest emails or Write", "/inbox", r"new.mail|drafts-suggest|mail-draft", r"You are drafting a new email|recommend the NEW emails"),
@@ -60,7 +64,7 @@ REGISTRY = [
 DOING = {"refresh": "Refreshing every source", "mail": "Storing new mail", "chat": "Pulling Teams and Slack",
          "salesforce": "Pulling the open pipeline", "linking": "Linking items to people and initiatives", "graph": "Bringing records up to date", "loops": "Checking open items",
          "initiatives": "Updating initiatives", "topics": "Finding what is top of mind", "todo": "Suggesting tasks", "taskplan": "Planning a task", "prep": "Writing meeting briefs", "followup": "Suggesting meeting follow-ups",
-         "brief": "Writing the daily brief", "replies": "Drafting a reply", "drafts": "Writing a new email", "deliverables": "Planning a document", "briefings": "Writing an email briefing", "reviews": "Reviewing a file","docs": "Reading documents"}
+         "brief": "Writing the daily brief", "next": "Choosing next best actions", "translate": "Translating an email", "replies": "Drafting a reply", "drafts": "Writing a new email", "deliverables": "Planning a document", "briefings": "Writing an email briefing", "reviews": "Reviewing a file","docs": "Reading documents"}
 
 
 PHASE_AGENT = {"Mail (Claude)": "mail", "Salesforce": "salesforce", "Calendar, Teams, Slack": "chat", "Linking": "linking",
