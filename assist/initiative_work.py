@@ -575,6 +575,11 @@ lay out the most pressing ({USER.he} can pick another). Lay it out, short:
 - who to consult, what is missing, and by when it should be decided.
 Judge positions and evidence, never character, and apply the {USER.role_short} soul (your instructions name it). End by asking for {USER.his}
 call; propose recording it only once {USER.he} has given it.""",
+    # only from a next best action (assist/next_action.py): a reply in a Teams or Slack conversation SleePO holds
+    "message": f"""{USER.first} chose to reply in a Teams or Slack conversation. Write the reply in {USER.his} chat voice as a block with that
+message's item id, the text only (```teams <item id>, or ```slack <item id> for Slack), then one short line on what you assumed.
+When it turns on something only {USER.first} knows, ask first instead: at most three short questions, each with the two or three
+likely answers from the context, and no message yet.""",
 }
 WAIT = {
     "email": "**Write an email.** Who is it for, and what should it say? Tell me in a line or two, with anything I should know "
@@ -587,15 +592,17 @@ WAIT = {
 NOW = {"email": "Write the email that moves this forward", "document": "Propose the document this needs", "decide": "Find the decision I need to take now"}
 HINT = {"email": "Who is the email for, and what should it say?", "document": "What is the document, and who is it for?",
         "decide": "Which decision is it? Anything I should know?"}
-LABEL = {"email": "Email", "document": "Document", "decide": "Decide"}
+LABEL = {"email": "Email", "document": "Document", "decide": "Decide", "message": "Message"}
 
 
-def to_chat(con, slug, focus=(), intent=""):
+def to_chat(con, slug, focus=(), intent="", action=None):
     """An Ask SleePO conversation on the initiative or topic: its status or summary as the first answer, the pack (for a
     document also the org, company facts, strategy and voice) in its folder. intent: the button Sam pressed (email, document,
     decide; empty for Ask in chat), whose instruction rides with Sam's first message. Nothing is asked for him: the first answer
     ends by asking what he wants (WAIT), with one follow-up that leaves it to SleePO (NOW). Returns {thread, hint}: hint is the
-    message box's placeholder (empty for Ask in chat)."""
+    message box's placeholder (empty for Ask in chat).
+    action: the page's next best action Sam took (assist/next_action.py): the first answer names it instead of asking what he
+    wants, the instruction carries its brief, and his first message (the action) is sent by the app at once."""
     from . import chat
     sj = subject(con, slug)
     intent = intent if intent in DO else ""
@@ -630,11 +637,21 @@ def to_chat(con, slug, focus=(), intent=""):
     ctx = ctx.replace("{name}", sj["name"]).replace("{subject}", slug)
     if intent:
         ctx += ("\n\n[What to do now. " + DO[intent] + (f" He picked these to work from (they come first in the context): {picked}." if picked else "") + "]")
-    if intent:
+    if action and intent:
+        why = re.sub(r"\s*\[[^\]]*\]", "", action.get("why") or "").strip()
+        L += ["", f"**Next best action:** {action['title']}"] + ([why] if why else [])
+        follow = []
+        ctx += (f"\n\n[SleePO suggested this next step on the page and {USER.first} chose it: “{action['title']}”."
+                + (f" What it must achieve: {action['brief']}" if action.get("brief") else "")
+                + (f" Who it is for or involves: {', '.join(action['to'])}." if action.get("to") else "")
+                + (f" Reply in the conversation of item {action['item_id']}: a ```{action.get('app') or 'teams'} {action['item_id']} block." if intent == "message" and action.get("item_id") else "")
+                + f" {USER.his.capitalize()} message below is the go-ahead: do it now, and ask first only when something only {USER.he} knows is missing.]")
+    elif intent:
         L += ["", WAIT[intent]]
         follow = [NOW[intent]]
-    answer = "\n".join(L) + "\n\n```followups\n" + json.dumps(follow) + "\n```"
-    tid = chat.seed(f"{LABEL[intent] if intent else kind}: {sj['name']}", f"Let's work on {sj['name']}", answer, ctx, {file: md})
+    answer = "\n".join(L) + ("\n\n```followups\n" + json.dumps(follow) + "\n```" if follow else "")
+    title = _clip(action["title"], 80) if action and intent else f"{LABEL[intent] if intent else kind}: {sj['name']}"
+    tid = chat.seed(title, f"Let's work on {sj['name']}", answer, ctx, {file: md})
     return {"thread": tid, "hint": HINT.get(intent, "")}
 
 

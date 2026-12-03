@@ -29,6 +29,8 @@ export function blockText(n: Node): string {
   walk(n)
   return out.replace(/ /g, ' ').replace(/[ \t\r]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
 }
+// The text of a piece of an email's HTML, as blockText reads it (the Translate button reads a message this way)
+export const htmlText = (html: string) => blockText(new DOMParser().parseFromString(html, 'text/html').body)
 const flat = (s: string | null | undefined) => (s ?? '').replace(/[\s ]+/g, ' ').trim()
 
 // "Bryn Mercer <f@x.com>", "Mercer, Bryn [mailto:f@x.com]", "f@x.com"

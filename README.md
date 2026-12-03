@@ -76,7 +76,9 @@ from [Granola](#recommended-granola-and-fluidvoice)).
 ### See what's top of mind
 The **Initiatives** page opens on the topics that came up in the last seven days across calls, mail and chat, filed
 under your bets: who raised each topic, where it stands and what is on you. Pin the ones you're working on, open a topic to see
-the latest files and messages on it, and turn any of them into a task in one click.
+the latest files and messages on it, and turn any of them into a task in one click. Every bet and every topic carries
+its next best action, an email, a message, a document or a decision to settle, with why now; one click has Ask SleePO
+start on it.
 
 <p align="center"><img src="docs/screenshots/02-initiatives.png" alt="Top of mind topics and the initiatives they belong to" width="900"></p>
 
@@ -101,6 +103,8 @@ you keep or drop.
   they just agree?" (needs [Granola](https://granola.ai)).
 - **Talk instead of typing.** Every box where you tell SleePO what you want has a microphone. Click it, say what you
   want, and [FluidVoice](https://github.com/altic-dev/FluidVoice) types it in.
+- **Read any email in English.** A message written in another language has a small **Translate to English** above it;
+  click it and the English shows in its place, with the original a click away.
 - **People first.** Every name opens that person's page: their role, your next meeting, your latest exchanges and what you
   owe each other.
 - **It remembers what you tell it.** Say "never copy finance on early pricing drafts" once and SleePO keeps to it. It learns

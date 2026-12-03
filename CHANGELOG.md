@@ -2,11 +2,19 @@
 
 Newest first. The website shows the latest three.
 
+## 1 Dec 2026
+- **Translate an email into English.** An email (or a message quoted in it) written in another language, such as French,
+  German or Japanese, has a small **Translate to English** button above it. The English shows in its place, with **Show
+  original**, and the email opens in English the next time.
+
 ## 30 Nov 2026
 - **Ask SleePO opens links.** A Claude artifact someone sends you (a deck slide by slide, a Claude Doc, a page), a web page
   or PDF, or a link to an email or Teams message: ask about it and SleePO reads it. It opens only links in your mail,
   messages and documents or ones you paste, and never links that would do something when opened, such as unsubscribe or
   approve.
+- **A next best action on every bet and topic.** Open an initiative or a top-of-mind topic and SleePO names the one thing
+  to do next (an email, a Teams or Slack reply, a document, or a decision to settle), with why now and what it rests on.
+  One click starts it in Ask SleePO; **Something else** asks for a different one.
 
 ## 27 Nov 2026
 - **A simpler sidebar.** The pages you use every day are larger icons with their names under them, as in Slack. Knowledge
