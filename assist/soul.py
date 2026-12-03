@@ -67,6 +67,8 @@ USES = [
     ("briefing", "Email briefings (Inbox)", "company", [COMPANY_RULES], "carried"),
     ("briefing", "Email briefings (Inbox)", "cpo", [CPO_RULES], "carried"),
     ("people", "Where things stand (person pages)", "company", [COMPANY_RULES], "carried"),
+    ("next", "Next best actions (initiative and topic pages)", "company", [COMPANY_RULES], "carried"),
+    ("next", "Next best actions (initiative and topic pages)", "cpo", [CPO_RULES], "carried"),
     ("review", "File reviews (Messages)", "company", [COMPANY_RULES], "carried"),
     ("review", "File reviews (Messages)", "cpo", [CPO_RULES, CPO_DRAFTS], "carried"),
     ("loops", "Open items check", "company", None, "inline"),

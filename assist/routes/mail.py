@@ -552,6 +552,36 @@ def api_rewrite_part(body: RewritePartRequest, request: Request):
         c.close()
 
 
+class TranslateRequest(BaseModel):
+    text: str = ""      # one message of the email, as the page shows it
+    subject: str = ""   # the email's subject, with its first message
+
+
+@router.post("/api/mail/{item_id}/translate", dependencies=[Depends(json_only)])
+def api_mail_translate(item_id: int, body: TranslateRequest, request: Request):
+    """One message of this email in English (assist/translate.py): the translation at once when SleePO made it before, else a
+    job to poll at /api/translate/jobs/{id}. Nothing is sent."""
+    from .. import translate
+    c = con()
+    try:
+        return translate.start(c, item_id, body.text[:60000], body.subject[:300])
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        c.close()
+
+
+@router.get("/api/translate/jobs/{jid}")
+def api_translate_job(jid: str):
+    from .. import translate
+    j = translate.JOBS.get(jid)
+    if not j:
+        raise HTTPException(404, "This translation is no longer available. Translate it again.")
+    return _nocache(j)
+
+
 @router.post("/api/fill/answers", dependencies=[Depends(json_only)])
 def api_fill_answers(body: FillAnswersRequest, request: Request):
     """Sam's answers fill the blanks in the draft as it stands (assist/fill_in.py): a job to poll at /api/replies/jobs/{id}."""

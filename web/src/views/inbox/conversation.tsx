@@ -13,7 +13,7 @@ import { ItemLinks } from '@/components/ItemLinks'
 import { PersonLink } from '@/components/PersonLink'
 import { api, type MailFull, type Person, type ThreadItem } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
-import { hasRemoteImages, splitThread } from '@/lib/emailhtml'
+import { hasRemoteImages, htmlText, splitThread } from '@/lib/emailhtml'
 import { Avatar, Empty, Loading, RetentionDays, Tag, popoverClass } from '@/components/ui'
 import { AttachmentChip, Body, EmailFrame } from '@/components/Email'
 import { DocumentCreator } from '@/components/DocumentCreator'
@@ -21,6 +21,7 @@ import { TaskCreator } from '@/components/TaskCreator'
 import { USE_DRAFT } from '@/components/Chat'
 import { Briefing } from '@/components/Briefing'
 import { PlainText } from '@/components/PlainText'
+import { Translatable } from '@/components/Translate'
 import { fullWhen as fullWhenOf } from '@/lib/time'
 import { Composer } from './composer'
 import { type Entry, type Mode, type Panel, type Who, isMe, nm, primaryBtn, toolBtn, typing } from './model'
@@ -248,7 +249,7 @@ export function Conversation({ m, who, onBack, onNeeds }: { m: Entry; who: Who; 
                   <span className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-ink2 group-hover/more:text-ink">Show all<ChevronDown size={14} aria-hidden className="transition-transform group-hover/more:translate-y-0.5" /></span></button>
               : <MsgCard key={x.key} x={x} person={who(x.from)} who={who} open={x.latest || x === newest}>
                   {x.load != null ? <StoredBody id={x.load} remote={remote} />
-                    : <><MsgBody x={x} mailId={m.id} css={split?.css} remote={remote} attachments={d.attachments} />
+                    : <><MsgBody x={x} mailId={m.id} part={x.key} subject={x.latest ? d.subject ?? m.subject : undefined} css={split?.css} remote={remote} attachments={d.attachments} />
                       {x.latest && files.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{files.map((a) => <AttachmentChip key={a.id} mail={d.id} a={a} webLink={d.web_link} />)}</div>}</>}
                 </MsgCard>)}
         </div>
@@ -454,10 +455,15 @@ function MsgCard({ x, person, who, open: start, children }: { x: Msg; person?: P
   )
 }
 
-function MsgBody({ x, mailId, css, remote, attachments }: { x: Pick<Msg, 'html' | 'text'>; mailId: number; css?: string; remote: boolean; attachments?: MailFull['attachments'] }) {
-  return x.html != null
-    ? <div className="mailpaper"><EmailFrame mailId={mailId} html={x.html} css={css} remote={remote} attachments={attachments} /></div>
-    : <PlainText text={x.text ?? ''} />
+// One message's body, with Translate to English above it when it reads as another language (components/Translate.tsx).
+// part names the message within its email (h0, t1, own), so a translation is remembered per message.
+function MsgBody({ x, mailId, part, subject, css, remote, attachments }: { x: Pick<Msg, 'html' | 'text'>; mailId: number; part: string; subject?: string; css?: string; remote: boolean; attachments?: MailFull['attachments'] }) {
+  const text = useMemo(() => (x.html != null ? htmlText(x.html) : x.text ?? ''), [x.html, x.text])
+  return <Translatable mailId={mailId} part={part} text={text} subject={subject}>
+    {x.html != null
+      ? <div className="mailpaper"><EmailFrame mailId={mailId} html={x.html} css={css} remote={remote} attachments={attachments} /></div>
+      : <PlainText text={x.text ?? ''} />}
+  </Translatable>
 }
 
 // A stored message of the thread that the selected email does not quote (often Sam's own reply, or another branch of the
@@ -476,7 +482,7 @@ function StoredBody({ id, remote }: { id: number; remote: boolean }) {
   if (!d || !view) return <Loading />
   const files = d.attachments.filter((a) => !a.is_inline || !(d.body ?? '').includes(`cid:${a.content_id}`))
   return <>
-    <MsgBody x={view} mailId={id} css={view.css} remote={remote} attachments={d.attachments} />
+    <MsgBody x={view} mailId={id} part="own" css={view.css} remote={remote} attachments={d.attachments} />
     {files.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{files.map((a) => <AttachmentChip key={a.id} mail={id} a={a} webLink={d.web_link} />)}</div>}
   </>
 }

@@ -52,6 +52,25 @@ def _record(subj, body):
     return _run(initiative_work.record, subj, body.question, body.choice, body.note, body.task_id, body.decided, body.refs)
 
 
+class NextIn(BaseModel):
+    dismiss: bool = False             # Something else: turn the current action down, then write another
+
+
+def _next_state(subj):
+    from .. import next_action
+    return _nocache(_run(next_action.state, subj, code=404))
+
+
+def _next_start(subj, body):
+    from .. import next_action
+    return {"job": _run(next_action.start, subj, body.dismiss, code=404)}
+
+
+def _next_take(subj):
+    from .. import next_action
+    return _run(next_action.take, subj)
+
+
 def _chat(subj, body):
     from .. import initiative_work
     return _run(initiative_work.to_chat, subj, body.focus, body.intent, code=404)
@@ -76,6 +95,24 @@ def api_ini_chat(slug: str, body: ChatIn):
     """An Ask SleePO conversation that starts from the initiative's status, with its pack in the conversation's folder and the
     instruction of the button Sam pressed; returns {thread, prompt} (prompt: the first question, which the app sends)."""
     return _chat(slug, body)
+
+
+# the next best action on the page (assist/next_action.py; Sam, 30 Nov 2026): the latest, a new one, and taking it, which
+# starts an Ask SleePO conversation whose first message (the action) the app sends at once. Nothing is sent to anyone.
+@router.get("/api/initiatives/{slug}/next")
+def api_ini_next(slug: str):
+    """The initiative's next best action, whether it should be written again and whether one is being written. Reads only."""
+    return _next_state(slug)
+
+
+@router.post("/api/initiatives/{slug}/next", dependencies=[Depends(json_only)])
+def api_ini_next_start(slug: str, body: NextIn):
+    return _next_start(slug, body)
+
+
+@router.post("/api/initiatives/{slug}/next/take", dependencies=[Depends(json_only)])
+def api_ini_next_take(slug: str):
+    return _next_take(slug)
 
 
 # ------------------------------------------------------------------------------------------------ a top-of-mind topic
@@ -117,3 +154,18 @@ def api_topic_decide_record(tid: int, body: RecordIn):
 @router.post("/api/topics/{tid}/work/chat", dependencies=[Depends(json_only)])
 def api_topic_chat(tid: int, body: ChatIn):
     return _chat(f"topic:{tid}", body)
+
+
+@router.get("/api/topics/{tid}/work/next")
+def api_topic_next(tid: int):
+    return _next_state(f"topic:{tid}")
+
+
+@router.post("/api/topics/{tid}/work/next", dependencies=[Depends(json_only)])
+def api_topic_next_start(tid: int, body: NextIn):
+    return _next_start(f"topic:{tid}", body)
+
+
+@router.post("/api/topics/{tid}/work/next/take", dependencies=[Depends(json_only)])
+def api_topic_next_take(tid: int):
+    return _next_take(f"topic:{tid}")

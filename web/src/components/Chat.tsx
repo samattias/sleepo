@@ -217,6 +217,7 @@ type Chat = {
   send: (text: string, o?: SendOpts) => void; stop: () => void; fresh: () => void; pick: (id: string) => void; remove: (id: string) => void; handoff: () => void
   box: RefObject<HTMLTextAreaElement | null>; focus: () => void
   chip: PageCtx | null; dropChip: () => void; startHere: () => void   // what a new chat from the floating button holds (assist/page_context.py)
+  minimise: () => void   // hides the panel; the badge or ⌘J brings back the same conversation
   ask: (text: string, ctx: PageCtx | null) => void                   // the badge's hover menu: a new chat about ctx, asked at once
   hint: string   // the placeholder the page that opened this conversation asked for, until Sam writes in it
 }
@@ -410,7 +411,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const loadChip = () => { if (live.current.full) { setChip(null); return } api.chatPageContext(herePath()).then((r) => setChip(chipOff.current ? null : r.context)).catch(() => setChip(null)) }
   // the floating button and ⌘J (16 Nov 2026): a new chat that holds what is on screen; while the conversation on screen is
   // answering, just the panel with it (New conversation starts another meanwhile)
+  // Minimise (Sam, 30 Nov 2026: "click on the title bar and it would minimize it"): clicking the panel's title bar hides it, and the
+  // badge or ⌘J then brings back the same conversation rather than a new chat; closing (×, Esc) still starts afresh next time
+  const minimised = useRef(false)
+  const minimise = () => { minimised.current = true; setOpen(false) }
+  useEffect(() => { if (open) minimised.current = false }, [open])
   const startHere = () => {
+    if (minimised.current) { setOpen(true); focus(); return }
     if (!live.current.busy) { setTid(null); setTurns([]); setEdits({}); setOpened(null); chipOff.current = false; setChip(null); loadChip() }
     setOpen(true); focus()
   }
@@ -452,7 +459,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const here = useRouterState({ select: (s) => s.location.href })
   useEffect(() => { if (open && !tid && !turns.length && !chipOff.current && !busy) loadChip() }, [here])   // eslint-disable-line react-hooks/exhaustive-deps
   return <Ctx.Provider value={{ open, setOpen, full, tid, turns, edits, setEdit, busy, running, answering, unreadIds, unread, notice, input, setInput, threads, groups, title,
-    send, stop, fresh, pick, remove, handoff, box, focus, hint, chip, dropChip, startHere, ask }}>{children}</Ctx.Provider>
+    send, stop, fresh, pick, remove, handoff, box, focus, hint, chip, dropChip, startHere, minimise, ask }}>{children}</Ctx.Provider>
 }
 
 // ---------------------------------------------------------------- the floating badge and panel (every page but Assistant)
@@ -529,7 +536,8 @@ export function ChatHost() {
         <div role="separator" aria-label="Resize the chat" title="Drag to resize · double-click for the default size" onPointerDown={drag('xy')} onDoubleClick={resetSize}
           className="group/rs absolute -left-1 -top-1 z-20 grid size-6 cursor-nwse-resize place-items-start p-1.5">
           <span className="size-2 rounded-tl-[3px] border-l-2 border-t-2 border-ink3 opacity-0 transition-opacity group-hover/rs:opacity-100" /></div>
-        <header className="flex shrink-0 items-center gap-2 border-b border-line2 py-2.5 pl-4 pr-2.5">
+        <header onClick={(e) => { if (!(e.target as HTMLElement).closest('button, a, input')) c.minimise() }} title="Minimise"
+          className="flex shrink-0 cursor-pointer select-none items-center gap-2 border-b border-line2 py-2.5 pl-4 pr-2.5">
           <Logo size={22} className="shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[14px] font-semibold leading-tight">{showHistory ? 'Conversations' : c.title || 'Ask SleePO'}</div>
