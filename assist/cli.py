@@ -53,6 +53,7 @@
   assist loops [sync|review|extract|dedupe|all]   the open-items register: sync from sources, evidence review, new commitments/decisions, reworded duplicates
   assist brief                   write today's brief from the database (tool-free run) and ingest it
   assist sp-index [--since ISO]   index SharePoint/OneDrive files changed since the last index, by topic (assist/sp_index.py)
+  assist github-stats [--due] [--report]   the public repository's views, clones, stars and copies in use, kept per day (assist/github_stats.py; development copy only)
   assist kb-sync [--repo NAME]    read the knowledge base and product docs repositories in full through the connector (assist/kb_sync.py)
   assist sp-read-list [--limit N] recent SharePoint/OneDrive files to read in full (for /docs-read)
   assist sp-text <file.json>     store text read through the connector: [{"item_id", "text"}]
@@ -590,6 +591,17 @@ def main(argv=None):
             print("code-fetch: updated within the last week, skipped")
         elif not codebase.fetch(repo):
             sys.exit(1)
+    elif cmd == "github-stats":   # the public repository's numbers, kept per day (assist/github_stats.py); the full refresh runs it with --due
+        from . import github_stats
+        if "--report" not in argv:
+            if not github_stats.repo(con):
+                pass   # describe() says why
+            elif "--due" in argv and not github_stats.due():
+                print("github-stats: taken within the last 20 hours, skipped")
+            elif not github_stats.run(con):
+                print(github_stats.describe(github_stats.report(con)))
+                sys.exit(1)
+        print(github_stats.describe(github_stats.report(con)))
     elif cmd == "ask-do":   # the chat asks to do steps on the Mac; waits for the user's answer in the app (assist/desktop.py)
         from . import desktop
         con.close()   # it may wait 25 minutes: hold no database connection meanwhile

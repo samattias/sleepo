@@ -8,7 +8,13 @@ The code folder's VERSION file says which release it is; without one it is a dev
 - check(): once a day (and when the user asks, the account menu's Check for updates) one anonymous request to GitHub's
   releases API for the code's own repository (its git remote). Nothing about the user is sent; the answer is kept in
   jobs/updates.json, never in the database (a write there reloads every tab). Settings `update_check` = off stops the daily
-  check; the button still works.
+  check (the Account page's Version panel switches it); the button still works.
+- check_in(): with that check, at most once a day, a copy running a release downloads the tiny file attached to its own
+  release (check-in.json; scripts/export_code.py attaches it when it publishes). GitHub counts downloads of release files,
+  so the publisher sees how many copies of each release are in use, and never whose (Sam, 10 Dec 2026: "I'm sharing it with a
+  few colleagues. I'm curious to see who's actually using it"; assist/github_stats.py reads the counts). The same anonymous
+  request as the check, with the same generic client name; switching the daily check off stops it, and a development copy
+  never sends it.
 - update(): only on the user's click (`assist.cli update`, started detached by the app): stops when the code folder has
   edits of its own, was downloaded without git, or a refresh is running; backs up the database; fetches the tags and switches
   the code to the release's tag; reinstalls the Python packages when requirements.txt changed; brings the database up to date
@@ -33,6 +39,8 @@ STATE = db.db_path().parent / "jobs" / "updates.json"   # the last check and the
 LOCK = "sleepo-update"
 EVERY = 86400   # the automatic check: once a day
 API = "https://api.github.com/repos/{repo}/releases/latest"
+CHECKIN = "check-in.json"   # attached to every release; its download count is how many copies of that release are in use
+DOWNLOAD = "https://github.com/{repo}/releases/download/v{version}/" + CHECKIN
 AGENT = "SleePO-update-check"   # a generic client name: no user, address or machine in the request
 KEEP_BACKUPS = 3
 RX = re.compile(r"^v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:\.(\d+))?$")
@@ -85,6 +93,15 @@ def current(app=None):
 def _day(v):
     p = parse(v)
     return date(p[0], p[1], p[2]) if p else None
+
+
+def notes_new(changelog, before):
+    """The changelog's entries that the previous release's changelog (`before`) did not have, or had with other words: so an
+    entry dated the same day as that release, written after it, is still in the next release's notes."""
+    def sections(text):
+        return [("## " + part).rstrip() for part in re.split(r"(?m)^## ", text or "")[1:]]
+    had = {" ".join(s.split()) for s in sections(before)}
+    return "\n\n".join(s for s in sections(changelog) if " ".join(s.split()) not in had).strip()
 
 
 def notes_since(changelog, since=None):
@@ -173,8 +190,21 @@ def fetch_latest(name, timeout=10):
             "published": d.get("published_at") or ""}
 
 
+def check_in(name, version, timeout=10):
+    """Download this release's check-in file once: GitHub adds one to its download count. True when it answered with the file;
+    a release published without one, or no network, is simply not counted."""
+    req = urllib.request.Request(DOWNLOAD.format(repo=name, version=version), headers={"User-Agent": AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read(4096)
+            return 200 <= r.status < 300
+    except Exception:
+        return False
+
+
 def check(force=False, app=None, fetch=None):
-    """Ask GitHub for the latest release, at most once a day unless forced. Returns what is known (see status)."""
+    """Ask GitHub for the latest release, at most once a day unless forced, and check in once a day (check_in). Returns what is
+    known (see status)."""
     st = _state()
     last = st.get("checked_ts") or 0
     if not force and time.time() - last < EVERY:
@@ -183,11 +213,18 @@ def check(force=False, app=None, fetch=None):
     if not name:   # a development copy (where releases are made) has nothing to ask; any other copy says why it can't
         err = "" if not current(app) else "This copy's code doesn't come from GitHub."
         return _save(checked=db.now(), checked_ts=time.time(), latest=None, error=err)
+    mine, today = current(app), date.today().isoformat()
+    counted = {"checked_in": today} if mine and st.get("checked_in") != today and check_in(name, mine) else {}
     try:
         latest = (fetch or fetch_latest)(name)
     except Exception as e:   # offline, GitHub down, rate limit: say so, keep what was known
-        return _save(checked=db.now(), checked_ts=time.time(), error=f"Couldn't reach GitHub ({type(e).__name__}).")
-    return _save(checked=db.now(), checked_ts=time.time(), latest=latest, error="")
+        return _save(checked=db.now(), checked_ts=time.time(), error=f"Couldn't reach GitHub ({type(e).__name__}).", **counted)
+    return _save(checked=db.now(), checked_ts=time.time(), latest=latest, error="", **counted)
+
+
+def set_auto(con, on):
+    """The daily check (and with it the check-in) on or off: the Account page's switch."""
+    db.set_setting(con, "update_check", "on" if on else "off")
 
 
 _BG = threading.Lock()

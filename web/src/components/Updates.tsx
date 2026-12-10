@@ -2,6 +2,7 @@
 // corner"; assist/updates.py). The account menu has Check for updates, with the answer under it and Update now when a newer
 // release is out; the picture carries a dot while one is waiting. The Account page's Version panel says the same with the
 // release notes and how the last update went. An update runs only on a click, in the background, then SleePO restarts.
+// The panel's tick box turns the daily check, and the check-in that comes with it (assist/updates.py check_in), on or off.
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Download, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
@@ -26,7 +27,8 @@ function useUpdateActions() {
     mutationFn: (tag?: string) => api.updatesInstall(tag),
     onSuccess: (d) => qc.setQueryData(['updates'], d),
   })
-  return { check, install, asked }
+  const auto = useMutation({ mutationFn: (on: boolean) => api.updatesAuto(on), onSuccess: (d) => qc.setQueryData(['updates'], d) })
+  return { check, install, asked, auto }
 }
 
 function useReloadAfterUpdate(d: Updates | undefined) {
@@ -115,7 +117,7 @@ function Notes({ md }: { md: string }) {
 /** The Account page's Version panel. */
 export function UpdatesPanel({ Panel }: { Panel: (p: { title: string; children: ReactNode; right?: ReactNode }) => ReactElement }) {
   const q = useUpdates()
-  const { check, install, asked } = useUpdateActions()
+  const { check, install, asked, auto } = useUpdateActions()
   const d = q.data
   const restarting = useReloadAfterUpdate(d)
   if (!d) return null
@@ -143,6 +145,12 @@ export function UpdatesPanel({ Panel }: { Panel: (p: { title: string; children: 
       {last?.ok && last.finished && (
         <p className="mt-3 text-[12.5px] text-ink3">Last update: {last.from ?? 'development copy'} to {last.version}, {ago(last.finished, 'long')}.
           {tpl && tpl.kept.length > 0 && <> Your own edits were kept in {tpl.kept.join(', ')}; the new template is in the code folder's templates.</>}</p>)}
+      {!d.dev && (
+        <label className="mt-3 flex cursor-pointer items-start gap-2 text-[12.5px] text-ink2">
+          <input type="checkbox" className="mt-0.5 accent-ink" checked={d.auto} disabled={auto.isPending} onChange={(e) => auto.mutate(e.target.checked)} />
+          <span>Check GitHub once a day. It also downloads a tiny file from your version's release, which GitHub counts, so whoever
+            publishes SleePO can see how many copies are in use, never whose. Turn it off to stop both; Check for updates still works.</span>
+        </label>)}
       {!d.dev && <p className="mt-2 text-[12px] text-ink3">Updates come from {d.repo ? <a href={`https://github.com/${d.repo}/releases`} target="_blank" rel="noreferrer" className="underline decoration-line underline-offset-2">GitHub</a> : 'GitHub'}, only when you click Update. Your data stays as it is; the database is backed up first.</p>}
     </Panel>
   )

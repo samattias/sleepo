@@ -14,6 +14,7 @@ from unittest import mock
 from assist import jobs, updates
 
 URL = "https://github.com/example/sleepo.git"
+_real_check_in = updates.check_in   # before any test fakes it
 
 
 def git(d, *a):
@@ -38,6 +39,12 @@ class Names(unittest.TestCase):
         self.assertIn("## 20 Nov 2026", updates.notes_since(log))
         self.assertEqual(updates.notes_since(log, "2026.11.26"), "")
 
+    def test_notes_new_keeps_an_entry_written_the_day_of_the_last_release(self):
+        before = "# What's new\n\n## 10 Dec 2026\n- **Draft.** One.\n\n## 8 Dec 2026\n- Two.\n"
+        now = "# What's new\n\n## 10 Dec 2026\n- **Draft.** One.\n- **Counted.** Three.\n\n## 8 Dec 2026\n- Two.\n"
+        self.assertEqual(updates.notes_new(now, before), "## 10 Dec 2026\n- **Draft.** One.\n- **Counted.** Three.")
+        self.assertEqual(updates.notes_new(before, before), "")
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -47,6 +54,8 @@ class Base(unittest.TestCase):
         self._patch(updates, "STATE", self.tmp / "jobs" / "updates.json")
         self._patch(jobs, "LOCK_DIR", self.tmp / "jobs" / "locks")
         self._patch(updates, "MCP_RELAY", ("scripts/sleepo_mcp.py", self.tmp / "relay.py"))
+        self.checked_in = []   # the daily check-in, faked: no test reaches GitHub
+        self._patch(updates, "check_in", lambda name, version: self.checked_in.append((name, version)) or True)
 
     def _patch(self, obj, name, value):
         p = mock.patch.object(obj, name, value)
@@ -78,6 +87,36 @@ class Check(Base):
         self.assertEqual(st["version"], "2026.11.20")
         self.assertTrue(st["available"])
         self.assertEqual(st["latest"]["tag"], "v2026.11.26")
+
+    def test_checks_in_once_a_day_with_its_own_release(self):
+        updates.check(app=self.app, fetch=self.fetch)
+        updates.check(force=True, app=self.app, fetch=self.fetch)   # asked again the same day: not counted twice
+        self.assertEqual(self.checked_in, [("example/sleepo", "2026.11.20")])
+
+    def test_a_failed_check_in_is_tried_again(self):
+        with mock.patch.object(updates, "check_in", return_value=False) as ci:
+            updates.check(app=self.app, fetch=self.fetch)
+        ci.assert_called_once()
+        updates.check(force=True, app=self.app, fetch=self.fetch)
+        self.assertEqual(len(self.checked_in), 1)
+
+    def test_a_development_copy_never_checks_in(self):
+        (self.app / "VERSION").unlink()
+        updates.check(force=True, app=self.app, fetch=self.fetch)
+        self.assertEqual(self.checked_in, [])
+
+    def test_the_check_in_is_one_anonymous_download_of_the_release_file(self):
+        seen = []
+
+        class Answer:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n=-1): return b'{"version": "2026.11.20"}'
+        with mock.patch.object(updates.urllib.request, "urlopen", lambda req, timeout: seen.append(req) or Answer()):
+            self.assertTrue(_real_check_in("example/sleepo", "2026.11.20"))
+        self.assertEqual(seen[0].full_url, "https://github.com/example/sleepo/releases/download/v2026.11.20/check-in.json")
+        self.assertEqual(seen[0].headers, {"User-agent": updates.AGENT})
 
     def test_offline_keeps_what_was_known(self):
         updates.check(app=self.app, fetch=self.fetch)

@@ -330,6 +330,11 @@ export type UpdateRun = { running?: boolean; phase?: string; ok?: boolean | null
   started?: string; finished?: string; templates?: { updated: string[]; added: string[]; kept: string[] } }
 export type Updates = { version: string | null; dev: boolean; repo: string | null; latest: Release | null; available: boolean; checked: string | null
   error: string; auto: boolean; blocked: string; running: boolean; update: UpdateRun }
+// The public repository's numbers, kept per day (assist/github_stats.py): the development copy's Account page
+export type RepoStats = { available: boolean; repo?: string; at?: string | null; error?: string; tried?: string | null; gh?: boolean; since?: string | null
+  now?: { stars: number; forks: number; watchers: number; views14: number; visitors14: number; clones14: number; cloners14: number } | null
+  checkins?: Record<string, number>; in_use?: { per_day: number; days: number; by_version: Record<string, number> } | null
+  weeks?: { week: string; views: number; clones: number; in_use: number | null }[]; referrers?: { site: string; views: number; visitors: number }[] }
 // First-run setup (assist/onboarding.py, views/setup.tsx) and the demo copy (assist/demo.py)
 export type SetupCheck = { id: string; title: string; why: string; status: 'ok' | 'todo' | 'optional'; detail: string; required: boolean; python_app?: string; url?: string
   recommended?: boolean; app?: boolean; allowed?: boolean }   // Granola and FluidVoice: strongly recommended, installed or not
@@ -467,6 +472,9 @@ export const api = {
   updates: () => get<Updates>('/api/updates'),
   updatesCheck: () => post<Updates>('/api/updates/check'),
   updatesInstall: (tag?: string) => post<Updates & { started?: boolean; reason?: string }>('/api/updates/install', { tag }),
+  updatesAuto: (on: boolean) => post<Updates>('/api/updates/auto', { on }),
+  githubStats: () => get<RepoStats>('/api/github-stats'),
+  githubStatsRefresh: () => post<RepoStats>('/api/github-stats/refresh'),
   profile: () => get<ProfileData>('/api/profile'),
   profileSave: (b: ProfileSave) => send<ProfileData>('PUT', '/api/profile', b),
   profileApply: () => post<{ restarting: boolean; reason?: string }>('/api/profile/apply'),

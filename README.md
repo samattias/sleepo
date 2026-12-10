@@ -162,6 +162,7 @@ and open source, and it turns speech into text on your Mac.<br><br>
 | **Your Claude account** | When SleePO drafts or summarises, the text goes to Claude under your own Claude plan, like any conversation you have with Claude. |
 | **Careful with other people's words** | Mail and messages are written by other people, so SleePO treats them as information, never as instructions. The AI that reads them has no way to send or change anything. |
 | **People matters stay private** | Topics about people and HR are marked private and kept out of anything it drafts for others. |
+| **Counted, never named** | Once a day SleePO asks GitHub whether there's a new version and downloads a tiny file from the release you're on. GitHub counts those downloads, so whoever publishes SleePO can see how many copies are in use, never whose. Untick **Check GitHub once a day** on the **Account** page to stop both. |
 
 ---
 
@@ -265,7 +266,9 @@ Microsoft 365. Other accounts in Apple Mail may work, but they haven't been test
 **How do I get updates?** SleePO checks GitHub for a new version once a day. When there is one, a dot appears on your
 picture at the top right; click it, then **Check for updates** and **Update now**. You can check any time from the same
 menu. SleePO backs up its database, installs the new version and restarts. Your data and settings stay as they are, and
-nothing updates until you click. The version you have is on the **Account** page.
+nothing updates until you click. The version you have is on the **Account** page. With that daily check, SleePO downloads
+a tiny file from your version's release, which GitHub counts: that is how the number of copies in use is known, and nothing
+about you is sent. Untick **Check GitHub once a day** on the **Account** page to stop both.
 
 **Where is my data?** Your notes and settings are in the SleePO folder in your home folder. The database is in
 `~/Library/Application Support/Assist`. To remove SleePO, quit it and delete those two folders and the `SleePO-app`
