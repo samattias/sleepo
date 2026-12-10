@@ -2,6 +2,12 @@
 
 Newest first. The website shows the latest three.
 
+## 10 Dec 2026
+- **Copies in use are counted, never named.** With its daily check for updates, SleePO now downloads a tiny file from the
+  GitHub release you're on. GitHub counts those downloads, so whoever publishes SleePO can see how many copies are in use;
+  nothing about you is sent. Untick **Check GitHub once a day** on the **Account** page to stop it; **Check for updates**
+  still works.
+
 ## 8 Dec 2026
 - **Work on a draft reply in the chat.** On an email with a draft, the SleePO button opens that draft in Ask SleePO, with
   everything you already asked for it. Edit it there or in the reply, ask for **Shorter** or **Warmer**, or ask what it

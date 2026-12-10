@@ -1,5 +1,6 @@
 // Account (16 Nov 2026; the account menu, top right): who this SleePO belongs to, which version it is (Check for updates,
-// Update now: components/Updates.tsx, 26 Nov 2026) and where their data lives. One person per Mac: no sign-in.
+// Update now: components/Updates.tsx, 26 Nov 2026; in the development copy, the public repository's numbers:
+// components/RepoStats.tsx, 10 Dec 2026) and where their data lives. One person per Mac: no sign-in.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -8,6 +9,7 @@ import { api } from '@/lib/api'
 import { useProfile } from '@/lib/profile'
 import { Avatar, Button, btnClass, Loading } from '@/components/ui'
 import { UpdatesPanel } from '@/components/Updates'
+import { RepoStatsPanel } from '@/components/RepoStats'
 
 const Panel = ({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) => (
   <section className="mb-5 border border-line bg-panel">
@@ -57,6 +59,7 @@ export function AccountPage() {
       </section>
 
       <UpdatesPanel Panel={Panel} />
+      <RepoStatsPanel Panel={Panel} />
 
       <Panel title="At a glance" right={<Link to="/settings" className="text-[12.5px] text-ink2 underline decoration-accent decoration-2 underline-offset-2 hover:text-ink">Change</Link>}>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-3">

@@ -25,7 +25,7 @@ class PersonPage(unittest.TestCase):
         entities.ensure_schema(c)
         c.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('outlook.inbox','outlook','i'), ('outlook.sent','outlook','s'), ('teams','teams','t'), "
                   "('sharepoint','sharepoint','sp')")
-        c.executemany("INSERT INTO people(id, name, is_me) VALUES (?,?,?)", [(1, "Sam Doe", 1), (2, "Reese Prescott", 0), (3, "Pat Noel", 0)])
+        c.executemany("INSERT INTO people(id, name, is_me) VALUES (?,?,?)", [(1, "Sam Doe", 1), (2, "Taro Yamada", 0), (3, "Pat Noel", 0)])
         c.executemany("INSERT INTO people_aliases VALUES (?,?)", [("reese.prescott@acme.example", 2), ("reese.prescott@contoso.example", 2), ("reese prescott", 2),
                                                                   ("pat.lee@acme.example", 3), ("pat lee", 3)])
         self.n = 0
@@ -65,7 +65,7 @@ class PersonPage(unittest.TestCase):
         x2 = self.attach(b, "Waiver Letter (1).pdf")   # a second copy of the same file
         self.attach(b, "image001.png")                # a signature, not a document
         self.card(f"ma-{x1}", "Waiver letter", sensitivity="hr-legal")
-        self.card("lf-99", "Board notes", people=["Reese Prescott", "Pat Noel"])
+        self.card("lf-99", "Board notes", people=["Taro Yamada", "Pat Noel"])
         entities.link(self.con, log=lambda *_: None)
         d = person_page.build(self.con, 2)
         self.assertEqual(d["email"], "reese.prescott@contoso.example")   # the address they write from, not the unused guest one
@@ -88,11 +88,11 @@ class PersonPage(unittest.TestCase):
     def test_on_the_table(self):
         topics.ensure_schema(self.con)
         self.con.execute("INSERT INTO people_aliases VALUES ('reese prescott-san', 2)")
-        self.topic("Pricing", "Pat Noel", ["Pat Noel", "Reese Prescott"], 1)          # part of it
-        self.topic("ORC timeline", "Reese Prescott-san", ["Reese Prescott-san"], 2)     # raised it, under an alias
+        self.topic("Pricing", "Pat Noel", ["Pat Noel", "Taro Yamada"], 1)          # part of it
+        self.topic("ORC timeline", "Taro Yamada-san", ["Taro Yamada-san"], 2)     # raised it, under an alias
         self.topic("Budget", "you", ["Pat Noel"], 3)                              # not theirs
-        self.topic("Contract", "Reese (タロウ)", [], 4)                           # a first name no one else has, with a note
-        got = person_page.on_the_table(self.con, 2, "Reese Prescott")
+        self.topic("Contract", "Taro (タロウ)", [], 4)                           # a first name no one else has, with a note
+        got = person_page.on_the_table(self.con, 2, "Taro Yamada")
         self.assertEqual([t["title"] for t in got], ["ORC timeline", "Contract", "Pricing"])   # raised by them first
         self.assertEqual([t["raised"] for t in got], ["them", "them", "Pat Noel"])
         self.assertEqual(person_page.on_the_table(self.con, 3, "Pat Noel")[0]["title"], "Pricing")
@@ -101,7 +101,7 @@ class PersonPage(unittest.TestCase):
     def test_summary(self):
         loops.ensure_schema(self.con)
         mid = self.mail("reese.prescott@contoso.example", ["sam.doe@acme.example"], days=2, subject="ORC dates", preview="Can you confirm the ORC dates?")
-        self.con.execute("INSERT INTO loops(kind, title, person_id, origin_at, status, created_at, updated_at, fact_type, fact_id) VALUES ('reply','Reply to Reese Prescott: ORC dates',2,?,'open',?,?,'mail',1)",
+        self.con.execute("INSERT INTO loops(kind, title, person_id, origin_at, status, created_at, updated_at, fact_type, fact_id) VALUES ('reply','Reply to Taro Yamada: ORC dates',2,?,'open',?,?,'mail',1)",
                          (ago(2), ago(2), ago(2)))
         lid = self.con.execute("SELECT MAX(id) FROM loops").fetchone()[0]
         entities.link(self.con, log=lambda *_: None)
@@ -109,7 +109,7 @@ class PersonPage(unittest.TestCase):
 
         def model(prompt):
             seen["prompt"] = prompt
-            return json.dumps({"situation": f"Reese asked you to confirm the ORC dates [E{mid}] [L{lid}] [E999].",
+            return json.dumps({"situation": f"Taro asked you to confirm the ORC dates [E{mid}] [L{lid}] [E999].",
                                "raise": [{"text": "Confirm the dates", "refs": [f"L{lid}"]}, {"text": "Made up", "refs": ["Q1"]}]})
         with tempfile.TemporaryDirectory() as d, mock.patch.object(person_summary, "JOB_DIR", Path(d)), \
                 mock.patch("assist.remember.block", return_value=""):

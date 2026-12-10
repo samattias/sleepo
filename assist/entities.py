@@ -6,7 +6,7 @@ chat, meetings, calendar, documents and Salesforce, and prep, the brief and sear
 How each link is made (strongest first; confidence in brackets):
 - People: email addresses on mail (from/to/cc) and calendar invites, resolved through people_aliases (1.0); the sender
   already resolved at ingest (1.0); chat authors by full name (0.9); a meeting inherits its calendar event's people (1.0).
-  A name written in the text: a full name or another full name they go by (KNOWN_ALIASES: Glen Selby, Vic Calloway) anywhere (0.7); a first name only when one person has it and it is not an ordinary word, in notes, chats,
+  A name written in the text: a full name or another full name they go by (KNOWN_ALIASES: Glen Selby, West Foster) anywhere (0.7); a first name only when one person has it and it is not an ordinary word, in notes, chats,
   invites and subject lines (0.6). Never "Glen" or "Finley": the company has four Daniels and two Scotts. Shared mailboxes
   (jira@, gitlab@, lists) are nobody's alias; the person named on a Jira or GitLab notification is a hint only (0.5).
 - Organisations: Salesforce accounts become orgs (kind 'account'); an opportunity links to its account (1.0). External

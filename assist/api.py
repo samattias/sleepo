@@ -538,6 +538,9 @@ def refresh(mode):
         if codebase.config().get("hosts") and codebase.due() and not codebase.running():
             codebase.start()
             log("Code base: updating the GitLab clones in the background (Knowledge › Product › Code base)")
+        from . import github_stats   # the public repository's numbers, daily, in the development copy only (assist/github_stats.py)
+        if github_stats.repo() and github_stats.due():
+            run([PY, "-m", "assist.cli", "github-stats", "--due"], ASSIST, env)   # not fatal: GitHub's numbers wait for the next run
         ok &= run([PY, "-m", "assist.cli", "sync-granola"], ASSIST, env)      # the calendar file the pull just wrote
         # everything below is built from the database, so the sources must be fresh first: check each one, retry the gaps once
         report = pull_report(pull_started, calendar_since=cal_started if local_cal else None)
