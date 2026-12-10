@@ -85,7 +85,8 @@ start on it.
 ### Ask about anything you're looking at
 Press <kbd>⌘</kbd> <kbd>J</kbd> on an email, a person, a meeting or a task and ask. **Ask SleePO** already knows what's on
 screen, searches everything it holds, and answers with sources. It writes emails as cards you edit in place, drafts
-documents, and lays out options when you have a decision to make. It opens the links in your mail and messages too: a Claude
+documents, and lays out options when you have a decision to make. On an email with a draft reply it opens that draft: change
+it in the chat or in the reply, and both show the same text. It opens the links in your mail and messages too: a Claude
 artifact a colleague shared (a deck, a doc, a page), a web page or a PDF.
 
 <p align="center"><img src="docs/screenshots/05-assistant.png" alt="Ask SleePO answering a question about the email on screen" width="900"></p>
@@ -103,6 +104,8 @@ you keep or drop.
   they just agree?" (needs [Granola](https://granola.ai)).
 - **Talk instead of typing.** Every box where you tell SleePO what you want has a microphone. Click it, say what you
   want, and [FluidVoice](https://github.com/altic-dev/FluidVoice) types it in.
+- **See an email's attachments.** A deck, document or PDF attached to an email shows as a card with its first slide or
+  page; click it to preview it in **Documents**, or download it.
 - **Read any email in English.** A message written in another language has a small **Translate to English** above it;
   click it and the English shows in its place, with the original a click away.
 - **People first.** Every name opens that person's page: their role, your next meeting, your latest exchanges and what you

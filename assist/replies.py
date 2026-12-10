@@ -39,10 +39,11 @@ def _own_text(body):
     return re.split(r"\n\s*(From:|-----Original Message|On .{5,80} wrote:|Von:|De :)", body or "", maxsplit=1)[0].strip()
 
 
-def attachments(con, item_id):
-    """Attachment ids for the composer (this email and earlier in its thread), as document ids the app can open."""
+def attachments(con, item_id, own=False):
+    """Attachment ids for the composer (this email and earlier in its thread), as document ids the app can open. own: this
+    email's alone (the Inbox's file cards, asked once per message shown: no thread walk, no other message's links)."""
     m = con.execute("SELECT conversation_id FROM mail_messages WHERE item_id=?", (item_id,)).fetchone()
-    conv = m["conversation_id"] if m else None
+    conv = m["conversation_id"] if m and not own else None
     rows = con.execute("SELECT a.id, a.name, a.item_id, a.kind, (a.text IS NOT NULL OR a.path IS NOT NULL) AS readable FROM mail_attachments a JOIN mail_messages mm ON mm.item_id=a.item_id "
                        "WHERE a.is_inline=0 AND (a.item_id=? OR (mm.conversation_id IS NOT NULL AND mm.conversation_id=?)) ORDER BY a.item_id=? DESC, a.id DESC",
                        (item_id, conv, item_id)).fetchall()
@@ -54,7 +55,7 @@ def attachments(con, item_id):
                         "added": r["kind"] == "added", "id": r["id"]})
     # documents linked from the thread (assist/links.py): the ones SleePO holds open; the others say they were not read
     from . import links
-    for x in links.for_email(con, item_id):
+    for x in links.for_email(con, item_id, thread=not own):
         if x["kind"] not in ("sharepoint", "onedrive", "confluence") and not x["doc"]:
             continue
         if (x["name"] or "").lower() in seen:

@@ -3,7 +3,9 @@
 // pill, "part of the draft response at the bottom"; components/AssistPill.tsx): Draft the reply, or Revise and Write new as two
 // equal buttons (Sam, 16 Nov 2026). No quick asks under it (Sam, 17 Nov 2026: "clunky"). Each request is a question in the
 // draft's own Ask SleePO conversation, kept without opening the chat; above the pill, what he asked and what came of it, with
-// Continue in Ask SleePO (Sam, 26 Nov 2026; components/DraftTalk.tsx, assist/draft_chat.py).
+// Continue in Ask SleePO (Sam, 26 Nov 2026; components/DraftTalk.tsx, assist/draft_chat.py). With a draft on screen the floating
+// button opens that conversation too, and the draft is one thing in both places (Sam, 8 Dec 2026; lib/draftSync.ts): his edits
+// here show on the chat's newest version and his edits there show here, and a version the chat writes lands here as a revision.
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUp, Check, ChevronDown, ClipboardCopy, ExternalLink, Info, FileText, Forward, Link2, MessageSquarePlus, Paperclip, PenLine, RefreshCw, Reply, ReplyAll, RotateCcw, Upload, X } from 'lucide-react'
@@ -19,6 +21,7 @@ import { DraftTalk, asksSinceFresh, useDraftChat, useDraftChatRefresh, type Pend
 import { OutlookLogo } from '@/components/OutlookLogo'
 import { openCompose } from '@/lib/outlook'
 import { USE_DRAFT } from '@/components/Chat'
+import { draftChatChanged, draftOnScreen, onDraftSync, syncDraft } from '@/lib/draftSync'
 import { diffRedline } from '@/lib/diff'
 import { type Entry, type Mode, isMe, nm, shortWhen, toolBtn } from './model'
 import { myName } from '@/lib/profile'
@@ -33,6 +36,8 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [body, setBody] = useState('')
+  const bodyRef = useRef(body)
+  bodyRef.current = body
   const [copied, setCopied] = useState(false)
   const [add, setAdd] = useState('')
   const [confirm, setConfirm] = useState(false)
@@ -88,9 +93,10 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
     if (!pd) return
     api.replyWorkingPut(m.id, { body: '', source: 'edit' }).catch(() => {})
     savedText.current = pd.body ?? ''; setBody(pd.body ?? ''); setFromPre(true); setKept(null); setConfirm(false)
+    syncDraft({ mail: m.id, body: pd.body ?? '', from: 'reply' })
   }
-  // No Continue in chat here (Sam, 16 Nov 2026): Ask SleePO's floating button opens a chat on this email with its thread and
-  // this draft (assist/page_context.py), and its reply card's Use in reply comes back below.
+  // No Continue in chat button here (Sam, 16 Nov 2026): Ask SleePO's floating button opens this draft's own conversation (Sam,
+  // 8 Dec 2026; components/Chat.tsx openDraft), whose newest version is this draft; an older version's Use in reply comes back below.
   useEffect(() => {   // a draft Sam took back from the chat (Use in reply): now, or waiting for this email to open
     const key = `${USE_DRAFT}-${m.id}`
     const take = (text: string) => { tookWorking.current = true; savedText.current = text; setBody(text); setFromPre(false); setKept({ source: 'chat', at: new Date().toISOString() })
@@ -118,9 +124,9 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
         if (!j.ok) throw new Error(j.error || 'No draft came back')
         tookWorking.current = true; savedText.current = j.body   // the job kept it already
         setJob(j); setBody(j.body); setFromPre(false); setKept({ source: 'generated', at: new Date().toISOString() })
-        if (revising.current != null) { setPrev(revising.current); setShowChanges(false); setUnchanged(!!j.unchanged); revising.current = null }
+        if (revising.current != null) { setPrev(revising.current); setRevisedIn('here'); setShowChanges(false); setUnchanged(!!j.unchanged); revising.current = null }
         else { setPrev(null); setShowChanges(false); setUnchanged(false); setAsks([]) }
-        void talkRefresh()
+        void talkRefresh(); draftChatChanged(talk)   // the chat, if it shows this draft's conversation, shows the new version
         return
       }
       await new Promise((r) => setTimeout(r, 2000))
@@ -150,6 +156,30 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   const [unchanged, setUnchanged] = useState(false)
   const [asks, setAsks] = useState<string[]>([])
   const [running, setRunning] = useState<'draft' | 'revise' | 'fresh' | null>(null)   // which one is writing, for its spinner
+  const [revisedIn, setRevisedIn] = useState<'here' | 'chat'>('here')   // where the last revision was asked: Undo takes back a request only for one asked here
+  // the draft on screen, for the floating button and ⌘J: they open this draft's conversation (components/Chat.tsx)
+  useEffect(() => {
+    if (!job) return
+    draftOnScreen.set({ ref: talk, mail: m.id, shown: () => ({ body: bodyRef.current }), mode })
+    return () => draftOnScreen.clear(talk)
+  }, [!!job, mode, talk]) // eslint-disable-line react-hooks/exhaustive-deps
+  // the same draft in Ask SleePO (lib/draftSync.ts): his edits to its newest version, and a new version the chat wrote
+  useEffect(() => onDraftSync((x) => {
+    if (x.mail !== m.id || x.from === 'reply') return
+    const at = new Date().toISOString()
+    if (x.from === 'card') {   // he edits it in the chat, which keeps it: the same text here
+      savedText.current = x.body; setBody(x.body); setFromPre(false); setConfirm(false); setCopied(false); setKept({ source: 'chat', at })
+      setJob((j) => j ?? { running: false, ok: true, subject: '', body: x.body, notes: '', error: '', reply_to: '' })
+      return
+    }
+    if (x.body.trim() === bodyRef.current.trim()) return
+    // the chat wrote a new version (kept as his reply by the server: assist/draft_chat.py settle): a revision, with Changes and Undo
+    setPrev(bodyRef.current); setRevisedIn('chat'); setShowChanges(false); setUnchanged(false)
+    savedText.current = x.body; setBody(x.body); setFromPre(false); setConfirm(false); setCopied(false); setKept({ source: 'chat', at })
+    setJob((j) => ({ ...(j ?? { running: false, ok: true, subject: '', error: '', reply_to: '' }), body: x.body, notes: '' }))
+  }), [m.id])
+  // his own change to the text: the chat's newest version of this draft follows
+  const edit = (v: string) => { setBody(v); setConfirm(false); syncDraft({ mail: m.id, body: v, from: 'reply' }) }
   const generate = async (fresh = false, text = '') => {
     if (busy) return
     const how = fresh ? 'fresh' : job ? 'revise' : 'draft'
@@ -163,6 +193,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
       const { job: id } = await api.replyGenerate(m.id, text, mode, people, length, current, current ? job?.body ?? '' : '', current ? asks : [], job && fresh ? body : '')
       setJid(id)
       void talkRefresh().then(() => setPending(null))
+      draftChatChanged(talk)   // the request is a question in the draft's conversation: the chat shows it being written
       await follow(id)
     } catch (e) { setJid(''); setPending(null); void talkRefresh(); if (alive.current) setErr(String(e instanceof Error ? e.message : e)) }
     if (alive.current) { setBusy(false); setRunning(null) }
@@ -263,10 +294,10 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
               ? <div className="whitespace-pre-wrap py-1 text-[14px] leading-[1.65] text-ink">{diffRedline(prev, body).map((p, i) => p.type === 'same' ? <span key={i}>{p.text}</span>
                   : p.type === 'add' ? <ins key={i} className="rounded-sm bg-accent text-onaccent no-underline">{p.text}</ins>
                   : <del key={i} className="rounded-sm bg-hot/10 text-hot decoration-hot/70">{p.text}</del>)}</div>
-              : <FillEditor bare value={body} onChange={(v) => { setBody(v); setConfirm(false) }} rewrite={{ kind: 'email', item_id: m.id, subject: job?.subject || `Re: ${m.subject}` }} rows={Math.min(22, Math.max(6, body.split('\n').length + 1))} />}
+              : <FillEditor bare value={body} onChange={edit} rewrite={{ kind: 'email', item_id: m.id, subject: job?.subject || `Re: ${m.subject}` }} rows={Math.min(22, Math.max(6, body.split('\n').length + 1))} />}
           </div>
           {/* blanks in the draft: a few questions, as Claude asks, and the answers fill them (components/FillQuestions.tsx) */}
-          {fills > 0 && <FillQuestions kind="email" itemId={m.id} draft={body} onFilled={(t) => { setBody(t); setConfirm(false) }} className="mx-4 mb-2 md:ml-[64px]" />}
+          {fills > 0 && <FillQuestions kind="email" itemId={m.id} draft={body} onFilled={edit} className="mx-4 mb-2 md:ml-[64px]" />}
           {confirm && <div className="mx-4 mb-2 rounded-lg border-l-2 border-l-hot bg-panel2 px-3 py-2 text-[13px] md:ml-[64px]">{fills} highlighted placeholder{fills > 1 ? 's are' : ' is'} still in the text. Fill {fills > 1 ? 'them' : 'it'} in, or press the button again to continue anyway.</div>}
           <footer className="flex flex-wrap items-center gap-1.5 border-t border-line2 px-4 py-2 md:pl-[60px]">
             <button onClick={copy} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3.5 py-1.5 text-[13px] font-medium text-bg transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink">
@@ -276,9 +307,10 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
               {saving === 'busy' ? 'Saving to Outlook…' : saving === 'done' ? 'In your Outlook drafts' : saving === 'web' ? 'Opened in Outlook' : confirm ? 'Open anyway' : 'Open in Outlook'}</button>
           </footer>
         </article>
-        {prev != null && <RevisedStrip className="mx-3" note={job.notes} unchanged={unchanged} showChanges={showChanges} setShowChanges={setShowChanges}
+        {prev != null && <RevisedStrip className="mx-3" note={revisedIn === 'chat' ? 'In Ask SleePO.' : job.notes} unchanged={unchanged} showChanges={showChanges} setShowChanges={setShowChanges}
             onUndo={() => {   // kept at once, not after the typing pause: leaving the email right after Undo must not lose it
-              setBody(prev); savedText.current = prev; setPrev(null); setShowChanges(false); setUnchanged(false); setAsks((a) => a.slice(0, -1))
+              setBody(prev); savedText.current = prev; setPrev(null); setShowChanges(false); setUnchanged(false); if (revisedIn === 'here') setAsks((a) => a.slice(0, -1))
+              syncDraft({ mail: m.id, body: prev, from: 'reply' })
               api.replyWorkingPut(m.id, { body: prev, mode, source: 'edit' }).then(() => setKept({ source: 'edit', at: new Date().toISOString() })).catch(() => setErr('Undo was not kept: edit the text once to keep it.'))
             }} />}
         <DraftTalk draft={talk} pending={pending} shown={() => ({ body })} mode={mode} className="mx-3 mt-3" />

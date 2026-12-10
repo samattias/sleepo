@@ -147,6 +147,54 @@ class Reply(Base):
             draft_chat.requests(self.con, "reply:abc")
 
 
+class OneDraftTwoPlaces(Base):
+    """Sam, 8 Dec 2026: the floating button on a draft opens the draft's own conversation, and a version written there becomes
+    the reply in the Inbox, as Revise does."""
+
+    def test_the_button_opens_the_kept_draft_when_the_page_sends_none(self):
+        replies_ok = "INSERT INTO reply_predrafts (item_id, status, body, mode, created_at) VALUES (?, 'ok', ?, 'replyall', ?)"
+        self.con.execute(replies_ok, (self.mail, "Hi Jordan, Friday works. -Milo", db.now()))
+        self.con.commit()
+        tid = draft_chat.open_for(self.con, self.ref, {})                      # the recommended reply
+        first = chat.thread(tid)["turns"][0]["text"]
+        self.assertTrue(first.startswith(f"{draft_chat.START} the Inbox:"))
+        self.assertIn(f"```email {self.mail}\nHi Jordan, Friday works. -Milo\n```", first)
+        reply_working.put(self.con, self.mail, "Hi Jordan, Friday works for us. -Milo", source="edit")
+        self.assertEqual(draft_chat.open_for(self.con, self.ref, {}), tid)    # his working copy wins: kept as his version
+        self.assertEqual(draft_chat.last_version(self.con, tid)["body"], "Hi Jordan, Friday works for us. -Milo")
+
+    def test_a_version_the_chat_writes_becomes_the_reply(self):
+        tid = draft_chat.open_for(self.con, self.ref, {"body": "Hi Jordan, yes. -Milo"})
+        self.assertEqual(draft_chat.settle(tid, f"Shorter:\n\n```email {self.mail}\nYes, Friday. -Milo\n```\n\nCut the greeting."), "Yes, Friday. -Milo")
+        w = reply_working.get(self.con, self.mail)
+        self.con.commit()   # get prunes old rows: no write left open on the test's connection
+        self.assertEqual((w["body"], w["source"]), ("Yes, Friday. -Milo", "chat"))
+        self.assertIsNone(draft_chat.settle(tid, f"```email {self.mail}\nYes, Friday. -Milo\n```"))       # the same text: nothing to do
+        self.assertIsNone(draft_chat.settle(tid, f"```email {self.mail}\nYes, Friday and"))                # cut off: not a whole email
+        self.assertIsNone(draft_chat.settle(tid, "```email\nTo: gray@example.com\nSubject: FYI\n\nGray, see below."))   # another email
+        self.assertIsNone(draft_chat.settle(tid, "Friday is what Jordan asked for."))                     # an answer, no version
+        self.assertEqual(reply_working.get(self.con, self.mail)["body"], "Yes, Friday. -Milo")
+        self.con.commit()
+        other = chat.seed("Something else", "q", "a", "")
+        self.assertIsNone(draft_chat.settle(other, f"```email {self.mail}\nNo. -Milo\n```"))             # not a draft's conversation
+
+    def test_a_version_asked_for_in_the_chat_reads_revised_under_the_draft(self):
+        tid = draft_chat.open_for(self.con, self.ref, {"body": "Hi Jordan, yes. -Milo"})
+        for role, text in (("user", "warmer"), ("assistant", f"```email {self.mail}\nThanks Jordan, yes. -Milo\n```"),
+                           ("user", "why Friday?"), ("assistant", "Jordan asked for it.")):
+            self.con.execute("INSERT INTO chat_turns (thread_id, role, text, created_at) VALUES (?,?,?,?)", (tid, role, text, db.now()))
+        self.con.commit()
+        items = draft_chat.requests(self.con, self.ref)["items"]
+        self.assertEqual([(x["words"], x["where"], x["state"]) for x in items], [("warmer", "chat", "revised"), ("why Friday?", "chat", "answered")])
+
+    def test_the_conversation_names_the_email_it_answers(self):
+        tid = draft_chat.open_for(self.con, self.ref, {"body": "Hi Jordan, yes. -Milo"})
+        t = chat.thread(tid)
+        self.assertEqual(t["draft_of"], self.ref)
+        self.assertEqual((t["draft_ctx"]["kind"], t["draft_ctx"]["ref"], t["draft_ctx"]["label"]), ("email", str(self.mail), "Pricing"))
+        self.assertIsNone(chat.thread(chat.seed("Something else", "q", "a", ""))["draft_ctx"])
+
+
 class NewEmail(Base):
     def test_a_new_email_keeps_its_header_lines(self):
         did = new_mail.create(self.con, ["quinn@example.com"], [], "Q4 spend", "Quinn, please send the Q4 numbers. -Milo", "ask for the numbers")

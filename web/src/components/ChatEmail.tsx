@@ -5,10 +5,13 @@
 // His edits are kept with the conversation (POST /api/chat/threads/{tid}/drafts) and go to the chat with his next question,
 // so a revision starts from his version. Blanks SleePO could not fill ([FILL: …]) become a few questions under the text
 // (components/FillQuestions.tsx; Sam, 19 Nov 2026), prepared at once for the newest version of the email. Nothing is sent.
+// In a reply's own conversation (assist/draft_chat.py) the newest version is linked: it is the reply in the Inbox (Sam, 8 Dec
+// 2026: "it also has the context of what's already been drafted. So I can edit it there"). Edits here change the reply there as
+// he types, and his edits there show here (lib/draftSync.ts); an older version's Use in reply puts it back.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Check, ClipboardCopy, CornerDownRight, Mail, PenLine, RefreshCw } from 'lucide-react'
+import { Check, ClipboardCopy, CornerDownRight, Link2, Mail, PenLine, RefreshCw } from 'lucide-react'
 import { api, type ChatDraftSaved } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
 import { diffRedline, diffStats } from '@/lib/diff'
@@ -18,6 +21,7 @@ import { Avatar } from './ui'
 import { FillEditor, countFills } from './FillEditor'
 import { FillQuestions } from './FillQuestions'
 import { mentionsMe, myName } from '@/lib/profile'
+import { onDraftSync, syncDraft } from '@/lib/draftSync'
 
 // {mail, body}: a revised draft Sam takes from the chat back to that email's composer (views/inbox/); also kept in
 // sessionStorage under `${USE_DRAFT}-${mail}` for a composer that is not open yet
@@ -45,10 +49,11 @@ const pill = 'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5
 const notMe = (a: { name: string; address: string }) => !mentionsMe(`${a.name} ${a.address}`)
 const nm = (a: { name: string; address: string }) => (a.name || a.address).replace(/\s*\(.*\)$/, '')
 
-export function ChatEmail({ k, tid, mail, raw, done, earlier, latest = true, saved, onSaved }: {
+export function ChatEmail({ k, tid, mail, raw, done, earlier, latest = true, linked = false, saved, onSaved }: {
   k: string; tid: string | null; mail: number | null; raw: string; done: boolean
   earlier: EmailFields[]                                   // the previous versions of this email in the conversation, as Sam left them
   latest?: boolean                                         // no later version of it in the conversation: its blanks are asked about at once
+  linked?: boolean                                         // the newest version in the reply's own conversation: it is the reply in the Inbox
   saved?: ChatDraftSaved; onSaved: (key: string, s: ChatDraftSaved) => void
 }) {
   const nav = useNavigate()
@@ -81,16 +86,31 @@ export function ChatEmail({ k, tid, mail, raw, done, earlier, latest = true, sav
   const mine = touched && orig.body.trim() !== f.body.trim()
   const fills = countFills(f.body)
 
-  // keep Sam's version with the conversation, a moment after he stops typing
+  // keep Sam's version with the conversation, a moment after he stops typing; a linked card also keeps it as the reply he is
+  // working on (assist/reply_working.py), unless the text came from the Inbox, which keeps it itself
   const first = useRef(true)
+  const echo = useRef<string | null>(null)   // the text the Inbox reply last gave this card
   useEffect(() => {
     if (first.current || !touched || !tid) { first.current = false; return }
     const t = setTimeout(() => {
       api.chatDraftSave(tid, { key: k, mail, ...f }).then((s) => onSaved(k, s)).catch(() => setErr('Your edits could not be kept; they are still here.'))
+      if (linked && mail != null && f.body !== echo.current) api.replyWorkingPut(mail, { body: f.body, source: 'chat' }).catch(() => setErr('The reply in the Inbox did not keep this edit; it is still here.'))
     }, 700)
     return () => clearTimeout(t)
   }, [f]) // eslint-disable-line react-hooks/exhaustive-deps
-  const edit = (p: Partial<EmailFields>) => { setF((x) => ({ ...x, ...p })); setTouched(true); setLocal('edit'); setConfirm(false); setState('') }
+  const edit = (p: Partial<EmailFields>) => {
+    setF((x) => ({ ...x, ...p })); setTouched(true); setLocal('edit'); setConfirm(false); setState('')
+    if (linked && mail != null && p.body !== undefined) syncDraft({ mail, body: p.body, from: 'card' })   // the Inbox reply follows as he types
+  }
+  // the reply changed in the Inbox (his typing, a blank filled, Undo, Use in reply): the linked card shows it
+  useEffect(() => {
+    if (!linked || mail == null || !done) return
+    return onDraftSync((d) => {
+      if (d.mail !== mail || d.from !== 'reply') return
+      echo.current = d.body
+      setF((x) => (x.body === d.body ? x : { ...x, body: d.body })); setTouched(true); setLocal('edit'); setConfirm(false)
+    })
+  }, [linked, mail, done])
 
   const copy = async () => {
     if (fills && !confirm) { setConfirm(true); return }
@@ -102,6 +122,7 @@ export function ChatEmail({ k, tid, mail, raw, done, earlier, latest = true, sav
     try { sessionStorage.setItem(`${USE_DRAFT}-${mail}`, f.body) } catch { /* storage off: the event still reaches an open composer */ }
     api.replyWorkingPut(mail, { body: f.body, source: 'chat' }).catch(() => { /* the composer still gets it through the event */ })   // kept, so it survives leaving the email
     window.dispatchEvent(new CustomEvent(USE_DRAFT, { detail: { mail, body: f.body } }))
+    syncDraft({ mail, body: f.body, from: 'reply' })   // the reply's conversation: its linked card shows the version put back
     nav({ to: '/inbox', search: { open: mail } })
     setUsed(true)
   }
@@ -141,6 +162,7 @@ export function ChatEmail({ k, tid, mail, raw, done, earlier, latest = true, sav
         <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[11.5px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />Draft</span>
         <span className="truncate">{reply ? <>Reply{src.data?.subject ? <> · {src.data.subject}</> : ''}</> : <><Mail size={12} aria-hidden className="mr-1 inline" />New email</>}</span>
         {earlier.length > 0 && <span className="text-ink3">version {earlier.length + 1}</span>}
+        {linked && done && <span title="This version is your reply in the Inbox: edits here change it there" className="inline-flex items-center gap-1 text-ink3"><Link2 size={11} aria-hidden />in the Inbox</span>}
         {done && base && <div role="radiogroup" aria-label="Show" className="ml-auto inline-flex rounded-full bg-panel2 p-0.5">
           {([['edit', 'Edit'], ['last', 'Changes'], ...(earlier.length > 1 ? [['first', 'Since first']] : [])] as [typeof view, string][]).map(([key, l]) =>
             <button key={key} role="radio" aria-checked={show === key} onClick={() => setView(key)}
@@ -189,10 +211,13 @@ export function ChatEmail({ k, tid, mail, raw, done, earlier, latest = true, sav
         <button onClick={outlook} disabled={state === 'saving' || !f.body.trim()} title={reply ? "Save it into Outlook as a reply in the email's thread, and open it there. Nothing is sent." : 'Save it as a draft in your Outlook, and open it there. Nothing is sent.'} className={pill}>
           {state === 'saving' ? <RefreshCw size={13} className="animate-spin" aria-hidden /> : state === 'saved' ? <Check size={13} aria-hidden /> : <OutlookLogo size={13} />}
           {state === 'saving' ? 'Saving to Outlook…' : state === 'saved' ? (fallback ? 'Opened in Outlook' : 'In your Outlook drafts') : confirm ? 'Open anyway' : 'Open in Outlook'}</button>
-        {reply && <button onClick={use} title="Put this version in the email's reply box in the Inbox (nothing is sent)" className={pill}>
-          {used ? <Check size={13} aria-hidden /> : <CornerDownRight size={13} aria-hidden />}{used ? 'In the reply' : 'Use in reply'}</button>}
+        {reply && (linked
+          ? <button onClick={() => nav({ to: '/inbox', search: { open: mail } })} title="This version is your reply in the Inbox: open the email" className={pill}>
+              <Link2 size={13} aria-hidden />Your reply in the Inbox</button>
+          : <button onClick={use} title="Put this version in the email's reply box in the Inbox (nothing is sent)" className={pill}>
+              {used ? <Check size={13} aria-hidden /> : <CornerDownRight size={13} aria-hidden />}{used ? 'In the reply' : 'Use in reply'}</button>)}
         {!reply && saved?.outlook_link && state !== 'saved' && <a href={saved.outlook_link} target="_blank" rel="noopener" className="px-1 text-[12px] text-ink2">last saved draft ↗</a>}
-        <span className="ml-auto pr-1 text-[11.5px] text-ink3 max-sm:hidden">{mine ? 'Your edits are kept · ' : ''}Nothing is sent</span>
+        <span className="ml-auto pr-1 text-[11.5px] text-ink3 max-sm:hidden">{linked ? 'Edits here change the reply · ' : mine ? 'Your edits are kept · ' : ''}Nothing is sent</span>
       </footer>}
       {fallback && <div className="px-3 pb-2 text-[12px] text-ink2">Opened as a new message in Outlook on the web, filled in (the text is also copied). SleePO cannot save drafts into your Outlook until IT approves its access{reply ? ', so this reply is not in the thread' : ''}.</div>}
       {err && <div role="alert" className="px-3 pb-2 text-[12px] text-hot">{err}</div>}

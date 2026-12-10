@@ -79,14 +79,15 @@ def listing(con):
     except Exception:
         pass
     for r in con.execute("SELECT a.id, a.item_id, a.name, a.content_type, a.size, a.path, (a.text IS NOT NULL) AS has_text, substr(a.text, 1, 280) AS preview, "
-                         "m.subject, m.from_name, m.folder, COALESCE(m.received_at, m.sent_at) AS ts, m.web_link "
+                         "m.subject, m.from_name, m.folder, COALESCE(m.received_at, m.sent_at) AS ts, m.web_link, (m.internet_message_id IS NOT NULL) AS in_mail, a.kind "
                          "FROM mail_attachments a JOIN mail_messages m ON m.item_id=a.item_id WHERE a.is_inline=0"):
         out.append({"id": f"ma-{r['id']}", "origin": "email", "name": r["name"] or "(attachment)", "ext": _ext(r["name"]),
                     "author": (profile.name() or "Me") if r["folder"] == "sentitems" else (r["from_name"] or ""), "ts": r["ts"], "where": r["subject"] or "",
                     "url": r["web_link"] or "", "preview": r["preview"] or "", "has_text": bool(r["has_text"] or r["path"]), "size": r["size"],
                     "ref": f"/api/mail/{r['item_id']}/attachments/{r['id']}", "mail_id": r["item_id"], "item_id": r["item_id"],
                     "open_url": (copies.get((r["name"] or "").strip().lower()) or ("Outlook", r["web_link"] or ""))[1],
-                    "open_where": (copies.get((r["name"] or "").strip().lower()) or ("Outlook", ""))[0]})
+                    "open_where": (copies.get((r["name"] or "").strip().lower()) or ("Outlook", ""))[0],
+                    "source": r["kind"] != "added" and bool(r["path"] or r["in_mail"])})   # its original may be read (Apple Mail, or a stored copy); a file Sam added is text only
     try:
         for r in con.execute("SELECT a.id, a.item_id, a.name, a.content_type, a.size, a.url, m.conversation_name, m.author, m.sent_at, m.web_link, i.source_id "
                              "FROM chat_attachments a JOIN chat_messages m ON m.item_id=a.item_id JOIN items i ON i.id=a.item_id"):
@@ -100,7 +101,12 @@ def listing(con):
     cards = doccards.cards(con)
     for d in out:
         d["card"] = cards.get(d["id"])
-        d["view"] = previews.mode(con, d["id"], d["name"], d.get("url")) if d["origin"] in ("local", "sharepoint") else ("text" if d.get("has_text") else None)
+        if d["origin"] in ("local", "sharepoint"):
+            d["view"] = previews.mode(con, d["id"], d["name"], d.get("url"))
+        elif d["origin"] == "email":   # previewed from the original in Apple Mail (assist/previews.py), else its text
+            d["view"] = previews.attachment_mode(d["name"], d.pop("source", False)) or ("text" if d.get("has_text") else None)
+        else:
+            d["view"] = "text" if d.get("has_text") else None
     folders(con, out)
     for d in out:
         d.pop("item_id", None)

@@ -44,7 +44,7 @@ export type Meeting = { id: string; start: string; end: string; event_item_id: n
 export type CalEvent = { join_url?: string; id: string; subject: string; date: string; day: string; time: string; minutes: number; organizer: string; attendees: string[]; cancelled: boolean; webLink: string; location: string; recorded: boolean; unrecorded: boolean; skip: string; meeting_id: string; start: string; end: string; all_day: boolean; agenda?: string; showAs?: string; reply?: '' | 'accepted' | 'tentative' | 'not answered' | 'declined' | 'organizer' }
 export type MailItem = { id: number; source_id: string; ts: string; from_name: string | null; from_address: string | null; subject: string | null; text: string | null; noise: number; preview: string | null; to: string[]; has_attachments: number | null; is_read: number | null; importance: string | null; conversation_id: string | null; web_link: string | null; full: number; task?: { task_id: number; title: string } | null; task_proposed?: boolean }
 export type Addr = { name: string; address: string }
-export type MailAttachment = { id: number; name: string; content_type: string; size: number; is_inline: number; content_id: string | null; kind: string; available: boolean; has_text?: boolean; on_disk?: boolean }
+export type MailAttachment = { id: number; name: string; content_type: string; size: number; is_inline: number; content_id: string | null; kind: string; available: boolean; has_text?: boolean; on_disk?: boolean; original?: boolean }   // original: Apple Mail holds the file itself
 export type ThreadMsg = { from: string; date: string; to: string; cc: string; subject: string; text: string; latest: boolean; me: boolean }
 // Every stored message in the email's thread, received and sent, oldest first (assist/replies.py thread); snippet = the sender's own words
 export type ThreadItem = { id: number; source_id: string; ts: string; from_name: string; from_address: string; subject: string; me: boolean; to: string; cc: string; snippet: string }
@@ -591,7 +591,7 @@ export const api = {
   chatThreads: <T,>() => get<T[]>('/api/chat/threads'),
   chatSuggestions: <T,>() => get<T>('/api/chat/suggestions'),
   loopsRecent: <T,>(closedDays: number) => get<T>(`/api/loops?closed_days=${closedDays}`),
-  chatThread: <T,>(tid: string) => get<{ turns: T[]; drafts?: Record<string, ChatDraftSaved>; live?: string | null }>(`/api/chat/threads/${tid}`),   // live: the job answering in it now
+  chatThread: <T,>(tid: string) => get<{ turns: T[]; drafts?: Record<string, ChatDraftSaved>; live?: string | null; draft_of?: string | null; draft_ctx?: PageCtx | null }>(`/api/chat/threads/${tid}`),   // live: the job answering in it now; draft_of: the draft it belongs to (assist/draft_chat.py), draft_ctx: the email a reply answers
   // an email the chat wrote, as Sam edits it (assist/chat.py save_draft), and as a draft in his Outlook (a new email)
   chatDraftSave: (tid: string, body: { key: string; mail: number | null; to: string; cc: string; subject: string; body: string; kind?: 'teams' | 'slack'; item?: number }) => post<ChatDraftSaved>(`/api/chat/threads/${tid}/drafts`, body),
   chatDraftOutlook: (tid: string, body: { key: string; to: string[]; cc: string[]; subject: string; body: string }) => post<{ id: string; web_link: string | null }>(`/api/chat/threads/${tid}/drafts/outlook`, body),
@@ -618,7 +618,7 @@ export const api = {
   documents: () => get<DocItem[]>('/api/documents'),
   documentFolder: async (id: string, initiatives: string[]) => { const r = await fetch(`/api/documents/${id}/folder`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initiatives }) }); if (!r.ok) throw new Error(await r.text()); return r.json() },
   documentCard: (id: string) => get<{ card: { doc_id: string; title: string; kind: string; summary: string; facts: string[]; decisions: string[]; people: string[]; orgs: string[]
-    initiatives: { slug: string; c: number; why: string }[]; doc_date: string | null; is_current: number | null; versions: number | null; sensitivity: string; other_versions?: string[] } | null; office_embed: string | null }>(`/api/documents/${encodeURIComponent(id)}/card`),
+    initiatives: { slug: string; c: number; why: string }[]; doc_date: string | null; is_current: number | null; versions: number | null; sensitivity: string; other_versions?: string[] } | null; office_embed: string | null; original: boolean | null }>(`/api/documents/${encodeURIComponent(id)}/card`),
   prep: () => get<PrepItem[]>('/api/prep'),
   // page layouts Sam arranges (the Today widgets), kept in the settings table so every browser shows the same page
   uiGet: <T,>(key: string) => get<{ value: T | null }>(`/api/ui/${key}`),
@@ -673,7 +673,7 @@ export const api = {
     const r = await fetch('/api/replies/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ item_id, instructions, mode, add, length, current, base, history, shown }) })
     if (!r.ok) throw new Error(await r.text()); return (await r.json()) as { job: string }
   },
-  replyAttachments: (id: number) => get<ReplyAttachment[]>(`/api/replies/${id}/attachments`),
+  replyAttachments: (id: number, own = false) => get<ReplyAttachment[]>(`/api/replies/${id}/attachments${own ? '?own=1' : ''}`),
   // a file Sam adds to an email (a linked document SleePO cannot open): its text is read like an attachment's
   mailAddFile: async (item_id: number, name: string, data: string) => {
     const r = await fetch(`/api/mail/${item_id}/files`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, data }) })

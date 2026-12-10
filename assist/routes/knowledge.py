@@ -184,7 +184,9 @@ def api_document_card(doc_id: str):
         if doc_id.startswith("sp-") and doc_id[3:].isdigit():
             r = c.execute("SELECT url FROM items WHERE id=?", (int(doc_id[3:]),)).fetchone()
             url = r["url"] if r else None
-        return _nocache({"card": card, "office_embed": previews.office_embed(url) if url else None})
+        # an email attachment: whether Apple Mail holds its original now, so Preview and Download are offered only then
+        original = previews.attachment_present(c, doc_id) if doc_id.startswith("ma-") else None
+        return _nocache({"card": card, "office_embed": previews.office_embed(url) if url else None, "original": original})
     finally:
         c.close()
 
@@ -216,10 +218,39 @@ def api_preview_thumb(doc_id: str, s: int = 480):
     return FileResponse(str(f), media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
+# An email attachment whose original is not on this Mac (Apple Mail has not downloaded it, or the message is gone from
+# its Inbox and Sent Items): the preview frame says so instead of showing an error.
+_NOT_HERE = ("<!doctype html><meta charset=utf-8><body style=\"font:14px -apple-system,system-ui,sans-serif;color:#555;display:grid;"
+             "place-items:center;height:90vh;margin:0;text-align:center\"><p style=\"max-width:380px\">The original file is not on this Mac: "
+             "Apple Mail has not downloaded it. Use <b>Text</b> above, or open the email in Outlook.</p>")
+
+
+def _not_here():
+    return HTMLResponse(_NOT_HERE, status_code=404, headers={"Content-Security-Policy": _PREVIEW_CSP + "; sandbox"})
+
+
 @router.get("/api/preview/{doc_id}/file")
 def api_preview_file(doc_id: str):
-    """The original local file, inline, for PDFs and images only (the browser shows them itself)."""
+    """The original file, inline, for PDFs and images only (the browser shows them itself): a local file, or an email
+    attachment read from Apple Mail for this view (never stored)."""
+    from fastapi.responses import Response
     from .. import previews
+    import mimetypes
+    if doc_id.startswith("ma-"):
+        c = con()
+        try:
+            m = previews.mode(c, doc_id)
+            hit = previews.attachment_bytes(c, doc_id) if m in ("pdf", "image") else None
+        finally:
+            c.close()
+        if not hit:
+            return _not_here()
+        data, name, ctype = hit
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        ctype = "application/pdf" if m == "pdf" else (mimetypes.guess_type(name)[0] or ctype)
+        return Response(data, media_type=ctype, headers={"Content-Disposition": "inline", "Cache-Control": "private, max-age=300",
+                                                        "Content-Security-Policy": _PREVIEW_CSP_SVG if ext == "svg" else _PREVIEW_CSP,
+                                                        "X-Content-Type-Options": "nosniff"})
     c = con()
     try:
         p = previews.local_path(c, doc_id)
@@ -244,6 +275,8 @@ def api_preview_quicklook(doc_id: str, path: str = "Preview.html"):
     finally:
         c.close()
     if not d:
+        if doc_id.startswith("ma-") and (path or "Preview.html") == "Preview.html":
+            return _not_here()
         raise HTTPException(404)
     f = (d / (path or "Preview.html")).resolve()
     if not f.is_relative_to(d.resolve()) or not f.is_file():

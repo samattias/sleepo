@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -343,14 +344,19 @@ def sync(con, since=None, force=False, log=print, quiet=False):
 # The database keeps each message's text (inside the retention window). For reading, the app asks for the HTML part and
 # its inline images straight from Apple Mail's .emlx, per view: they are served, never stored.
 _FILES = {"at": 0.0, "files": {}, "saved": {}}
+_FILES_LOCK = threading.Lock()
 
 
 def _files(fresh=False):
-    """_emlx_files, kept for five minutes so a page view does not walk the whole store."""
-    if fresh or time.time() - _FILES["at"] > 300:
-        _FILES["files"], _FILES["saved"] = _emlx_files(str(Path(index_path()).parent.parent))
-        _FILES["at"] = time.time()
-    return _FILES["files"], _FILES["saved"]
+    """_emlx_files, kept for five minutes so a page view does not walk the whole store. fresh (a message newer than the map)
+    walks again only when the map is over 30 seconds old, so a message with no file (not downloaded) cannot make every
+    request walk the store; one walk at a time, the server's request threads waiting for it rather than each walking."""
+    with _FILES_LOCK:
+        age = time.time() - _FILES["at"]
+        if age > 300 or (fresh and age > 30):
+            files, saved = _emlx_files(str(Path(index_path()).parent.parent))
+            _FILES.update(files=files, saved=saved, at=time.time())
+        return _FILES["files"], _FILES["saved"]
 
 
 def _message(imid):
@@ -460,6 +466,69 @@ def html_body(imid):
     except Exception:
         content = (part.get_payload(decode=True) or b"").decode("utf-8", "replace")
     return mailsync.mask(content)
+
+
+# An attachment's original file, for the Inbox's attachment cards and the Documents preview (Sam, 7 Dec 2026: "show the
+# attachments to emails ... I can click on it, and it would open ... in documents ... where I could preview it"). Read from
+# Apple Mail per view, like the HTML body: the database keeps only the attachment's text, never the file.
+MAX_ORIGINAL_BYTES = 60 * 1024 * 1024
+
+
+def _attachment_parts(msg):
+    """(index, name, part) for each attachment as _attachments numbers them (its graph_id "am<index>:<name>")."""
+    for i, part in enumerate(msg.iter_attachments()):
+        inline = (part.get("Content-Disposition") or "").lower().startswith("inline") and part.get_content_maintype() == "image"
+        if not inline:
+            yield i + 1, part.get_filename() or f"attachment-{i + 1}", part
+
+
+def _part_bytes(part, name, saved):
+    data = part.get_payload(decode=True)   # empty when Apple Mail keeps the file beside the .emlx, or has not downloaded it
+    if not data and name in saved:
+        try:
+            if os.path.getsize(saved[name]) <= MAX_ORIGINAL_BYTES:
+                data = Path(saved[name]).read_bytes()
+        except OSError:
+            data = None
+    return data if data and len(data) <= MAX_ORIGINAL_BYTES else None
+
+
+def attachment(imid, name, index=None):
+    """(bytes, content type) of an attachment by name (and its number, when two share a name), or None when Apple Mail
+    does not hold the message or has not downloaded the file."""
+    msg, saved = _message(imid)
+    if not msg:
+        return None
+    parts = [(i, n, p) for i, n, p in _attachment_parts(msg) if n == name]
+    parts.sort(key=lambda x: x[0] != index)   # the numbered one first, then any other of that name
+    for _, n, part in parts:
+        data = _part_bytes(part, n, saved)
+        if data:
+            return data, part.get_content_type()
+    return None
+
+
+_PRESENT = {}   # Message-ID -> (time, names): the Inbox asks on every view of the email and every live reload
+
+
+def attachments_present(imid):
+    """Names of this message's attachments whose original Apple Mail holds and attachment() would serve: the same test
+    (_part_bytes), so an attached email whose part decodes to nothing, or a file over MAX_ORIGINAL_BYTES, is not offered.
+    Kept for two minutes per message."""
+    hit = _PRESENT.get(imid)
+    if hit and time.time() - hit[0] < 120:
+        return set(hit[1])
+    msg, saved = _message(imid)
+    out = set()
+    if msg:
+        for _, name, part in _attachment_parts(msg):
+            if _part_bytes(part, name, saved):
+                out.add(name)
+    now = time.time()
+    for k in [k for k, v in _PRESENT.items() if now - v[0] >= 120]:
+        _PRESENT.pop(k, None)
+    _PRESENT[imid] = (now, frozenset(out))
+    return out
 
 
 def inline_part(imid, cid):

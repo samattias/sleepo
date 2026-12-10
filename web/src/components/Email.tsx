@@ -1,38 +1,100 @@
-// Email parts for the Inbox: attachment chips and the sandboxed HTML body.
+// Email parts for the Inbox: the email's files as cards and the sandboxed HTML body.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, FileText, Image as ImageIcon, Mail as MailIcon } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { Download } from 'lucide-react'
 import { api, type MailAttachment, type MailFull } from '@/lib/api'
 import { cn } from '@/lib/util'
 import { hasRemoteImages } from '@/lib/emailhtml'
+import { FileIcon } from '@/components/FileIcon'
 import { isTextName, viewText } from '@/components/DocViewer'
 import { PlainText } from '@/components/PlainText'
 
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+const KIND: Record<string, string> = { ppt: 'PowerPoint', pptx: 'PowerPoint', doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel', csv: 'CSV', pdf: 'PDF',
+  key: 'Keynote', pages: 'Pages', numbers: 'Numbers', vsdx: 'Visio', zip: 'Archive', eml: 'Email', msg: 'Email', ics: 'Invitation', html: 'Web page', htm: 'Web page' }
+const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()!.toLowerCase() : '')
+const kindOf = (name: string) => KIND[extOf(name)] ?? (['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic'].includes(extOf(name)) ? 'Image' : extOf(name).toUpperCase() || 'File')
+// what Quick Look can draw a first page of (assist/previews.py QUICKLOOK, plus PDFs and pictures)
+const THUMB = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'csv', 'key', 'pages', 'numbers', 'rtf', 'txt'])
 
-// Clicking an attachment opens the real file: a stored original, else its SharePoint/OneDrive/Teams copy, else the email in
-// Outlook (where the original attachment opens). The extracted text is a secondary "Text" button, read in the pop-up.
-export function AttachmentChip({ mail, a, webLink }: { mail: number; a: MailAttachment; webLink?: string | null }) {
-  const docs = useQuery({ queryKey: ['documents'], queryFn: api.documents, staleTime: 300_000 })
-  const url = `/api/mail/${mail}/attachments/${a.id}`
-  const d = docs.data?.find((x) => x.id === `ma-${a.id}`)
-  const textOnly = !a.on_disk
-  const real = !textOnly && a.available ? url : (d?.open_url || webLink || '')
-  const where = !textOnly && a.available ? '' : d?.open_where && d.open_where !== 'Outlook' ? `opens in ${d.open_where}` : 'opens the email in Outlook'
-  const Icon = a.content_type?.startsWith('image/') ? ImageIcon : a.kind === 'item' ? MailIcon : FileText
-  const body = <><Icon size={16} className="shrink-0" /><span className="min-w-0"><span className="block max-w-[220px] truncate text-[13px] font-medium">{a.name}</span><span className="block text-[11.5px] text-ink2">{where || (a.available ? kb(a.size || 0) : a.kind === 'reference' ? 'cloud link' : 'not downloaded')}</span></span></>
-  const readText = () => viewText({ title: a.name, sub: 'Email attachment · extracted text', textUrl: url, md: isTextName(a.name) && !/\.txt$/i.test(a.name),
-    actions: [...(real ? [{ label: where ? where.replace(/^opens/, 'Open') + ' ↗' : 'Open the file ↗', href: real }] : [])] })
-  if (!a.available && !real) return <div className="flex items-center gap-2 border border-line px-2.5 py-1.5 text-ink2">{body}</div>
+// An email's files as cards (Sam, 7 Dec 2026: "show the attachments to emails ... if a PowerPoint deck was attached ... it
+// would show the deck or show the link, and I can click on it, and it would open ... in documents ... where I could preview
+// it"). Each attachment shows its first page or slide (Quick Look, from the original Apple Mail holds; nothing is stored but
+// the derived preview) and opens in Documents, which previews it; Download takes the original. Documents the email links to
+// (SharePoint, OneDrive, a file on this Mac) sit beside them: one SleePO holds opens in Documents too, any other link opens
+// where it lives.
+export function EmailFiles({ mail, attachments, className }: { mail: number; attachments: MailAttachment[]; className?: string }) {
+  // this email's own links only (own=1): no walk over the thread's other messages for each message shown
+  const linked = useQuery({ queryKey: ['replyAttachments', mail, 'own'], queryFn: () => api.replyAttachments(mail, true), staleTime: 60_000 })
+  const names = new Set(attachments.map((a) => a.name.toLowerCase()))
+  const links = (linked.data ?? []).filter((x) => x.this_email && x.link && !x.added && !names.has(x.name.toLowerCase()) && x.share !== 'folder')
+  if (!attachments.length && !links.length) return null
   return (
-    <div className="flex items-center border border-line hover:border-ink">
-      {isTextName(a.name)
-        ? <button type="button" onClick={readText} className="flex items-center gap-2 px-2.5 py-1.5 text-left text-ink">{body}</button>
-        : <a href={real} target="_blank" rel="noopener" className="flex items-center gap-2 px-2.5 py-1.5 text-ink no-underline">{body}</a>}
-      {a.has_text && !isTextName(a.name) && <button type="button" onClick={readText} title="Read the extracted text" className="self-stretch border-l border-line px-2 text-[12px] font-medium text-ink hover:bg-panel2">Text</button>}
-      {!textOnly && a.available && <a href={url + '?download=1'} title="Download" aria-label={`Download ${a.name}`} className="self-stretch border-l border-line px-2 py-2 text-ink no-underline hover:bg-accent hover:text-onaccent"><Download size={14} /></a>}
+    <div className={cn('flex flex-wrap gap-2.5', className)} aria-label="Files in this email">
+      {attachments.map((a) => <AttachmentCard key={a.id} mail={mail} a={a} />)}
+      {links.map((x) => <LinkedCard key={x.link} name={x.name} doc={x.doc} link={x.link!} />)}
     </div>
   )
+}
+
+const card = 'relative flex w-[188px] flex-col overflow-hidden border border-line bg-panel text-ink no-underline transition-colors hover:border-ink'
+const face = 'grid h-[92px] place-items-center overflow-hidden border-b border-line2 bg-panel2'
+
+function Thumb({ src, name }: { src: string | null; name: string }) {
+  const [ok, setOk] = useState(true)
+  return <span className={face}>{src && ok
+    ? <img src={src} alt="" loading="lazy" onError={() => setOk(false)} className="max-h-full max-w-full object-contain" />
+    : <FileIcon name={name} size={34} />}</span>
+}
+
+function Label({ name, line }: { name: string; line: string }) {
+  return <span className="flex items-center gap-2 px-2.5 py-2">
+    <FileIcon name={name} size={16} className="shrink-0" />
+    <span className="min-w-0"><span className="block truncate text-[12.5px] font-medium" title={name}>{name}</span>
+      <span className="block truncate text-[11.5px] text-ink2">{line}</span></span></span>
+}
+
+export function AttachmentCard({ mail, a }: { mail: number; a: MailAttachment }) {
+  if (a.is_inline) return <InlineCard mail={mail} a={a} />
+  // a text or Markdown file reads in the pop-up, rendered (never Quick Look's raw text), as a DocChip of it does
+  if (isTextName(a.name) && a.has_text) return (
+    <button type="button" className={cn(card, 'text-left')} title={`${a.name}\nRead it in SleePO`}
+      onClick={() => viewText({ title: a.name, sub: 'Email attachment', textUrl: `/api/mail/${mail}/attachments/${a.id}`, md: !/\.(txt|text)$/i.test(a.name) })}>
+      <Thumb src={null} name={a.name} /><Label name={a.name} line={[kindOf(a.name), a.size ? kb(a.size) : ''].filter(Boolean).join(' · ')} />
+    </button>)
+  const ext = extOf(a.name)
+  const thumb = a.original && THUMB.has(ext) ? `/api/preview/ma-${a.id}/thumb.png?s=320` : null
+  const line = [kindOf(a.name), a.size ? kb(a.size) : '', !a.original && !a.on_disk ? (a.has_text ? 'text only' : 'not downloaded') : ''].filter(Boolean).join(' · ')
+  return (
+    <div className="group/card relative">
+      <Link to="/documents" search={{ open: `ma-${a.id}` }} className={card} title={`${a.name}\nOpens in Documents${a.original ? ', with a preview' : ''}`}>
+        <Thumb src={thumb} name={a.name} /><Label name={a.name} line={line} />
+      </Link>
+      {(a.original || a.on_disk) && <a href={`/api/mail/${mail}/attachments/${a.id}?${a.on_disk ? '' : 'file=1&'}download=1`} title="Download the file" aria-label={`Download ${a.name}`}
+        className="absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full border border-line bg-panel text-ink opacity-0 shadow-sm transition-opacity hover:bg-accent hover:text-onaccent focus-visible:opacity-100 group-hover/card:opacity-100">
+        <Download size={13} aria-hidden /></a>}
+    </div>
+  )
+}
+
+// A picture sent inside the email that its text body does not show (mail pulled through Microsoft 365). Documents does not
+// list these, so the card opens the picture itself, read from Apple Mail by its Content-ID (assist/routes/mail.py cid).
+function InlineCard({ mail, a }: { mail: number; a: MailAttachment }) {
+  const src = a.content_id ? `/api/mail/${mail}/cid/${encodeURIComponent(a.content_id)}` : null
+  const body = <><Thumb src={src} name={a.name} /><Label name={a.name} line={['Picture in the email', a.size ? kb(a.size) : ''].filter(Boolean).join(' · ')} /></>
+  return src
+    ? <a href={src} target="_blank" rel="noopener" className={card} title={`${a.name}\nOpens the picture`}>{body}</a>
+    : <div className={card} title={a.name}>{body}</div>
+}
+
+function LinkedCard({ name, doc, link }: { name: string; doc: string | null; link: string }) {
+  const where = /sharepoint\.com\/personal\//i.test(link) ? 'OneDrive' : /sharepoint\.com/i.test(link) ? 'SharePoint' : /atlassian\.net/i.test(link) ? 'Confluence' : 'Link'
+  const body = <><Thumb src={doc?.startsWith('lf-') ? `/api/preview/${doc}/thumb.png?s=320` : null} name={name} />
+    <Label name={name} line={`Linked · ${where}${doc ? '' : ' · opens the link'}`} /></>
+  return doc
+    ? <Link to="/documents" search={{ open: doc }} className={card} title={`${name}\nLinked in the email · opens in Documents`}>{body}</Link>
+    : <a href={link} target="_blank" rel="noopener" className={card} title={`${name}\nLinked in the email · opens ${where}`}>{body}</a>
 }
 
 // The body renders in a sandboxed iframe: no scripts, links open in a new tab, inline (cid:) images come from the
