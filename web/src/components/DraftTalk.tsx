@@ -3,7 +3,8 @@
 // (Draft the reply, Revise, Write new; in Drafts, Write it) is a question in the draft's own Ask SleePO conversation, kept in the
 // background without opening the chat (assist/draft_chat.py). Here, just above the box he typed in: his requests as his
 // bubbles, newest last, each with what came of it, and Continue in Ask SleePO, which opens that conversation with everything
-// in it (his edits on screen kept first). Questions he asked in the chat itself show too. Used by the Inbox composer
+// in it (his edits on screen kept first; the floating button does the same, Sam, 8 Dec 2026). Questions he asked in the chat
+// itself show too, "Revised in Ask SleePO" when the chat wrote a new version. Used by the Inbox composer
 // (views/inbox/composer.tsx) and Drafts (views/inbox/drafts.tsx).
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -37,7 +38,7 @@ function outcome(r: DraftRequest) {
   const at = r.at ? ` · ${dayTime(r.at)}` : ''
   const chat = r.where === 'chat'
   switch (r.state) {
-    case 'revised': return `Revised${at}`
+    case 'revised': return `Revised${chat ? ' in Ask SleePO' : ''}${at}`
     case 'new': return `${r.how === 'fresh' ? 'Wrote a new one' : 'Written'}${at}`
     case 'unchanged': return `Little to change: say more precisely${at}`
     case 'answered': return `Answered in Ask SleePO${at}`

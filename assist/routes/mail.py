@@ -89,7 +89,16 @@ def api_mail_one(item_id: int):
                       "body": m["body"], "body_type": m["body_type"], "web_link": m["web_link"] or i["url"], "importance": m["importance"]})
             d["attachments"] = [dict(a) | {"available": bool(a["path"]), "has_text": bool(a["has_text"])} for a in c.execute(
                 "SELECT id, name, content_type, size, is_inline, content_id, kind, path, (text IS NOT NULL) AS has_text FROM mail_attachments WHERE item_id=? ORDER BY is_inline, name", (item_id,))]
+            # which originals Apple Mail holds, so a card can offer its thumbnail and Download (read per view, not stored)
+            present = set()
+            if m["internet_message_id"] and any(not a["path"] and not a["is_inline"] for a in d["attachments"]):
+                from .. import applemail
+                try:
+                    present = applemail.attachments_present(m["internet_message_id"])
+                except Exception:   # no Full Disk Access or Mail's store moved: the cards fall back to the text
+                    present = set()
             for a in d["attachments"]:
+                a["original"] = bool(a["path"]) or (not a["is_inline"] and a["kind"] != "added" and a["name"] in present)   # the file itself can be opened
                 a.pop("path")
                 a["on_disk"] = a["available"]   # the original file is stored; otherwise only its extracted text
                 a["available"] = a["available"] or a["has_text"]
@@ -136,13 +145,28 @@ def api_mail_inline(item_id: int, cid: str):
 
 
 @router.get("/api/mail/{item_id}/attachments/{att_id}")
-def api_mail_attachment(item_id: int, att_id: int, download: int = 0):
+def api_mail_attachment(item_id: int, att_id: int, download: int = 0, file: int = 0):
+    """The stored original, else the extracted text. file=1: the original itself, from Apple Mail when it is not stored
+    (Sam, 7 Dec 2026: the Inbox's attachment cards; read for this request, never kept), with download=1 as a download."""
     from .. import mailsync
     c = con()
     try:
         a = c.execute("SELECT name, content_type, path, text FROM mail_attachments WHERE id=? AND item_id=?", (att_id, item_id)).fetchone()
+        hit = None
+        if file and a and not a["path"]:
+            from .. import previews
+            hit = previews.attachment_bytes(c, f"ma-{att_id}")
     finally:
         c.close()
+    if file and a and not a["path"]:
+        if not hit:
+            raise HTTPException(404, "The original file is not on this Mac: Apple Mail has not downloaded it.")
+        from fastapi.responses import Response
+        from urllib.parse import quote
+        disp = "attachment" if download else "inline"
+        return Response(hit[0], media_type=hit[2] if download else "application/octet-stream" if hit[2].startswith(("text/html", "image/svg")) else hit[2],
+                        headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(hit[1])}", "X-Content-Type-Options": "nosniff",
+                                 "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "private, max-age=300"})
     if a and not a["path"] and a["text"]:
         from fastapi.responses import PlainTextResponse
         return PlainTextResponse(a["text"])
@@ -471,11 +495,11 @@ def api_replies_chat(item_id: int, body: ReplyChat, request: Request):
 
 
 @router.get("/api/replies/{item_id}/attachments")
-def api_replies_attachments(item_id: int):
+def api_replies_attachments(item_id: int, own: int = 0):
     from .. import replies
     c = con()
     try:
-        return _nocache(replies.attachments(c, item_id))
+        return _nocache(replies.attachments(c, item_id, own=bool(own)))
     finally:
         c.close()
 

@@ -454,9 +454,14 @@ def threads():
 def thread(tid):
     c = _con()
     try:
-        t = c.execute("SELECT id, title, updated_at, workspace FROM chat_threads WHERE id=?", (tid,)).fetchone()
+        t = c.execute("SELECT id, title, updated_at, workspace, draft_of FROM chat_threads WHERE id=?", (tid,)).fetchone()
         if not t:
             return None
+        # a reply's conversation (assist/draft_chat.py): the email it answers, as a chip at the top of the conversation
+        draft_ctx = None
+        if (t["draft_of"] or "").startswith("reply:"):
+            from . import page_context
+            draft_ctx = page_context.chip(c, "email", t["draft_of"].split(":", 1)[1])
         turns = [{"role": r["role"], "text": r["text"] or "", "steps": json.loads(r["steps_json"] or "[]"), "page": r["page"],
                   "ctx": _turn_chip(c, r["ctx_json"] if "ctx_json" in r.keys() else None),
                   "files": json.loads(r["files_json"] or "[]") if "files_json" in r.keys() else [],
@@ -479,7 +484,7 @@ def thread(tid):
         turns.append({"role": "assistant", "text": "", "steps": [], "page": None, "ctx": None, "files": [], "made": [], "acts": [], "via": None,
                       "error": "Stopped before it finished. Ask again." if turns[-1]["via"] else "Interrupted: SleePO restarted before this answer finished. Ask again.",
                       "secs": None, "at": turns[-1]["at"]})
-    return {**dict(t), "turns": turns, "drafts": drafts(tid), "live": job}
+    return {**dict(t), "turns": turns, "drafts": drafts(tid), "live": job, "draft_ctx": draft_ctx}
 
 
 def _via(r):
@@ -739,6 +744,9 @@ def turn(message, thread_id=None, page=None):
                        err or (None if secs is not None else "Stopped."), secs, cost, _now()))
             c.execute("UPDATE chat_threads SET session=COALESCE(?, session), updated_at=? WHERE id=?", (session, _now(), thread_id))
             c.commit()
+            if secs is not None and t and t["draft_of"]:   # a draft's conversation: a new version of the reply becomes the reply in the Inbox
+                from . import draft_chat
+                draft_chat.settle(thread_id, "".join(text))
             if secs is not None and "```review" in "".join(text):   # a review Sam asked for here starts now (its card follows it)
                 try:
                     from . import file_review

@@ -16,6 +16,13 @@ same conversation (open_for()). Asked there, the chat gets what it has not seen 
 was written from as a file in the conversation's folder, the requests made under the draft since the chat's last answer, and
 the draft as he has it now. Questions he asks in the chat show in the Inbox's list too, and a version taken back with Use in
 reply is the next one revised. Nothing is sent. Conversations follow the chat's retention (chat.purge).
+
+One draft, two places (Sam, 8 Dec 2026: "when I click on the assistant ... on a draft response, it opens up the email thread,
+great, but it also has the context of what's already been drafted. So I can edit it there. So it could work in parallel to the
+... what should change, shorter, warmer"): on an email with a draft, the floating button opens this conversation (open_for, with
+the kept draft when the page sends none), and the reply's newest version in it is the reply itself. A version the chat writes
+becomes the Inbox's reply when the answer ends (settle(), from chat.turn), as Revise does; the app keeps his edits on either
+side in step (components/ChatEmail.tsx, views/inbox/composer.tsx, lib/draftSync.ts).
 """
 import json
 import re
@@ -32,7 +39,7 @@ PLACE = {"inbox": "the Inbox", "drafts": "Drafts"}
 BLOCK = re.compile(r"```(email|review|edits|teams|slack|message)[ \t]*([^\n]*)\n([\s\S]*?)(\n?```|$)")   # as the chat draws them (components/Chat.tsx)
 SIDE = re.compile(r"\n*```(?:followups|changes)\s*\n.*?(?:\n```|$)\s*", re.S)
 HEAD = re.compile(r"^(to|cc|subject)\s*:\s*(.*)$", re.I)
-START = "The draft you started from:"
+START = "Your draft, as it was in"   # + the place: the first answer of a draft's conversation
 
 SEED = f"""[This conversation is about {{what}} It started under the draft in {{place}}: each request {USER.first} typed there is a
 question in it and SleePO's drafting run wrote the answers. Those requests, and the draft as {USER.first} has it now, come with
@@ -169,7 +176,7 @@ def _seed(ab, mode=None):
 def _new(ab, shown, mode=None):
     from . import chat
     body = ((shown or {}).get("body") or "").strip()
-    first = f"{START}\n\n{block(ab, shown)}" if body else None
+    first = f"{START} {PLACE[ab['where']]}:\n\n{block(ab, shown)}" if body else None
     return chat.seed(ab["title"], None, first, _seed(ab, mode), draft_of=ab["ref"], via={"from": ab["where"], "start": True} if first else None)
 
 
@@ -392,7 +399,7 @@ def requests(con, ref):
         v = _via(r)
         nxt = turns[i + 1] if i + 1 < len(turns) and turns[i + 1]["role"] == "assistant" else None
         if nxt:
-            state = "error" if nxt["error"] else (_via(nxt) or {}).get("result") or "answered"
+            state = "error" if nxt["error"] else (_via(nxt) or {}).get("result") or ("revised" if _version(ref, nxt["text"]) else "answered")
         elif (v and writing(v)) or (not v and tid in live) or chat._age(r["created_at"]) < 30:
             state = "running"
         else:
@@ -404,13 +411,75 @@ def requests(con, ref):
 
 
 def open_for(con, ref, shown=None, mode=None):
-    """Continue in Ask SleePO: the draft's conversation, made now with the draft on screen as its first answer when it has
-    none (else his hand edits kept as his version of the last one). Returns the conversation id."""
+    """Continue in Ask SleePO, or the floating button on a draft: the draft's conversation, made now with the draft on screen
+    as its first answer when it has none (else his hand edits kept as his version of the last one). With nothing sent from
+    the page, the draft as SleePO keeps it: the reply he is working on, else the recommended one. Returns the conversation id."""
     ab = about(con, ref)
+    if not ((shown or {}).get("body") or "").strip():
+        shown = _kept(con, ab)
+        con.commit()   # reply_working.get prunes: nothing left open, the writes below go through other connections (chat.seed)
     tid = thread_for(con, ref)
     if tid:
         _his_edit(con, tid, ab, shown)
         return tid
     if not ((shown or {}).get("body") or "").strip():
         raise ValueError("There is no draft yet: write one first.")
-    return _new(ab, shown, mode)
+    return _new(ab, shown, mode or (shown or {}).get("mode"))
+
+
+def _kept(con, ab):
+    """The draft as SleePO keeps it, for a page that sent none: a reply's working copy or recommended reply (with its mode),
+    a new email as its draft or step holds it. None when there is none."""
+    if ab["kind"] != "reply":
+        f = _saved(con, ab)
+        return f if (f.get("body") or "").strip() else None
+    from . import page_context
+    body = page_context._draft(con, ab["item"])
+    if not body.strip():
+        return None
+    mode = None
+    for q in ("SELECT mode FROM reply_working WHERE item_id=?", "SELECT mode FROM reply_predrafts WHERE item_id=? AND status='ok'"):
+        try:
+            r = con.execute(q, (ab["item"],)).fetchone()
+        except sqlite3.OperationalError:
+            r = None
+        if r and r["mode"]:
+            mode = r["mode"]
+            break
+    return {"body": body, "mode": mode}
+
+
+def _version(ref, text):
+    """The reply's newest version in an answer the chat wrote (an ```email <id> block for this email), or None. Only a reply's
+    conversation has one: a new email in Drafts is not a reply."""
+    kind, _, rest = (ref or "").partition(":")
+    if kind != "reply":
+        return None
+    out = None
+    for m in BLOCK.finditer(SIDE.sub("\n", text or "")):
+        if m.group(1) == "email" and m.group(2).strip().split(" ")[0] == rest and m.group(4).strip():   # closed: a whole email
+            out = parse(m.group(3))["body"] or None
+    return out
+
+
+def settle(tid, text):
+    """For chat.turn, when an answer in a draft's conversation has ended: a new version of the reply becomes the reply he is
+    working on in the Inbox (assist/reply_working.py, source chat), as a revision under the draft does. Returns the text kept,
+    or None (not a reply's conversation, no version in the answer, or the same text). Never raises."""
+    con = db.connect()
+    try:
+        t = con.execute("SELECT draft_of FROM chat_threads WHERE id=?", (tid,)).fetchone()
+        body = _version(t["draft_of"], text) if t else None
+        if not body:
+            return None
+        item = int(t["draft_of"].split(":")[1])
+        from . import reply_working
+        now = reply_working.get(con, item)
+        if now and _norm(now["body"]) == _norm(body):
+            return None
+        reply_working.put(con, item, body, source="chat")
+        return body
+    except Exception:
+        return None
+    finally:
+        con.close()

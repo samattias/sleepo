@@ -8,7 +8,7 @@ import { useSearchSync } from '@/lib/nav'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { BookText, Clock, ExternalLink, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, Image as ImageIcon, Layers, Library, Mail, Presentation, File as FileIcon, ShieldAlert, Target } from 'lucide-react'
+import { BookText, Clock, Download, ExternalLink, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, Image as ImageIcon, Layers, Library, Mail, Presentation, File as FileIcon, ShieldAlert, Target } from 'lucide-react'
 import { api, type DocItem } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
 import { btnClass, Empty, Loading, Markdown, selectClass } from '@/components/ui'
@@ -29,7 +29,7 @@ const typeOf = (ext: string) => TYPES.find((t) => t.exts.includes(ext))?.key ?? 
 const iconOf = (d: DocItem) => { const k = typeOf(d.ext); return k === 'image' ? ImageIcon : d.origin === 'email' && k === 'other' ? Mail : TYPES.find((t) => t.key === k)?.icon ?? FileIcon }
 const date = (ts: string) => ts ? new Intl.DateTimeFormat(LOCALE, { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ts)) : ''
 const titleOf = (d: DocItem) => d.card?.title || d.name.replace(/\.[a-z0-9]{2,5}$/i, '')
-const thumbable = (d: DocItem) => d.origin === 'local' && (d.view === 'pdf' || d.view === 'quicklook' || d.view === 'image')
+const thumbable = (d: DocItem) => (d.origin === 'local' || d.origin === 'email') && (d.view === 'pdf' || d.view === 'quicklook' || d.view === 'image')
 
 // ---------------------------------------------------------------- folders
 const RECENT_DAYS = 14
@@ -182,11 +182,14 @@ type CardData = NonNullable<Awaited<ReturnType<typeof api.documentCard>>['card']
 function Preview({ d, iniName, onBack, onPick, all }: { d: DocItem; iniName: Map<string, string>; onBack: () => void; onPick: (id: string) => void; all: DocItem[] }) {
   const detail = useQuery({ queryKey: ['docCard', d.id], queryFn: () => api.documentCard(d.id) })
   const c = detail.data?.card
-  const canPreview = d.view === 'pdf' || d.view === 'image' || d.view === 'quicklook' || (d.view === 'office-web' && !!detail.data?.office_embed)
+  // an email attachment previews only while Apple Mail holds its original (the card's original; null for other documents)
+  const missing = d.origin === 'email' && detail.data?.original === false
+  const canPreview = !missing && (d.view === 'pdf' || d.view === 'image' || d.view === 'quicklook' || (d.view === 'office-web' && !!detail.data?.office_embed))
   const textUrl = d.origin === 'email' ? d.ref : (['kb', 'sharepoint', 'local'].includes(d.origin) ? `/api/documents/${d.id}/text` : null)
   // SharePoint's Office viewer is slow and needs a Microsoft 365 sign-in: open on the text when there is some, and load the
   // viewer only when Sam asks for it
   const [tab, setTab] = useState<'preview' | 'text'>(!d.view || d.view === 'text' || (d.view === 'office-web' && d.has_text) ? 'text' : 'preview')
+  useEffect(() => { if (missing) setTab('text') }, [missing])
   const [office, setOffice] = useState(false)
   const [showCard, setShowCard] = useState(true)
   const local = (reveal: boolean) => fetch(`/api/local/${d.id.slice(3)}/open${reveal ? '?reveal=1' : ''}`, { method: 'POST' })
@@ -200,6 +203,8 @@ function Preview({ d, iniName, onBack, onPick, all }: { d: DocItem; iniName: Map
         {d.origin === 'sharepoint' && d.url && <a href={d.url} target="_blank" rel="noopener" className={primary}><ExternalLink size={13} />Open in SharePoint</a>}
         {d.origin === 'kb' && d.url && <a href={d.url} target="_blank" rel="noopener" className={btn}><ExternalLink size={13} />Open in knowledge base</a>}
         {d.origin === 'email' && <>{d.open_url && <a href={d.open_url} target="_blank" rel="noopener" className={primary}><ExternalLink size={13} />Open in {d.open_where || 'Outlook'}</a>}
+          {/* the original from Apple Mail (assist/routes/mail.py file=1), only when the card says it is on this Mac */}
+          {d.mail_id && detail.data?.original === true && <a href={`/api/mail/${d.mail_id}/attachments/${d.id.slice(3)}?file=1&download=1`} className={btn}><Download size={13} />Download</a>}
           {d.mail_id && <Link to="/inbox" search={{ open: d.mail_id }} className={btn}><Mail size={13} />Show the email</Link>}</>}
         {(d.origin === 'teams' || d.origin === 'slack') && d.url && <a href={d.url} target="_blank" rel="noopener" className={btn}><ExternalLink size={13} />Open in {d.origin === 'teams' ? 'Teams' : 'Slack'}</a>}
         <div role="tablist" className="ml-auto inline-flex rounded-full bg-panel2 p-0.5">
@@ -219,6 +224,7 @@ function Preview({ d, iniName, onBack, onPick, all }: { d: DocItem; iniName: Map
         {d.origin !== 'kb' && <FolderPicker d={d} iniName={iniName} />}
         {c && showCard && <Card c={c} iniName={iniName} onPick={onPick} all={all} />}
         {!c && detail.data && <p className="mt-1.5 text-[12.5px] text-ink3">{d.has_text ? 'Not summarised yet.' : 'No text stored.'}</p>}
+        {missing && d.view && d.view !== 'text' && <p className="mt-1.5 text-[12.5px] text-ink3">The original file is not on this Mac: Apple Mail has not downloaded it. Its text is below, or open the email in Outlook.</p>}
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden bg-panel2">
@@ -291,7 +297,7 @@ function Card({ c, iniName, onPick, all }: { c: CardData; iniName: Map<string, s
 }
 
 function Frame({ d, embed }: { d: DocItem; embed: string | null }) {
-  if (d.view === 'image') return <div className="grid h-full place-items-center overflow-auto p-4"><img src={`/api/preview/${d.id}/file`} alt={d.name} className="max-h-full max-w-full object-contain shadow" /></div>
+  if (d.view === 'image') return <ImageView d={d} />
   if (d.view === 'pdf') return <iframe title={d.name} src={`/api/preview/${d.id}/file#view=FitH`} className="h-full w-full border-0 bg-white" />
   // Quick Look's HTML rendering: sandboxed (scripts for sheet tabs, no same-origin, no network)
   if (d.view === 'quicklook') return <iframe title={d.name} sandbox="allow-scripts" src={`/api/preview/${d.id}/ql/Preview.html`} className="h-full w-full border-0 bg-white" />
@@ -301,6 +307,14 @@ function Frame({ d, embed }: { d: DocItem; embed: string | null }) {
       <div className="border-t border-line bg-panel px-4 py-1.5 text-[11.5px] text-ink3">Blank or asking to sign in? Use Open in SharePoint.</div>
     </div>)
   return null
+}
+
+// A picture that does not load (an email attachment whose original is not on this Mac) says so instead of a broken image
+function ImageView({ d }: { d: DocItem }) {
+  const [broken, setBroken] = useState(false)
+  if (broken) return <div className="grid h-full place-items-center p-6 text-center text-[13.5px] text-ink3"><p className="max-w-[380px]">
+    {d.origin === 'email' ? 'The original file is not on this Mac: Apple Mail has not downloaded it. Use Text above, or open the email in Outlook.' : 'This picture could not be shown.'}</p></div>
+  return <div className="grid h-full place-items-center overflow-auto p-4"><img src={`/api/preview/${d.id}/file`} alt={d.name} onError={() => setBroken(true)} className="max-h-full max-w-full object-contain shadow" /></div>
 }
 
 function TextView({ url, d }: { url: string | null; d: DocItem }) {

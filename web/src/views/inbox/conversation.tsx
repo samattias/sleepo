@@ -15,7 +15,7 @@ import { api, type MailFull, type Person, type ThreadItem } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
 import { hasRemoteImages, htmlText, splitThread } from '@/lib/emailhtml'
 import { Avatar, Empty, Loading, RetentionDays, Tag, popoverClass } from '@/components/ui'
-import { AttachmentChip, Body, EmailFrame } from '@/components/Email'
+import { Body, EmailFiles, EmailFrame } from '@/components/Email'
 import { DocumentCreator } from '@/components/DocumentCreator'
 import { TaskCreator } from '@/components/TaskCreator'
 import { USE_DRAFT } from '@/components/Chat'
@@ -249,8 +249,9 @@ export function Conversation({ m, who, onBack, onNeeds }: { m: Entry; who: Who; 
                   <span className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-ink2 group-hover/more:text-ink">Show all<ChevronDown size={14} aria-hidden className="transition-transform group-hover/more:translate-y-0.5" /></span></button>
               : <MsgCard key={x.key} x={x} person={who(x.from)} who={who} open={x.latest || x === newest}>
                   {x.load != null ? <StoredBody id={x.load} remote={remote} />
-                    : <><MsgBody x={x} mailId={m.id} part={x.key} subject={x.latest ? d.subject ?? m.subject : undefined} css={split?.css} remote={remote} attachments={d.attachments} />
-                      {x.latest && files.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{files.map((a) => <AttachmentChip key={a.id} mail={d.id} a={a} webLink={d.web_link} />)}</div>}</>}
+                    : <>{/* the email's own files first, where they are seen (Sam, 7 Dec 2026): cards opening in Documents */}
+                      {x.latest && <EmailFiles mail={d.id} attachments={files} className="mb-4" />}
+                      <MsgBody x={x} mailId={m.id} part={x.key} subject={x.latest ? d.subject ?? m.subject : undefined} css={split?.css} remote={remote} attachments={d.attachments} /></>}
                 </MsgCard>)}
         </div>
 
@@ -482,7 +483,7 @@ function StoredBody({ id, remote }: { id: number; remote: boolean }) {
   if (!d || !view) return <Loading />
   const files = d.attachments.filter((a) => !a.is_inline || !(d.body ?? '').includes(`cid:${a.content_id}`))
   return <>
+    <EmailFiles mail={id} attachments={files} className="mb-4" />
     <MsgBody x={view} mailId={id} part="own" css={view.css} remote={remote} attachments={d.attachments} />
-    {files.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{files.map((a) => <AttachmentChip key={a.id} mail={id} a={a} webLink={d.web_link} />)}</div>}
   </>
 }

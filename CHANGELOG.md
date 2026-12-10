@@ -2,6 +2,16 @@
 
 Newest first. The website shows the latest three.
 
+## 8 Dec 2026
+- **Work on a draft reply in the chat.** On an email with a draft, the SleePO button opens that draft in Ask SleePO, with
+  everything you already asked for it. Edit it there or in the reply, ask for **Shorter** or **Warmer**, or ask what it
+  misses: both places show the same draft, and a new version lands in the reply with **Changes** and **Undo**.
+
+## 7 Dec 2026
+- **Attachments you can see and open.** An email's attachments, and the documents it links to, show above the email as
+  cards with their first slide or page. Click one to preview it in **Documents**: PowerPoint, Word, Excel, PDFs and
+  pictures, with **Download** beside it.
+
 ## 1 Dec 2026
 - **Translate an email into English.** An email (or a message quoted in it) written in another language, such as French,
   German or Japanese, has a small **Translate to English** button above it. The English shows in its place, with **Show

@@ -10,7 +10,7 @@ import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { Archive, ArrowDown, ArrowUp, ArrowUpRight, ChartColumn, Check, ChevronDown, CircleDollarSign, CircleUserRound, Clock, Compass, Copy, CornerDownRight, Crosshair, File as FileIcon,
   FileSpreadsheet, FileText, Flag, FolderOpen, History, Hourglass, Lightbulb, ListChecks, ListTodo, Mail, Map as MapIcon, Maximize2, MessageCircleQuestion,
   MessageSquareQuote, Network, Pencil, Plus, RefreshCw, RotateCcw, Scale, Sparkles, Square, Target, Trash2, Undo2, UserRound, UsersRound, X, CalendarDays,
-  CircleCheck, MessagesSquare, Hash, type LucideIcon } from 'lucide-react'
+  CircleCheck, MessagesSquare, Hash, Link2, type LucideIcon } from 'lucide-react'
 import { api, type PageCtx, workBase, type ChatDraftSaved, type ChatLive } from '@/lib/api'
 import { ChatEmail, parseEmail, type EmailFields } from './ChatEmail'
 import { ChatEdits, ReviewCard } from './ChatReview'
@@ -25,6 +25,7 @@ import { ClaudeMark } from './ClaudeMark'
 import { DictateButton } from './Dictate'
 import { TZ, LOCALE, day, parse } from '@/lib/time'
 import { hi, profile } from '@/lib/profile'
+import { DRAFT_ASKS, draftOnScreen, onDraftChatChanged, syncDraft, type OnScreen } from '@/lib/draftSync'
 
 type Made = { name: string; size: number }   // a file the turn wrote in the conversation's folder
 type Turn = { role: 'user' | 'assistant'; text: string; steps?: string[]; error?: string | null; secs?: number | null; page?: string | null; at?: string; made?: Made[]
@@ -220,6 +221,8 @@ type Chat = {
   minimise: () => void   // hides the panel; the badge or ⌘J brings back the same conversation
   ask: (text: string, ctx: PageCtx | null) => void                   // the badge's hover menu: a new chat about ctx, asked at once
   hint: string   // the placeholder the page that opened this conversation asked for, until Sam writes in it
+  draft: { ref: string; ctx: PageCtx | null } | null   // the conversation on screen is a draft's (assist/draft_chat.py): which, and the email a reply answers
+  askDraft: (text: string) => void   // the badge's hover menu on a draft: asked in the draft's own conversation
 }
 type SendOpts = { thread?: null; chip?: PageCtx | null }   // thread null: a new conversation; chip: the context to ask with
 const Ctx = createContext<Chat | null>(null)
@@ -252,6 +255,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [unreadIds, setUnreadIds] = useState<Set<string>>(() => new Set())   // conversations that finished answering while Sam was elsewhere
   const [notice, setNotice] = useState('')
   const [opened, setOpened] = useState<{ thread: string; hint: string } | null>(null)
+  const [draft, setDraft] = useState<{ ref: string; ctx: PageCtx | null } | null>(null)   // the conversation on screen belongs to a draft
   // the chip a new chat from the floating button starts with: what is on screen (assist/page_context.py); × removes it
   const [chip, setChip] = useState<PageCtx | null>(null)
   const chipOff = useRef(false)   // removed by hand: not put back when the page changes
@@ -270,8 +274,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }
   const turns = tid && lives.current[tid] ? lives.current[tid].turns : saved
   const busy = !!(tid && lives.current[tid]) || starting === (tid ?? NEW)   // the conversation on screen is answering
-  const live = useRef({ open, full, visible, busy, tid })
-  live.current = { open, full, visible, busy, tid }
+  const live = useRef({ open, full, visible, busy, tid, draft: draft?.ref ?? '' })
+  live.current = { open, full, visible, busy, tid, draft: draft?.ref ?? '' }
   const focus = () => setTimeout(() => box.current?.focus(), 60)
   const flash = (s: string) => { setNotice(s); setTimeout(() => setNotice((n) => (n === s ? '' : n)), 7000) }
 
@@ -296,7 +300,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     qc.invalidateQueries({ queryKey: ['review'] })   // a ```review block in the answer has just started its review (assist/chat.py turn)
     if (!live.current.visible || live.current.tid !== th) setUnreadIds((s) => new Set(s).add(th))
     if (!live.current.visible) setUnread(true)
-    api.chatThread<Turn>(th).then((t) => { if (live.current.tid === th) { setTurns(t.turns); setEdits(t.drafts ?? {}) } })
+    api.chatThread<Turn>(th).then((t) => { if (live.current.tid === th) { setTurns(t.turns); setEdits(t.drafts ?? {}) } newVersion(t) })
       .catch(() => {}).finally(() => { ending.current.delete(th); if (lives.current[th]) putLive(th, null) })
   }
   const apply = (th: string, d: ChatLive) => {
@@ -345,12 +349,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // load the saved turns when switching conversation; one that is answering shows its live turns and is followed
   useEffect(() => {
     try { if (tid) sessionStorage.setItem(CUR, tid); else sessionStorage.removeItem(CUR) } catch { /* private window */ }
-    if (!tid) { if (starting !== NEW) { setTurns([]); setEdits({}) } setLoaded(null); return }
+    if (!tid) { if (starting !== NEW) { setTurns([]); setEdits({}) } setLoaded(null); setDraft(null); return }
     setUnreadIds((s) => { if (!s.has(tid)) return s; const n = new Set(s); n.delete(tid); return n })
     let on = true   // a slow load for a conversation Sam has already left must not overwrite the one he switched to
     api.chatThread<Turn>(tid).then((t) => {
       if (!on) return
       setEdits(t.drafts ?? {})
+      setDraft(t.draft_of ? { ref: t.draft_of, ctx: t.draft_ctx ?? null } : null)
       if (!lives.current[tid]) { setTurns(t.turns); if (t.live) follow(tid, t.live, t.turns) }
       setLoaded(tid)
     }).catch(() => { if (on && !lives.current[tid]) { setTid(null); setTurns([]); setEdits({}) } })
@@ -418,8 +423,47 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => { if (open) minimised.current = false }, [open])
   const startHere = () => {
     if (minimised.current) { setOpen(true); focus(); return }
+    const d = live.current.full ? null : draftOnScreen.get()
+    if (d) { void openDraft(d); return }
+    startChip()
+  }
+  const startChip = () => {
     if (!live.current.busy) { setTid(null); setTurns([]); setEdits({}); setOpened(null); chipOff.current = false; setChip(null); loadChip() }
     setOpen(true); focus()
+  }
+  // On a draft (Sam, 8 Dec 2026: "it also has the context of what's already been drafted. So I can edit it there"): the badge
+  // and ⌘J open the draft's own conversation, the one the Inbox's Revise and Write new write into, made now from the draft on
+  // screen when it has none. Its newest version is the reply itself (components/ChatEmail.tsx linked). ask: asked there at once.
+  const openDraft = async (d: OnScreen, ask?: string) => {
+    setOpen(true)
+    try {
+      const { thread } = await api.draftConversationOpen(d.ref, d.shown(), d.mode)
+      if (thread === live.current.tid) {   // already on screen: his edits on the page were just kept as his version of it
+        reload(thread); focus()
+        if (ask) void send(ask)
+        return
+      }
+      openChatThread(thread, ask, { send: !!ask })
+    } catch { startChip(); if (ask) setInput(ask) }
+  }
+  const askDraft = (text: string) => { const d = draftOnScreen.get(); if (d) void openDraft(d, text); else ask(text, null) }
+  // the saved conversation again (a request typed under its draft started or came back), unless it is answering here
+  const reload = (th: string) => {
+    if (lives.current[th]) return
+    api.chatThread<Turn>(th).then((t) => { if (live.current.tid === th && !lives.current[th]) { setTurns(t.turns); setEdits(t.drafts ?? {}) } }).catch(() => {})
+  }
+  useEffect(() => onDraftChatChanged((ref) => { const th = live.current.tid; if (th && ref && ref === live.current.draft) reload(th) }), [])   // eslint-disable-line react-hooks/exhaustive-deps
+  // an answer in a reply's conversation ended with a new version of the reply: the Inbox's reply takes it now, as a revision
+  // (the server keeps it as the reply he is working on: assist/draft_chat.py settle)
+  const newVersion = (t: { turns: Turn[]; draft_of?: string | null }) => {
+    const ref = t.draft_of ?? ''
+    const last = t.turns[t.turns.length - 1]
+    if (!ref.startsWith('reply:') || !last || last.role !== 'assistant' || last.via || last.error) return
+    const mail = Number(ref.slice(6))
+    let body = ''
+    for (const x of splitBlocks(last.text, false).body.matchAll(BLOCK))
+      if (x[1] === 'email' && Number(x[2].trim().match(/^(\d+)/)?.[1]) === mail && x[4]) body = parseEmail(x[3]).body
+    if (body.trim()) syncDraft({ mail, body, from: 'answer' })
   }
   const dropChip = () => { chipOff.current = true; setChip(null); focus() }
   const ask = (text: string, ctx: PageCtx | null) => {
@@ -459,7 +503,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const here = useRouterState({ select: (s) => s.location.href })
   useEffect(() => { if (open && !tid && !turns.length && !chipOff.current && !busy) loadChip() }, [here])   // eslint-disable-line react-hooks/exhaustive-deps
   return <Ctx.Provider value={{ open, setOpen, full, tid, turns, edits, setEdit, busy, running, answering, unreadIds, unread, notice, input, setInput, threads, groups, title,
-    send, stop, fresh, pick, remove, handoff, box, focus, hint, chip, dropChip, startHere, minimise, ask }}>{children}</Ctx.Provider>
+    send, stop, fresh, pick, remove, handoff, box, focus, hint, chip, dropChip, startHere, minimise, ask, draft, askDraft }}>{children}</Ctx.Provider>
 }
 
 // ---------------------------------------------------------------- the floating badge and panel (every page but Assistant)
@@ -621,6 +665,7 @@ export function Conversation({ wide, onHistory, inner }: { wide?: boolean; onHis
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={box} onScroll={onScroll} role="log" aria-live="polite" aria-busy={c.busy} aria-label="Conversation" className="min-h-0 flex-1 overflow-y-auto">
         <div className={cn(inner, !c.turns.length && 'flex min-h-full flex-col')}>
+          {c.draft?.ctx && c.turns.length > 0 && <DraftLink ctx={c.draft.ctx} />}
           {!c.turns.length ? <Welcome wide={wide} onHistory={onHistory} />
             : c.turns.map((m, i) => m.role === 'user'
               ? <Question key={i} m={m} size={size} />
@@ -810,8 +855,10 @@ function AnswerBody({ text, live, turn = -1 }: { text: string; live: boolean; tu
       const earlier = turn < 0 ? [] : history.filter((x) => (x.turn < turn || (x.turn === turn && x.n < i)) && x.mail === mail && x.fields.body.trim() !== body).map((x) => x.fields)
       // the newest version of this email asks about its blanks at once; an older one on request (components/FillQuestions.tsx)
       const latest = turn < 0 || !history.some((x) => (x.turn > turn || (x.turn === turn && x.n > i)) && x.mail === mail)
+      // in a reply's own conversation its newest version is the reply in the Inbox (lib/draftSync.ts)
+      const linked = turn >= 0 && latest && mail != null && c.draft?.ref === `reply:${mail}`
       parts.push(<ChatEmail key={`e${m.index}`} k={`${turn}:${i}`} tid={c.tid} mail={mail} raw={raw} done={!live || closed} earlier={earlier}
-        latest={latest} saved={c.edits[`${turn}:${i}`]} onSaved={c.setEdit} />)
+        latest={latest} linked={linked} saved={c.edits[`${turn}:${i}`]} onSaved={c.setEdit} />)
     } else if (kind === 'teams' || kind === 'slack') {
       const i = n++
       const latest = turn < 0 || !c.turns.slice(turn + 1).some((t) => t.role !== 'user' && /```(teams|slack)\b/.test(t.text))
@@ -972,6 +1019,7 @@ export function Composer({ wide, onSend }: { wide?: boolean; onSend?: () => void
   const send = () => { if (c.busy || !c.input.trim()) return; onSend?.(); c.send(c.input) }
   const waiting = c.turns.length === 1 && c.turns[0].role === 'assistant' && c.turns[0].text.startsWith('```message ')   // opened from Messages, nothing asked yet
   const chip = !c.tid ? c.chip : null
+  const drafting = !!c.draft?.ref.startsWith('reply:') && c.turns.length > 0
   useLayoutEffect(() => {
     const el = c.box.current
     if (!el) return
@@ -981,7 +1029,12 @@ export function Composer({ wide, onSend }: { wide?: boolean; onSend?: () => void
   return (
     <form onSubmit={(e) => { e.preventDefault(); send() }}>
       {c.notice && <div className="mb-2 flex items-center gap-1.5 text-[12px] text-ink2"><ClaudeMark size={14} />{c.notice}</div>}
-      {c.tid && !c.busy && c.turns.length > 0 && !c.notice && (
+      {/* a reply's conversation: the asks of the bar under the Inbox draft, asked here at once (Sam, 8 Dec 2026) */}
+      {drafting && !c.busy && !c.notice && <div className="mb-2 flex flex-wrap gap-1" aria-label="Change the draft">
+        {DRAFT_ASKS.map((t) => <button key={t} type="button" onClick={() => { onSend?.(); c.send(t) }} title={`Ask: ${t}`}
+          className="rounded-full bg-panel2 px-2.5 py-0.5 text-[12px] text-ink2 transition-colors hover:bg-line hover:text-ink">{t}</button>)}
+      </div>}
+      {c.tid && !c.busy && c.turns.length > 0 && !c.notice && !drafting && (
         <button type="button" onClick={c.handoff} title="Opens this conversation and its sources in Claude Desktop; text in the box becomes the request"
           className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-line bg-panel py-1 pl-1.5 pr-2.5 text-[12px] text-ink2 transition-colors hover:border-ink hover:text-ink">
           <ClaudeMark size={16} />Continue in Claude Desktop{c.input.trim() ? ' with this request' : ''}</button>)}
@@ -990,7 +1043,7 @@ export function Composer({ wide, onSend }: { wide?: boolean; onSend?: () => void
         <div className={cn('flex items-end gap-2', wide ? 'py-2 pl-4 pr-2' : 'py-1.5 pl-3.5 pr-1.5')}>
           <textarea ref={c.box} value={c.input} onChange={(e) => c.setInput(e.target.value)} rows={1}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }}
-            placeholder={c.hint || (waiting ? 'What should SleePO do with this message?' : chip ? `Ask about ${chipNoun(chip)}…` : c.turns.length ? 'Ask a follow-up…' : 'Ask SleePO…')} aria-label="Message"
+            placeholder={c.hint || (waiting ? 'What should SleePO do with this message?' : drafting ? 'What should change? Or edit the draft above…' : chip ? `Ask about ${chipNoun(chip)}…` : c.turns.length ? 'Ask a follow-up…' : 'Ask SleePO…')} aria-label="Message"
             className={cn('flex-1 resize-none overflow-y-auto bg-transparent leading-snug text-ink outline-none placeholder:text-ink3', wide ? 'py-1.5 text-[15px]' : 'py-1 text-[13.5px]')} />
           <DictateButton target={c.box} className={wide ? 'size-8' : undefined} />
           {c.busy
@@ -1054,6 +1107,26 @@ function useChipOpen() {
     if (herePath() !== href) void navigate({ href })
   }
 }
+// The top of a reply's own conversation (Sam, 8 Dec 2026): the email it answers, as a chip that opens it and shows the thread on
+// hover, and what the conversation is: its newest version is the reply in the Inbox, edited here or there.
+function DraftLink({ ctx }: { ctx: PageCtx }) {
+  const go = useChipOpen()
+  return (
+    <div className="mb-5 flex flex-col items-start gap-1">
+      <ChipHover ctx={ctx} mark={<ChipMark ctx={ctx} size={32} />} onOpen={go} className="inline-flex max-w-[85%]">
+        <button type="button" onClick={() => go(ctx.href)} disabled={!ctx.href} aria-label={`${openLabel(ctx)}: ${ctx.label}`}
+          className="page-chip group/chip inline-flex max-w-full items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-left transition-[filter] enabled:hover:brightness-[0.97] disabled:cursor-default">
+          <ChipMark ctx={ctx} size={28} />
+          <span className="min-w-0 leading-tight"><span className="block truncate text-[12.5px] font-medium text-ink">{ctx.label}</span>
+            <span className="mt-0.5 block truncate text-[11.5px] text-ink2">{chipSub(ctx)}</span></span>
+          {ctx.href && <ArrowUpRight size={14} className="shrink-0 text-ink3 opacity-0 transition-opacity group-hover/chip:opacity-100" aria-hidden />}
+        </button>
+      </ChipHover>
+      <div className="flex items-center gap-1 pl-1 text-[11.5px] text-ink3"><Link2 size={11} aria-hidden />Your reply: the newest version below is the one in the Inbox. Edit it here or there.</div>
+    </div>
+  )
+}
+
 // What the new chat holds, inside the message box like an attachment: the thing open on the page, read in full with the first
 // question (assist/page_context.py). Clicking it opens the thing, hovering it shows it (components/ContextChip.tsx); × removes
 // it: a normal chat.
@@ -1082,11 +1155,13 @@ function QuickMenu({ onHover, onDone }: { onHover: (on: boolean) => void; onDone
   const ctxQ = useQuery({ queryKey: ['pageContext', path], queryFn: () => api.chatPageContext(path), staleTime: 30_000 })
   const sugg = useQuery({ queryKey: ['chatSuggestions'], queryFn: () => api.chatSuggestions<Suggestions>(), staleTime: 60_000 })
   const ctx = ctxQ.data?.context ?? null
+  const onDraft = !!draftOnScreen.get()   // a draft on screen: its asks, in its own conversation (Sam, 8 Dec 2026)
   const items = useMemo(() => {
+    if (onDraft) return DRAFT_ASKS.map((t, i): Suggestion => ({ id: `draft-${i}`, group: 'page', icon: i === DRAFT_ASKS.length - 1 ? 'asked' : 'reply', label: t, prompt: t }))
     if (ctx) return chipSuggestions(ctx)
     const page = pageSuggestions(route, document.querySelector('main h1')?.textContent?.trim() || '').slice(0, 3)
     return page.length ? page : pickTop(sugg.data?.items.length ? sugg.data.items : fallback(), 3)
-  }, [ctx, route, sugg.data])
+  }, [ctx, route, sugg.data, onDraft])
   const go = (f: () => void) => { onDone(); f() }
   return (
     <div role="menu" aria-label="Quick questions" onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)}
@@ -1099,7 +1174,7 @@ function QuickMenu({ onHover, onDone }: { onHover: (on: boolean) => void; onDone
             </div>
           : <div className="px-4 pb-1 pt-3 text-[11.5px] font-medium text-ink3">Quick questions</div>}
         <div className="px-1.5 pb-1.5">{items.map((x) => {
-          return <button key={x.id} role="menuitem" onClick={() => go(() => c.ask(x.prompt, ctx))} title={x.prompt}
+          return <button key={x.id} role="menuitem" onClick={() => go(() => (onDraft ? c.askDraft(x.prompt) : c.ask(x.prompt, ctx)))} title={onDraft ? `Change your draft: ${x.prompt}` : x.prompt}
             className="group/q flex w-full items-center gap-2.5 rounded-xl px-2.5 py-[7px] text-left text-[13px] text-ink transition-colors hover:bg-panel2">
             <SuggIcon name={x.icon} className="group-hover/q:text-ink" />
             <span className="min-w-0 flex-1 truncate">{x.label}</span>
