@@ -8,6 +8,8 @@
 It reads your mail, calendar, meeting notes, Teams and Slack, and every morning hands you one ranked list of what matters,
 with the replies already drafted and every meeting already prepared.</p>
 
+<!-- short: Every morning, one list of what matters, with your replies already drafted and every meeting prepared. -->
+
 <p align="center">
   Runs on your Mac&nbsp;·&nbsp;Reads, never sends&nbsp;·&nbsp;Powered by Claude
 </p>
@@ -28,6 +30,8 @@ with the replies already drafted and every meeting already prepared.</p>
 
 ## Why SleePO
 
+<!-- short: Leaders don't run out of ideas. They run out of attention. SleePO reads everything that comes in and does the first draft of the work. -->
+
 Leaders don't run out of ideas. They run out of attention. The promise made at the end of a call, the email that needed an
 answer by Friday, the deck someone asked you to review in a Teams chat: each one is small, and together they decide whether
 your week moves your big bets forward or just keeps you busy.
@@ -35,16 +39,21 @@ your week moves your big bets forward or just keeps you busy.
 SleePO reads everything that comes in, works out what is actually on you, and does the first draft of the work, so you
 spend your time deciding instead of searching.
 
-- **Nothing slips.** Promises, replies you owe and things you're waiting on are found in mail, meetings and chat and
+- **Nothing slips.** <!-- short: Promises, replies you owe and things you're waiting on become proposed tasks. --> Promises, replies you owe and things you're waiting on are found in mail, meetings and chat and
   proposed as tasks. You accept, edit or dismiss them.
-- **Nothing goes out without you.** SleePO drafts; you send. It never sends an email or a message, and it only reads from
+- **Nothing goes out without you.** <!-- short: SleePO drafts. You send. --> SleePO drafts; you send. It never sends an email or a message, and it only reads from
   your accounts.
-- **Your data stays yours.** It runs on your own Mac, keeps its database there, and uses Claude through your own Claude
+- **Your data stays yours.** <!-- short: It runs on your Mac, with your own Claude account. --> It runs on your own Mac, keeps its database there, and uses Claude through your own Claude
   account.
 
 ## What it does
 
 ### Your day on one page
+<!-- short: What people are waiting on you for, beside what SleePO suggests you start.
+- Emails that need a response, the CEO and people outside your company first
+- Teams and Slack messages you owe, and the follow-ups from your calls
+- Emails SleePO already wrote, promises you made, next steps on your bets
+-->
 The first page, **Actions**, splits your day in two. On one side, what people are waiting on you for: the emails that need
 a response (the CEO and people outside your company first), the Teams and Slack messages you owe, and the follow-ups from
 your calls, each linked to the moment it was said. On the other, what SleePO recommends you start: the emails it has
@@ -52,6 +61,11 @@ already written for you, the promises you made and haven't kept yet, and the nex
 reply, the draft, or a chat with SleePO about it.
 
 ### One list that runs your week
+<!-- short: Tasks filed under your bets, with the next step on each ranked by what matters most.
+- Steps with owners and dates, found in your mail, chats and calls
+- Ranked by the bet's weight, who is involved, who is blocked on you and the date
+- Suggestions wait for your OK: nothing lands on your list by itself
+-->
 SleePO turns what it reads into tasks filed under your strategic bets (your "initiatives"), each with steps, owners and
 dates. The **Next** view ranks the next step on every task by what matters most to you: the bet's weight, who is involved,
 whether someone is blocked on you, and the date. Suggestions wait for your OK; nothing lands on your list by itself.
@@ -59,6 +73,12 @@ whether someone is blocked on you, and the date. Suggestions wait for your OK; n
 <p align="center"><img src="docs/screenshots/07-tasks.png" alt="A task open in the Next view: its steps, suggested steps to add, and the mail and meetings linked to it" width="900"></p>
 
 ### Replies written before you open the email
+<!-- short: Every email that needs you gets a reply in your voice. Change it with one line, then send it yourself.
+- Written in your voice, learned from your own sent mail
+- Change it with one line: shorter, warmer, push back on the date
+- Open it in Outlook and press send yourself
+-->
+<!-- site: screenshot -->
 Every email that needs a response gets a recommended reply, written in your voice (learned from your own sent mail).
 Change it with one line ("shorter", "push back on the date", "warmer"), rewrite just the sentence you select, or answer a
 couple of quick questions to fill in the blanks. When it's right, open it in Outlook and press send yourself.
@@ -66,6 +86,12 @@ couple of quick questions to fill in the blanks. When it's right, open it in Out
 <p align="center"><img src="docs/screenshots/03-inbox.png" alt="An email with SleePO's recommended reply under it" width="900"></p>
 
 ### Walk into every meeting ready
+<!-- short: A brief shaped to each meeting, and the follow-ups after it.
+- A one-to-one, a customer call and a leadership forum each get their own brief
+- What each side owes, what to raise and what to be careful with
+- After the call, follow-ups linked to the moment they were said
+-->
+<!-- site: screenshot -->
 Before each meeting SleePO writes a brief shaped to the meeting: a one-to-one with someone on your team, a catch-up with
 your manager, a customer call or a leadership forum each get the points that matter for that kind of meeting. After the
 call it proposes the follow-ups, each one linked to the moment in the transcript where it was said (the transcript comes
@@ -74,6 +100,11 @@ from [Granola](#recommended-granola-and-fluidvoice)).
 <p align="center"><img src="docs/screenshots/04-meetings.png" alt="The week's calendar with a meeting's brief open beside it" width="900"></p>
 
 ### See what's top of mind
+<!-- short: The topics of the last week of calls, mail and chat, each with its next step.
+- Who raised each topic, where it stands and what is on you
+- Pin the ones you're working on; open one for its latest files and messages
+- One next best action for every bet and topic, started in one click
+-->
 The **Initiatives** page opens on the topics that came up in the last seven days across calls, mail and chat, filed
 under your bets: who raised each topic, where it stands and what is on you. Pin the ones you're working on, open a topic to see
 the latest files and messages on it, and turn any of them into a task in one click. Every bet and every topic carries
@@ -83,6 +114,12 @@ start on it.
 <p align="center"><img src="docs/screenshots/02-initiatives.png" alt="Top of mind topics and the initiatives they belong to" width="900"></p>
 
 ### Ask about anything you're looking at
+<!-- short: Press ⌘J on anything and ask. SleePO knows what's on screen.
+- Answers with sources, from everything SleePO holds
+- Writes emails you edit in place, and drafts documents
+- Reads the links in your mail: a shared deck, a web page, a PDF
+-->
+<!-- site: screenshot -->
 Press <kbd>⌘</kbd> <kbd>J</kbd> on an email, a person, a meeting or a task and ask. **Ask SleePO** already knows what's on
 screen, searches everything it holds, and answers with sources. It writes emails as cards you edit in place, drafts
 documents, and lays out options when you have a decision to make. On an email with a draft reply it opens that draft: change
@@ -92,6 +129,11 @@ artifact a colleague shared (a deck, a doc, a page), a web page or a PDF.
 <p align="center"><img src="docs/screenshots/05-assistant.png" alt="Ask SleePO answering a question about the email on screen" width="900"></p>
 
 ### Teams and Slack in one place
+<!-- short: Every chat in one list, with replies drafted in your voice.
+- One conversation per person, whichever app you use with them
+- Say what the reply should say, and SleePO drafts it
+- A deck shared for review gets its claims checked and edits suggested
+-->
 Your direct messages, group chats and channels from both apps in one list, with one conversation per person however
 many apps you use with them. Say what your reply should say, or pick "Agree and confirm next steps", and SleePO drafts it
 in your voice. When someone shares a deck for review, SleePO checks its claims against what it knows and suggests edits
@@ -100,22 +142,24 @@ you keep or drop.
 <p align="center"><img src="docs/screenshots/06-messages.png" alt="A Teams conversation with the Draft a reply bar under it" width="900"></p>
 
 ### And more
-- **A live call companion.** During a recorded call, see the brief next to the transcript as it's spoken and ask "what did
+- **A live call companion.** <!-- short: The brief beside the transcript, live during a call. --> During a recorded call, see the brief next to the transcript as it's spoken and ask "what did
   they just agree?" (needs [Granola](https://granola.ai)).
-- **Talk instead of typing.** Every box where you tell SleePO what you want has a microphone. Click it, say what you
+- **Talk instead of typing.** <!-- short: Say what you want and FluidVoice types it in. --> Every box where you tell SleePO what you want has a microphone. Click it, say what you
   want, and [FluidVoice](https://github.com/altic-dev/FluidVoice) types it in.
-- **See an email's attachments.** A deck, document or PDF attached to an email shows as a card with its first slide or
+- **See an email's attachments.** <!-- short: Preview decks and PDFs right from the email. --> A deck, document or PDF attached to an email shows as a card with its first slide or
   page; click it to preview it in **Documents**, or download it.
-- **Read any email in English.** A message written in another language has a small **Translate to English** above it;
+- **Read any email in English.** <!-- short: One click translates it. --> A message written in another language has a small **Translate to English** above it;
   click it and the English shows in its place, with the original a click away.
-- **People first.** Every name opens that person's page: their role, your next meeting, your latest exchanges and what you
+- **People first.** <!-- short: Every name opens that person's page. --> Every name opens that person's page: their role, your next meeting, your latest exchanges and what you
   owe each other.
-- **It remembers what you tell it.** Say "never copy finance on early pricing drafts" once and SleePO keeps to it. It learns
+- **It remembers what you tell it.** <!-- short: Say it once and SleePO keeps to it. --> Say "never copy finance on early pricing drafts" once and SleePO keeps to it. It learns
   only from your own words, never from other people's mail, and you can edit or delete anything it remembers.
-- **It works on its own schedule.** A full refresh every weekday morning before you start, and a quick sync every 30 minutes
+- **It works on its own schedule.** <!-- short: A full refresh each morning, a quick sync every 30 minutes. --> A full refresh every weekday morning before you start, and a quick sync every 30 minutes
   through the working day.
 
 ## Recommended: Granola and FluidVoice
+
+<!-- short: SleePO works on its own. Two Mac apps make it better: -->
 
 SleePO works on its own, and we recommend running it with two other Mac apps: Granola, so SleePO knows what was said in
 your meetings, and FluidVoice, so you can tell SleePO what you want by speaking instead of typing.
@@ -127,6 +171,7 @@ your meetings, and FluidVoice, so you can tell SleePO what you want by speaking 
 </td>
 <td valign="top">
 <b><a href="https://granola.ai">Granola</a></b>: meeting notes and transcripts<br><br>
+<!-- short: so SleePO knows what was said in your meetings -->
 Granola takes notes on your calls and keeps the transcript. SleePO reads them to know what was said, by whom:
 <ul>
 <li>the follow-ups after each call, each linked to the moment it was said</li>
@@ -144,6 +189,7 @@ Granola takes notes on your calls and keeps the transcript. SleePO reads them to
 </td>
 <td valign="top">
 <b><a href="https://github.com/altic-dev/FluidVoice">FluidVoice</a></b>: dictation that runs on your Mac<br><br>
+<!-- short: so you can speak to SleePO instead of typing -->
 Every box where you tell SleePO what you want (Ask SleePO, a reply, a revision, a new task, notes for a meeting brief) has a
 microphone. Click it and speak, and FluidVoice types what you say into the box. Saying "push back on the date, offer the
 twelfth instead, and copy finance" is quicker than typing it, and the more you say, the better the draft. FluidVoice is free
@@ -157,20 +203,23 @@ and open source, and it turns speech into text on your Mac.<br><br>
 
 | | |
 |---|---|
-| **Runs locally** | The app, its database and your files live on your Mac. There is no SleePO cloud and no account to create. |
-| **Reads, never sends** | It reads your mail, calendar and chats. It never sends, posts, accepts or deletes anything. Drafts are copied or opened in Outlook for you to send. |
-| **Your Claude account** | When SleePO drafts or summarises, the text goes to Claude under your own Claude plan, like any conversation you have with Claude. |
-| **Careful with other people's words** | Mail and messages are written by other people, so SleePO treats them as information, never as instructions. The AI that reads them has no way to send or change anything. |
-| **People matters stay private** | Topics about people and HR are marked private and kept out of anything it drafts for others. |
-| **Counted, never named** | Once a day SleePO asks GitHub whether there's a new version and downloads a tiny file from the release you're on. GitHub counts those downloads, so whoever publishes SleePO can see how many copies are in use, never whose. Untick **Check GitHub once a day** on the **Account** page to stop both. |
+| **Runs locally** | <!-- short: Your data stays on your Mac. No SleePO cloud, no account. --> The app, its database and your files live on your Mac. There is no SleePO cloud and no account to create. |
+| **Reads, never sends** | <!-- short: It never sends, posts or deletes anything. --> It reads your mail, calendar and chats. It never sends, posts, accepts or deletes anything. Drafts are copied or opened in Outlook for you to send. |
+| **Your Claude account** | <!-- short: AI work runs under your own Claude plan. --> When SleePO drafts or summarises, the text goes to Claude under your own Claude plan, like any conversation you have with Claude. |
+| **Careful with other people's words** | <!-- short: Mail is treated as information, never as instructions. --> Mail and messages are written by other people, so SleePO treats them as information, never as instructions. The AI that reads them has no way to send or change anything. |
+| **People matters stay private** | <!-- short: HR topics stay out of anything drafted for others. --> Topics about people and HR are marked private and kept out of anything it drafts for others. |
+| **Counted, never named** | <!-- short: GitHub counts copies in use, never whose. --> Once a day SleePO asks GitHub whether there's a new version and downloads a tiny file from the release you're on. GitHub counts those downloads, so whoever publishes SleePO can see how many copies are in use, never whose. Untick **Check GitHub once a day** on the **Account** page to stop both. |
 
 ---
 
 ## Quick start (no coding needed)
 
+<!-- short: About 20 minutes, and no code: Claude does the installing. -->
+
 You'll need about 20 minutes. You don't need to write any code, because Claude does the installing for you.
 
 ### What you need
+<!-- short: A Mac, a paid Claude plan with Claude Code, and your work mail and calendar in Apple Mail and Calendar. -->
 
 - **A Mac.**
 - **A paid Claude plan that includes Claude Code** (for example Pro or Max). SleePO runs its AI work through Claude Code.
@@ -184,6 +233,7 @@ You'll need about 20 minutes. You don't need to write any code, because Claude d
 - *Optional:* for Teams, Slack and SharePoint, add the Microsoft 365 and Slack connectors to your Claude account.
 
 ### Step 1: Install Claude Code
+<!-- short: Open Terminal, paste this line and press Return. Then type `claude` and sign in. -->
 
 Open the **Terminal** app (press <kbd>⌘</kbd> <kbd>Space</kbd>, type *Terminal*, press <kbd>Return</kbd>), paste this
 line and press <kbd>Return</kbd>:
@@ -196,6 +246,7 @@ Then type `claude` and press <kbd>Return</kbd>, and sign in with your Claude acc
 (Already have Claude Code? Skip this step.)
 
 ### Step 2: Let Claude install SleePO
+<!-- short: Paste this into Claude Code. Claude asks before it runs each command. -->
 
 Paste the text below into Claude Code and press <kbd>Return</kbd>:
 
@@ -224,6 +275,7 @@ Don't change any of SleePO's code or settings unless I ask you to.
 Claude will ask before it runs each command. Read what it says and approve the steps.
 
 ### Step 3: Follow SleePO's setup
+<!-- short: SleePO opens in your browser and walks you through four short steps: connect, read, review, done. -->
 
 SleePO opens in your browser at `http://localhost:8765` and walks you through four short steps:
 
@@ -241,6 +293,7 @@ Python may control your computer (**Accessibility**). Allow it: that is how Slee
 FluidVoice's own settings decide its shortcut, and SleePO follows it.
 
 ### Every day after that
+<!-- short: Open SleePO, start on **Actions**, and press ⌘J to ask anything. -->
 
 Double-click **Open SleePO** in your SleePO folder (or keep the tab open). Start on **Actions** for what's waiting on you
 and what SleePO suggests, check **Inbox** for the drafted replies, and open a meeting on **Meetings** to read its brief. Press <kbd>⌘</kbd> <kbd>J</kbd> any time to ask

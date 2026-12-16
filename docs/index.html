@@ -4,25 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SleePO · A chief of staff that works while you sleep</title>
-<meta name="description" content="It reads your mail, calendar, meeting notes, Teams and Slack, and every morning hands you one ranked list of what matters, with the replies already drafted and every meeting already prepared.">
+<meta name="description" content="Every morning, one list of what matters, with your replies already drafted and every meeting prepared.">
 <meta property="og:title" content="SleePO">
-<meta property="og:description" content="It reads your mail, calendar, meeting notes, Teams and Slack, and every morning hands you one ranked list of what matters, with the replies already drafted and every meeting already prepared.">
+<meta property="og:description" content="Every morning, one list of what matters, with your replies already drafted and every meeting prepared.">
 <meta property="og:type" content="website">
 <link rel="canonical" href="https://sleepo.ai/">
 <meta property="og:url" content="https://sleepo.ai/">
 <meta property="og:image" content="https://sleepo.ai/screenshots/01-actions.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#c8ff00">
+<meta name="theme-color" content="#06070a">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Unbounded:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root { color-scheme: light; --bg:#fafafa; --panel:#ffffff; --panel2:#f3f3f3; --ink:#0a0a0a; --ink2:#1c1c1c; --ink3:#555; --line:#e4e4e4;
-  --accent:#c8ff00; --hot:#e0006f; --band:#0a0a0a; --bandink:#f4f4f4; --shadow: 0 24px 60px -24px rgba(0,0,0,.28); }
+  --dim:#c6c6c6; --accent:#c8ff00; --hot:#e0006f; --night:#06070a; --band:#0a0a0a; --bandink:#f4f4f4;
+  --shadow: 0 24px 60px -24px rgba(0,0,0,.28); --ease: cubic-bezier(.2,.7,.2,1); interpolate-size: allow-keywords; }
 @media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; --bg:#17181a; --panel:#1e1f22; --panel2:#26272b; --ink:#ececec; --ink2:#dcdcdc; --ink3:#a6a6a8; --line:#34353a;
-    --band:#0d0d0e; --bandink:#ececec; --shadow: 0 24px 60px -24px rgba(0,0,0,.7); }
+  :root { color-scheme: dark; --bg:#121315; --panel:#1a1b1e; --panel2:#1d1e21; --ink:#ececec; --ink2:#dcdcdc; --ink3:#a6a6a8; --line:#2e2f34;
+    --dim:#46474c; --band:#0b0b0c; --bandink:#ececec; --shadow: 0 24px 60px -24px rgba(0,0,0,.7); }
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 72px; }
@@ -35,36 +36,44 @@ a:hover { background: var(--accent); color: #0a0a0a; text-decoration: none; }
 ::selection { background: var(--accent); color: #0a0a0a; }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 .wrap.narrow { max-width: 820px; }
-h1, h2 { font-family: "Unbounded", "Inter", sans-serif; letter-spacing: -.02em; line-height: 1.12; }
-h1 { font-size: clamp(34px, 6vw, 64px); font-weight: 700; margin: 18px auto 18px; max-width: 900px; }
-h2 { font-size: clamp(26px, 3.6vw, 38px); font-weight: 700; margin: 0 0 20px; }
+h1, h2 { font-family: "Unbounded", "Inter", sans-serif; letter-spacing: -.02em; line-height: 1.1; }
+h1 { font-size: clamp(36px, 5.6vw, 68px); font-weight: 700; margin: 22px auto 22px; max-width: 1040px; }
+h2 { font-size: clamp(28px, 4vw, 44px); font-weight: 700; margin: 0 0 24px; }
 h3 { font-size: 19px; font-weight: 650; margin: 0 0 8px; line-height: 1.3; }
 p { margin: 0 0 12px; }
 code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--panel2); padding: 1px 5px; }
 kbd { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; padding: 1px 6px;
   background: var(--panel); border-radius: 6px; }
-section { padding: 88px 0; }
+section { padding: clamp(72px, 8vw, 108px) 0; }
 section.soft { background: var(--panel2); }
-.intro { max-width: 760px; font-size: 18px; color: var(--ink2); margin-bottom: 32px; }
+.intro { max-width: 760px; font-size: 18px; color: var(--ink2); margin-bottom: 40px; }
 
-/* header */
-.top { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+/* header: clear over the night sky, light once past it, a thin lime bar for how far you have read */
+.top { position: sticky; top: 0; z-index: 20; color: #f2f3f5; background: rgba(6,7,10,.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5);
+  border-bottom: 1px solid rgba(255,255,255,.07); transition: background-color .4s ease, border-color .4s ease, color .4s ease; }
+.top.light { color: var(--ink); background: color-mix(in srgb, var(--bg) 84%, transparent); border-bottom-color: var(--line); }
 .bar { display: flex; align-items: center; gap: 24px; height: 60px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font: 700 18px "Unbounded", sans-serif; text-decoration: none; }
 .brand:hover { background: none; color: inherit; }
 .brand.small { font-size: 14px; gap: 8px; }
-nav { display: flex; gap: 22px; margin-left: 12px; }
-nav a { font-weight: 500; text-decoration: none; color: var(--ink2); padding: 2px 0; }
-nav a:hover { background: none; color: var(--ink); box-shadow: inset 0 -.38em 0 var(--accent); }
+nav { display: flex; gap: 24px; margin-left: 12px; }
+nav a { font-weight: 500; text-decoration: none; color: inherit; opacity: .74; padding: 3px 0; transition: opacity .2s ease, box-shadow .2s ease; }
+nav a:hover { background: none; color: inherit; opacity: 1; box-shadow: inset 0 -2px 0 var(--accent); }
 .cta { margin-left: auto; display: flex; gap: 8px; }
+.top .btn.ghost { color: inherit; }
+.top .btn.ghost:hover { background: rgba(127,127,127,.16); color: inherit; }
 
 /* pills */
-.btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 8px 16px; font-weight: 600; font-size: 15px;
-  text-decoration: none; border: 1px solid transparent; white-space: nowrap; line-height: 1.2; }
+.btn { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; gap: 8px; border-radius: 999px;
+  padding: 8px 16px; font-weight: 600; font-size: 15px; text-decoration: none; border: 1px solid transparent; white-space: nowrap; line-height: 1.2;
+  transition: transform .2s ease, background-color .2s ease, color .2s ease, border-color .2s ease, box-shadow .25s ease; }
 .btn.lg { padding: 13px 24px; font-size: 16px; }
 .btn.primary { background: var(--accent); color: #0a0a0a; }
-.btn.primary:hover { background: #b4e600; }
+.btn.primary:hover { background: #d4ff3a; color: #0a0a0a; }
+.btn.primary::after { content: ""; position: absolute; inset: 0; z-index: -1; transform: translateX(-110%);
+  background: linear-gradient(110deg, transparent 35%, rgba(255,255,255,.75) 50%, transparent 65%); }
+.btn.primary:hover::after { transform: translateX(110%); transition: transform .8s ease; }
 .btn.ghost { color: var(--ink); }
 .btn.ghost:hover { background: var(--panel2); color: var(--ink); }
 .btn.outline { border-color: var(--ink); color: var(--ink); background: transparent; }
@@ -75,155 +84,520 @@ nav a:hover { background: none; color: var(--ink); box-shadow: inset 0 -.38em 0 
 .btn.outline-dark:hover { background: #0a0a0a; color: #c8ff00; }
 .gh { flex: none; }
 
-/* hero */
-.hero { text-align: center; padding: 72px 0 40px; }
-.hero .mark { display: block; margin: 0 auto; box-shadow: 6px 6px 0 var(--ink); overflow: visible; }
-.lede { font-size: clamp(17px, 2vw, 21px); color: var(--ink2); max-width: 760px; margin: 0 auto 28px; }
+/* hero: the night SleePO works through, ending in a lime dawn */
+.hero { position: relative; isolation: isolate; overflow: hidden; text-align: center; color: #f2f3f5; margin-top: -61px;
+  padding: 136px 0 60px; background: radial-gradient(90% 60% at 50% -12%, #171b26 0%, rgba(23,27,38,0) 70%), var(--night); }
+.sky { position: absolute; inset: 0; z-index: -2; pointer-events: none;
+  -webkit-mask-image: linear-gradient(#000 25%, transparent 78%); mask-image: linear-gradient(#000 25%, transparent 78%); }
+.sky i { position: absolute; top: 0; left: 0; width: 1px; height: 1px; border-radius: 50%; }
+.sky .s2 { width: 1.5px; height: 1.5px; }
+.sky .s3 { width: 2px; height: 2px; }
+.shoot { position: absolute; top: 9%; left: 74%; width: 130px; height: 1px; opacity: 0;
+  background: linear-gradient(90deg, #fff, rgba(255,255,255,0)); transform: rotate(-20deg); }
+.horizon { position: absolute; z-index: -1; left: 50%; bottom: 0; width: max(1700px, 150%); height: 440px; border-radius: 50%;
+  transform: translate(-50%, 74%); background: var(--bg); }
+.horizon::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(200,255,0,.7), 0 -6px 26px rgba(200,255,0,.45), 0 -40px 120px 6px rgba(200,255,0,.22); }
+.markwrap { position: relative; width: fit-content; margin: 0 auto; }
+.mark { display: block; overflow: visible; }
+.hero .markwrap .mark { box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 0 64px -4px rgba(200,255,0,.55); }
+.zs { position: absolute; left: 80%; top: -4px; pointer-events: none; }
+.zs i { position: absolute; left: 0; top: 0; opacity: 0; font: 700 15px/1 "Unbounded", sans-serif; font-style: normal; color: var(--accent); }
+.zs i:nth-child(2) { font-size: 19px; }
+.zs i:nth-child(3) { font-size: 12px; }
+.newsrow { margin: 28px 0 0; }
+.news { display: inline-flex; align-items: center; gap: 10px; padding: 4px 14px 4px 4px; border-radius: 999px; font-size: 14px;
+  text-decoration: none; color: #d6d9df; border: 1px solid rgba(255,255,255,.13); background: rgba(255,255,255,.04);
+  transition: background-color .2s ease, border-color .2s ease; }
+.news b { background: var(--accent); color: #0a0a0a; border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+.news .arr { transition: transform .25s var(--ease); }
+.news:hover { background: rgba(255,255,255,.09); border-color: rgba(200,255,0,.45); color: #fff; }
+.news:hover .arr { transform: translateX(3px); }
+.hero h1 { color: #fff; }
+.hero h1 .w { display: inline-block; }
+.hero h1 .last { color: var(--accent); text-shadow: 0 0 44px rgba(200,255,0,.45); }
+.lede { font-size: clamp(17px, 2vw, 21px); color: #aeb3bd; max-width: 720px; margin: 0 auto 32px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
-.badges { list-style: none; padding: 0; margin: 28px 0 10px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-.badges li { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 13px; font-size: 14px; font-weight: 500; }
-.works { color: var(--ink3); font-size: 15px; margin: 0 0 44px; }
-.works a { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.hero .btn.primary { box-shadow: 0 12px 36px -12px rgba(200,255,0,.75); }
+.hero .btn.primary:hover { box-shadow: 0 14px 44px -10px rgba(200,255,0,.9); }
+.hero .btn.outline { border-color: rgba(255,255,255,.28); color: #fff; }
+.hero .btn.outline:hover { background: #fff; border-color: #fff; color: #0a0a0a; }
+.badges { list-style: none; padding: 0; margin: 30px 0 52px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.badges li { display: inline-flex; align-items: center; gap: 8px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.035);
+  color: #d6d9df; border-radius: 999px; padding: 5px 14px; font-size: 14px; font-weight: 500; }
+.badges li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .appicon { width: 20px; height: 20px; max-width: none; flex: none; }   /* max-width: 100% let a flex row squash the icons */
 
 /* screenshots */
-.shot { margin: 0; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
-.shot .chrome { display: flex; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--panel2); }
-.shot .chrome i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.shot { position: relative; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 30px 60px -30px rgba(0,0,0,.32), 0 12px 24px -14px rgba(0,0,0,.12);
+  transition: translate .5s var(--ease), box-shadow .5s var(--ease), border-color .5s ease; }
+.shot .chrome { display: flex; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel2); }
+.shot .chrome i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); transition: background-color .3s ease; }
 .shot img { display: block; width: 100%; }
 /* the main screenshot on a laptop, drawn in CSS */
 .macbook { position: relative; isolation: isolate; max-width: 1080px; margin: 0 auto; padding: 0 5.5% 12px; perspective: 2200px; }
-.macbook::before { content: ""; position: absolute; z-index: -1; left: 0; right: 0; top: 6%; bottom: -6%;
-  background: radial-gradient(closest-side, rgba(200,255,0,.5), rgba(200,255,0,0)); filter: blur(56px); }
+.macbook::before { content: ""; position: absolute; z-index: -1; left: 4%; right: 4%; top: 8%; bottom: -4%;
+  background: radial-gradient(closest-side, rgba(200,255,0,.38), rgba(200,255,0,0)); filter: blur(60px); }
 .macbook .lid { position: relative; background: #0b0b0c; padding: 2.3% 2.3% 2.9%; transform-origin: 50% 100%;
   border-radius: clamp(10px, 1.7vw, 22px) clamp(10px, 1.7vw, 22px) 0 0;
   box-shadow: inset 0 0 0 1px #3b3c41, 0 0 0 1.5px #a9abb0, 0 30px 60px -30px rgba(0,0,0,.45); }
 .macbook .lid::before { content: ""; position: absolute; top: 0.9%; left: 50%; width: 0.6%; aspect-ratio: 1; border-radius: 50%;
   background: #24262b; transform: translateX(-50%); box-shadow: inset 0 0 0 1px #34363c; }
-.macbook .screen { overflow: hidden; background: #000; aspect-ratio: 16 / 10; border-radius: 2px; }
-.macbook .screen img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.macbook .screen { position: relative; overflow: hidden; background: #000; aspect-ratio: 16 / 10; border-radius: 2px;
+  container-type: inline-size; }
+.macbook .screen .frame { position: absolute; inset: 0; }
+.macbook .screen::after { content: ""; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%);
+  background: linear-gradient(105deg, transparent 38%, rgba(255,255,255,.22) 50%, transparent 62%); }
 .macbook .base { position: relative; margin: 0 -5.5%; padding-bottom: 2.3%;
   background: linear-gradient(180deg, #f4f4f6 0%, #dcdde0 30%, #b3b5ba 72%, #85878c 100%);
   border-radius: 2px 2px 50% 50% / 2px 2px 100% 100%; box-shadow: 0 22px 34px -16px rgba(0,0,0,.5); }
 .macbook .base::before { content: ""; position: absolute; top: 0; left: 50%; width: 12%; height: 40%; transform: translateX(-50%);
   background: linear-gradient(180deg, #a9abb0, #cfd0d4); border-radius: 0 0 10px 10px; }
 .macbook .base::after { content: ""; position: absolute; top: 0; left: 5.5%; right: 5.5%; height: 1px; background: rgba(0,0,0,.28); }
+/* the hero animation: a simplified SleePO in three scenes, sized in --u (1% of the screen's width, twice that on a phone,
+   whose screen turns portrait) so it scales like a picture and stays readable */
+.story { display: flex; align-items: flex-end; gap: 14px; max-width: 780px; margin: 0 auto 30px; visibility: hidden; }
+.story.ready { visibility: visible; }
+.story button { font: inherit; cursor: pointer; }
+.story button[data-go] { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 0; border: 0; background: none;
+  color: #8b909a; text-align: left; font-size: 14px; font-weight: 500; transition: color .3s ease; }
+.story button[data-go]:hover, .story button.on { color: #fff; }
+.story .track { display: block; height: 2px; border-radius: 2px; background: rgba(255,255,255,.14); overflow: hidden; }
+.story .track i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); }
+.story button.done .track i, .story.still button.on .track i, .story.paused button.on .track i { transform: scaleX(1); }
+.story .lab em { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; font-style: normal; color: var(--accent); margin-right: 8px; }
+.story .pause { flex: none; display: grid; place-items: center; width: 30px; height: 30px; margin-bottom: -6px; padding: 0; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.04); color: #dfe2e7; transition: border-color .2s ease; }
+.story .pause:hover { border-color: rgba(200,255,0,.6); }
+.story .pause svg { width: 12px; height: 12px; }
+.story .i-play, .story.paused .i-pause, .story.still .pause { display: none; }
+.story.paused .i-play { display: block; }
+/* the hero animation: SleePO itself, simplified (Sam, 16 Dec 2026: "cleaner and more like the actual app"): the app's top
+   bar, sidebar, square cards, grey tags and lime buttons in its palette and type, sized in u (1% of the screen's width, about
+   2.5% on a phone, whose screen turns portrait) so it scales like a picture and stays readable */
+.demo { --u: 1cqw; --bg: #fafafa; --pn: #fff; --p2: #f3f3f3; --ink: #0a0a0a; --i2: #1c1c1c; --i3: #6e6e70; --ln: #e4e4e4;
+  color: var(--ink); font: 400 calc(1.3 * var(--u))/1.4 "Inter", sans-serif; background: var(--bg); text-align: left; }
+.demo .dark { --bg: #17181a; --pn: #1e1f22; --p2: #26272b; --ink: #ececec; --i2: #dcdcdc; --i3: #9a9b9f; --ln: #34353a; }
+:where(.demo) p { margin: 0; }   /* :where, so each part's own margin wins */
+:where(.demo) b { font-weight: 600; }
+.demo .scene { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .6s ease, visibility 0s linear .6s; }
+.demo .scene.on { opacity: 1; visibility: visible; transition: opacity .6s ease; }
+.demo svg.i { width: calc(1.45 * var(--u)); height: calc(1.45 * var(--u)); flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
+  stroke-linejoin: round; }
+.dapp { position: absolute; inset: 0; display: grid; grid-template: calc(5.2 * var(--u)) 1fr / calc(7.6 * var(--u)) minmax(0, 1fr); background: var(--bg); color: var(--ink); }
+.dtop { grid-column: 1 / -1; display: flex; align-items: center; gap: calc(2 * var(--u)); padding: 0 calc(1.8 * var(--u)); background: var(--pn); border-bottom: 1px solid var(--ln); }
+.dbrand { display: flex; align-items: center; gap: calc(.8 * var(--u)); font: 700 calc(1.55 * var(--u))/1 "Unbounded", sans-serif; letter-spacing: -.02em; }
+.dbrand img { display: block; width: calc(2.5 * var(--u)); height: calc(2.5 * var(--u)); }
+.dsearch { display: flex; align-items: center; gap: calc(.8 * var(--u)); width: calc(36 * var(--u)); margin: 0 auto; padding: calc(.7 * var(--u)) calc(1.3 * var(--u)); border: 1px solid var(--ln);
+  border-radius: calc(99 * var(--u)); color: var(--i3); font-size: calc(1.2 * var(--u)); }
+.dright { display: flex; align-items: center; gap: calc(1.3 * var(--u)); color: var(--i2); }
+.dme { display: grid; place-items: center; width: calc(2.9 * var(--u)); height: calc(2.9 * var(--u)); border-radius: 50%; border: 1px solid var(--ln); background: var(--p2);
+  font-size: calc(1.05 * var(--u)); font-weight: 600; }
+.drail { display: flex; flex-direction: column; align-items: center; gap: calc(1.15 * var(--u)); padding-top: calc(1.5 * var(--u)); border-right: 1px solid var(--ln); }
+.dri { display: flex; flex-direction: column; align-items: center; gap: calc(.3 * var(--u)); font-size: var(--u); color: var(--i2); }
+.dri .tile { position: relative; display: grid; place-items: center; width: calc(4.4 * var(--u)); height: calc(3.5 * var(--u)); border-radius: var(--u); }
+.dri .tile svg.i { width: calc(2 * var(--u)); height: calc(2 * var(--u)); stroke-width: 1.6; }
+.dri.on { color: var(--ink); font-weight: 600; }
+.dri.on .tile { background: var(--accent); color: #0a0a0a; }
+.dri .badge { position: absolute; top: calc(-.6 * var(--u)); right: calc(-.2 * var(--u)); display: grid; place-items: center; min-width: calc(1.7 * var(--u)); height: calc(1.7 * var(--u)); padding: 0 calc(.4 * var(--u));
+  border-radius: calc(99 * var(--u)); border: 1px solid var(--ln); background: var(--pn); color: var(--ink); font: 600 calc(.9 * var(--u))/1 "Inter", sans-serif; }
+.dri .badge.hot { border-color: var(--hot); background: var(--hot); color: #fff; }
+.dmain { min-width: 0; overflow: hidden; padding: calc(2.4 * var(--u)) calc(3 * var(--u)); }
+.dpill { position: relative; display: inline-flex; align-items: center; gap: calc(.55 * var(--u)); padding: calc(.55 * var(--u)) calc(1.25 * var(--u)); border-radius: calc(99 * var(--u)); font-size: calc(1.15 * var(--u));
+  font-weight: 600; white-space: nowrap; color: var(--ink); }
+.dpill.lime { background: var(--accent); color: #0a0a0a; }
+.dpill.black { background: #0a0a0a; color: #fff; }
+.dpill.line { border: 1px solid var(--ln); background: var(--pn); }
+.dtag { display: inline-flex; align-items: center; padding: calc(.25 * var(--u)) calc(.85 * var(--u)); border-radius: calc(99 * var(--u)); background: var(--p2); color: var(--i2);
+  font-size: calc(1.05 * var(--u)); font-style: normal; white-space: nowrap; }
+.dtag.hot { color: var(--hot); }
+.dav { flex: none; display: grid; place-items: center; width: calc(3 * var(--u)); height: calc(3 * var(--u)); border-radius: 50%; border: 1px solid var(--ln);
+  background: var(--pn); color: var(--i2); font-size: calc(1.05 * var(--u)); font-weight: 600; }
+.dav.lime { border-color: var(--accent); background: var(--accent); color: #0a0a0a; }
+.dcard { border: 1px solid var(--ln); background: var(--pn); }
+.dmuted { color: var(--i3); }
+.demo .cursor { position: absolute; left: 62%; top: 58%; z-index: 2; width: calc(2.6 * var(--u)); height: calc(2.6 * var(--u)); opacity: 0; pointer-events: none; }
+.demo .cursor svg { display: block; width: 100%; height: 100%; filter: drop-shadow(0 calc(.3 * var(--u)) calc(.5 * var(--u)) rgba(0,0,0,.35)); }
+.demo .cursor::before { content: ""; position: absolute; left: calc(-.9 * var(--u)); top: calc(-.9 * var(--u)); width: calc(2.2 * var(--u)); height: calc(2.2 * var(--u)); border-radius: 50%;
+  border: calc(.25 * var(--u)) solid #0a0a0a; opacity: 0; }
 
-/* cards */
+/* 1: the morning refresh, in the app's dark mode */
+.night .dmain { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--u); padding-bottom: calc(3.5 * var(--u)); }
+.night .clock { font: 700 calc(4.4 * var(--u))/1 "Unbounded", sans-serif; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.night .reading { margin-bottom: calc(1.4 * var(--u)); color: var(--i3); font-size: calc(1.35 * var(--u)); }
+.drefresh { width: calc(46 * var(--u)); }
+.drefresh .dh { display: flex; align-items: center; gap: calc(.9 * var(--u)); padding: calc(1.2 * var(--u)) calc(1.8 * var(--u)); border-bottom: 1px solid var(--ln); }
+.drefresh .dh .dmuted { margin-left: auto; font-size: calc(1.1 * var(--u)); }
+.dphases { list-style: none; margin: 0; padding: calc(.6 * var(--u)) 0; }
+.dphases li { display: grid; grid-template-columns: calc(2 * var(--u)) calc(11 * var(--u)) minmax(0, 1fr) calc(1.7 * var(--u)); align-items: center; gap: calc(.9 * var(--u)); padding: calc(.7 * var(--u)) calc(1.8 * var(--u));
+  color: var(--i3); font-size: calc(1.2 * var(--u)); }
+.dphases li b { color: var(--ink); }
+.dphases em { margin-right: calc(.4 * var(--u)); font-style: normal; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.dphases li.busy svg.i, .dphases li.done svg.i { color: var(--accent); }
+.dphases .st { position: relative; justify-self: end; width: calc(1.6 * var(--u)); height: calc(1.6 * var(--u)); border-radius: 50%; border: calc(.2 * var(--u)) solid var(--ln); }
+.dphases li.busy .st { border-top-color: var(--accent); animation: d-spin .8s linear infinite; }
+.dphases li.done .st { border-color: var(--accent); background: var(--accent); }
+.dphases li.done .st::after { content: ""; position: absolute; left: calc(.38 * var(--u)); top: calc(.12 * var(--u)); width: calc(.38 * var(--u)); height: calc(.7 * var(--u)); border: solid #0a0a0a;
+  border-width: 0 calc(.18 * var(--u)) calc(.18 * var(--u)) 0; transform: rotate(45deg); }
+.night .t2, .night.finished .t1 { display: none; }
+.night.finished .t2 { display: inline; }
+
+/* 2: Actions, the first page: who is waiting on you, beside what SleePO recommends */
+.dhead { display: flex; align-items: baseline; gap: calc(1.2 * var(--u)); margin-bottom: calc(1.4 * var(--u)); }
+.dhead b { font-size: calc(2.7 * var(--u)); font-weight: 650; line-height: 1; letter-spacing: -.02em; }
+.dhead span { color: var(--i3); font-size: calc(1.35 * var(--u)); }
+.dask { display: flex; align-items: center; gap: var(--u); width: 76%; margin-bottom: calc(2.1 * var(--u)); padding: calc(.45 * var(--u)) calc(.5 * var(--u)) calc(.45 * var(--u)) calc(.8 * var(--u)); border-radius: calc(99 * var(--u));
+  background: var(--accent); color: #0a0a0a; }
+.dask img { display: block; width: calc(2.1 * var(--u)); height: calc(2.1 * var(--u)); }
+.dask .field { flex: 1; min-width: 0; overflow: hidden; padding: calc(.55 * var(--u)) calc(1.3 * var(--u)); border-radius: calc(99 * var(--u)); background: #fff; color: #707072;
+  font-size: calc(1.15 * var(--u)); white-space: nowrap; text-overflow: ellipsis; }
+.dask .a { display: inline-flex; align-items: center; gap: calc(.5 * var(--u)); padding: 0 calc(.7 * var(--u)); font-size: calc(1.15 * var(--u)); font-weight: 600; white-space: nowrap; }
+.dcols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(2.4 * var(--u)); }
+.dcolh { display: flex; align-items: baseline; gap: calc(.9 * var(--u)); margin-bottom: calc(1.3 * var(--u)); padding-bottom: calc(.7 * var(--u)); border-bottom: calc(.25 * var(--u)) solid var(--ink); }
+.dcolh b { font-size: calc(1.65 * var(--u)); font-weight: 650; }
+.dcolh span { overflow: hidden; color: var(--i2); font-size: calc(1.15 * var(--u)); white-space: nowrap; text-overflow: ellipsis; }
+.dcolh em { margin-left: auto; font-style: normal; font-weight: 600; }
+.dsec { margin-bottom: calc(1.3 * var(--u)); }
+.dsec .sh { display: flex; align-items: center; gap: calc(.7 * var(--u)); padding: calc(.95 * var(--u)) calc(1.4 * var(--u)); border-bottom: 1px solid var(--ln); font-size: calc(1.15 * var(--u)); }
+.dsec .sh b { font-size: calc(1.25 * var(--u)); }
+.dsec .sh span { min-width: 0; overflow: hidden; color: var(--i3); white-space: nowrap; text-overflow: ellipsis; }
+.dsec .sh em { margin-left: auto; font-style: normal; font-weight: 600; }
+.drow { display: flex; gap: calc(1.1 * var(--u)); padding: calc(1.15 * var(--u)) calc(1.4 * var(--u)); }
+.drow + .drow { border-top: 1px solid var(--ln); }
+.drow .rt, .dm .rt { display: flex; flex: 1; flex-direction: column; gap: calc(.25 * var(--u)); min-width: 0; }
+.drow .t, .dm .t { display: flex; gap: var(--u); font-size: calc(1.25 * var(--u)); }
+.drow .t b, .dm .t b { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drow .t time, .dm .t time { color: var(--i3); font-size: calc(1.05 * var(--u)); white-space: nowrap; }
+.drow .s, .dm .s { overflow: hidden; color: var(--i2); font-size: calc(1.1 * var(--u)); white-space: nowrap; text-overflow: ellipsis; }
+.drow .f { display: flex; align-items: center; gap: calc(.5 * var(--u)); margin-top: calc(.55 * var(--u)); }
+.drow .acts { display: flex; align-items: center; gap: calc(.9 * var(--u)); margin-left: auto; color: var(--i3); font-size: calc(1.1 * var(--u)); }
+.drow .dpill { padding: calc(.4 * var(--u)) calc(1.05 * var(--u)); font-size: calc(1.05 * var(--u)); }
+
+/* 3: the Inbox, the email open with its reply already written */
+.reply .dmain { display: grid; grid-template-columns: calc(27 * var(--u)) minmax(0, 1fr); padding: 0; }
+.dmails { overflow: hidden; padding-top: calc(1.6 * var(--u)); border-right: 1px solid var(--ln); background: var(--pn); }
+.dseg { display: inline-flex; gap: calc(.2 * var(--u)); margin: 0 calc(1.5 * var(--u)) calc(1.1 * var(--u)); padding: calc(.3 * var(--u)); border-radius: calc(99 * var(--u)); background: var(--p2); font-size: calc(1.1 * var(--u)); }
+.dseg span { display: inline-flex; align-items: center; gap: calc(.45 * var(--u)); padding: calc(.4 * var(--u)) var(--u); border-radius: calc(99 * var(--u)); color: var(--i2); }
+.dseg span.on { background: var(--pn); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--ln); }
+.dchips { display: flex; gap: calc(.5 * var(--u)); padding: 0 calc(1.5 * var(--u)) calc(1.1 * var(--u)); border-bottom: 1px solid var(--ln); }
+.dchip { padding: calc(.3 * var(--u)) calc(.9 * var(--u)); border-radius: calc(99 * var(--u)); border: 1px solid var(--ln); font-size: var(--u); white-space: nowrap; }
+.dchip.on { border-color: #0a0a0a; background: #0a0a0a; color: #fff; }
+.dchip i { font-style: normal; color: var(--hot); }
+.dday { padding: calc(.8 * var(--u)) calc(1.5 * var(--u)) calc(.5 * var(--u)); font-size: calc(1.05 * var(--u)); font-weight: 600; }
+.dm { display: flex; gap: var(--u); padding: calc(.95 * var(--u)) calc(1.5 * var(--u)); border-top: 1px solid var(--ln); }
+.dm.on { background: var(--p2); box-shadow: inset calc(.25 * var(--u)) 0 0 var(--accent); }
+.dm .s b { color: var(--ink); }
+.dm .f { margin-top: calc(.3 * var(--u)); color: var(--i3); font-size: var(--u); }
+.dneed { display: inline-flex; align-items: center; gap: calc(.4 * var(--u)); padding: calc(.15 * var(--u)) calc(.75 * var(--u)); border-radius: calc(99 * var(--u)); border: 1px solid rgba(224,0,111,.35);
+  background: rgba(224,0,111,.06); color: var(--hot); font-size: var(--u); white-space: nowrap; }
+.dneed::before { content: ""; width: calc(.55 * var(--u)); height: calc(.55 * var(--u)); border-radius: 50%; background: var(--hot); }
+.dread { position: relative; min-width: 0; overflow: hidden; padding: calc(1.3 * var(--u)) calc(2.2 * var(--u)); }
+.dtb { display: flex; align-items: center; gap: calc(1.6 * var(--u)); margin-bottom: calc(1.2 * var(--u)); font-size: calc(1.15 * var(--u)); white-space: nowrap; }
+.dtb > span { display: inline-flex; align-items: center; gap: calc(.5 * var(--u)); }
+.dsubj { margin-bottom: calc(1.3 * var(--u)); font-size: calc(1.45 * var(--u)); font-weight: 600; }
+.dpanel { padding: 0 calc(1.6 * var(--u)) calc(1.4 * var(--u)); border: 1px solid var(--ln); border-radius: calc(1.2 * var(--u)); background: var(--pn); }
+.dtabs { display: flex; gap: calc(2 * var(--u)); margin-bottom: calc(1.3 * var(--u)); border-bottom: 1px solid var(--ln); font-size: calc(1.15 * var(--u)); }
+.dtabs span { display: inline-flex; align-items: center; gap: calc(.5 * var(--u)); padding: calc(1.05 * var(--u)) 0 calc(.95 * var(--u)); color: var(--i2); white-space: nowrap; }
+.dtabs span.on { color: var(--ink); font-weight: 600; box-shadow: inset 0 calc(-.25 * var(--u)) 0 var(--accent); }
+.ddraft { padding: calc(1.3 * var(--u)) calc(1.6 * var(--u)); border: 1px dashed #b5b5b5; border-radius: var(--u); }
+.ddraft .dh { display: flex; gap: var(--u); }
+.ddraft .who { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: calc(.3 * var(--u)) calc(.7 * var(--u)); font-size: calc(1.1 * var(--u)); }
+.ddraft .who b { font-size: calc(1.25 * var(--u)); }
+.ddraft .who .to { flex-basis: 100%; color: var(--i2); }
+.ddraft .ready { display: inline-flex; align-items: center; gap: calc(.35 * var(--u)); margin-left: auto; color: var(--i3); }
+.dtyped { min-height: calc(10.4 * var(--u)); margin: var(--u) 0 0 calc(4 * var(--u)); color: var(--i2); font-size: calc(1.25 * var(--u)); line-height: 1.55; white-space: pre-line; }
+.dtyped.typing::after { content: ""; display: inline-block; width: calc(.16 * var(--u)); height: calc(1.6 * var(--u)); margin-left: calc(.15 * var(--u)); vertical-align: calc(-.25 * var(--u));
+  background: var(--ink); animation: caret 1s steps(1) infinite; }
+.ddraft .btns { display: flex; gap: calc(1.1 * var(--u)); margin: calc(1.1 * var(--u)) 0 0 calc(4 * var(--u)); }
+.dpanel .dask { width: auto; margin: calc(1.3 * var(--u)) 0 0; }
+.dtoast { position: absolute; left: 50%; bottom: calc(2.2 * var(--u)); display: inline-flex; align-items: center; gap: calc(.7 * var(--u)); padding: calc(.85 * var(--u)) calc(1.6 * var(--u));
+  border-radius: calc(99 * var(--u)); background: #0a0a0a; color: #fff; font-size: calc(1.1 * var(--u)); white-space: nowrap; opacity: 0; transform: translateX(-50%);
+  box-shadow: 0 var(--u) calc(2.4 * var(--u)) calc(-1 * var(--u)) rgba(0,0,0,.45); }
+.dtoast svg.i { color: var(--accent); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .night.on .clock { animation: d-rise .7s var(--ease) .1s both; }
+  .night.on .reading { animation: d-rise .7s var(--ease) .2s both; }
+  .night.on .drefresh { animation: d-rise .8s var(--ease) .35s both; }
+  .night:not(.finished) .spinic svg { animation: d-spin 1.1s linear infinite; }
+  .list.on .dhead { animation: d-rise .6s var(--ease) .1s both; }
+  .list.on .dask { animation: d-rise .6s var(--ease) .2s both; }
+  .list.on .dcolh { animation: d-rise .6s var(--ease) .3s both; }
+  .list.on .dsec { animation: d-rise .6s var(--ease) both; animation-delay: calc(.45s + var(--i) * .22s); }
+  .list.on .cursor { animation: d-cursor 1.1s var(--ease) 2.9s both; }
+  .list.on .cursor::before { animation: d-click .6s ease-out 4.05s both; }
+  .list.on .target { animation: d-ping 1s ease-out 4.05s both; }
+  .reply.on .dm { animation: d-rise .5s var(--ease) both; animation-delay: calc(.1s + var(--i) * .07s); }
+  .reply.on .dpanel { animation: d-rise .7s var(--ease) .3s both; }
+  .reply.on .ddraft .btns { animation: d-rise .5s var(--ease) 3.3s both; }
+  .reply.on .cursor { animation: d-cursor 1.1s var(--ease) 3.8s both; }
+  .reply.on .cursor::before { animation: d-click .6s ease-out 4.95s both; }
+  .reply.on .target { animation: d-ping 1s ease-out 4.95s both; }
+  .reply.on .dtoast { animation: d-toast .6s var(--ease) 5.2s both; }
+}
+@keyframes d-rise { from { opacity: 0; transform: translateY(calc(1.4 * var(--u))); } to { opacity: 1; transform: none; } }
+@keyframes d-cursor { from { opacity: 0; transform: translate(calc(12 * var(--u)), calc(9 * var(--u))); } 25% { opacity: 1; } to { opacity: 1; transform: none; } }
+@keyframes d-click { from { opacity: .9; transform: scale(.4); } to { opacity: 0; transform: scale(1.6); } }
+@keyframes d-ping { from { box-shadow: 0 0 0 0 rgba(200,255,0,.9); } to { box-shadow: 0 0 0 calc(1.4 * var(--u)) rgba(200,255,0,0); } }
+@keyframes d-toast { from { opacity: 0; transform: translate(-50%, calc(1.2 * var(--u))); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes d-spin { to { transform: rotate(360deg); } }
+@keyframes caret { 50% { opacity: 0; } }
+@media (max-width: 560px) {
+  .demo { --u: 2.55cqw; }
+  .dapp { grid-template-columns: minmax(0, 1fr); }
+  .drail, .dsearch, .dright .moon, .dmails, .dtb .more, .dtabs .more, .dcol.pro, .dask .a, .drefresh .dh .dmuted { display: none; }
+  .dright { margin-left: auto; }
+  .dmain { padding: calc(2.2 * var(--u)) calc(2 * var(--u)); }
+  .drefresh, .dask { width: 100%; }
+  .dcols, .reply .dmain { grid-template-columns: minmax(0, 1fr); }
+  .dread { padding: calc(1.6 * var(--u)) calc(2 * var(--u)); }
+  .dtyped, .ddraft .btns { margin-left: 0; }
+}
+
+/* cards: square, with a soft lime light under the pointer */
 .grid { display: grid; gap: 16px; }
 .grid.three { grid-template-columns: repeat(3, 1fr); }
 .grid.two { grid-template-columns: repeat(2, 1fr); }
-.card { background: var(--panel); border: 1px solid var(--line); padding: 24px; }
+.grid.four { grid-template-columns: repeat(4, 1fr); }
+.card { position: relative; isolation: isolate; overflow: hidden; background: var(--panel); border: 1px solid var(--line); padding: 26px;
+  transition: translate .35s var(--ease), border-color .3s ease, box-shadow .35s var(--ease); }
+.card::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .35s ease;
+  background: radial-gradient(340px circle at var(--mx, 50%) var(--my, 0%), rgba(200,255,0,.16), transparent 65%); }
 .card h3 { display: flex; gap: 10px; align-items: baseline; }
-.card h3::before { content: ""; flex: none; width: 10px; height: 10px; background: var(--accent); transform: translateY(-1px); }
+.card h3::before { content: ""; flex: none; width: 10px; height: 10px; background: var(--accent); transform: translateY(-1px);
+  transition: transform .35s var(--ease); }
 .card p:last-child { margin-bottom: 0; }
 .card p { color: var(--ink2); }
-h3.sub { font: 700 22px "Unbounded", sans-serif; margin: 72px 0 20px; }
+h3.sub { font: 700 22px "Unbounded", sans-serif; margin: 80px 0 22px; }
+@media (hover: hover) {
+  .card:hover { translate: 0 -3px; border-color: color-mix(in srgb, var(--accent) 65%, var(--line));
+    box-shadow: 0 22px 44px -28px rgba(0,0,0,.3); }
+  .card:hover::after { opacity: 1; }
+  .card:hover h3::before { transform: translateY(-1px) rotate(45deg) scale(1.15); }
+  .shot:hover { translate: 0 -6px; border-color: rgba(200,255,0,.7);
+    box-shadow: 0 0 0 1px rgba(200,255,0,.5), 0 40px 80px -34px rgba(0,0,0,.4), 0 0 70px -24px rgba(200,255,0,.6); }
+  .shot:hover .chrome i:nth-child(1) { background: #ff5f57; }
+  .shot:hover .chrome i:nth-child(2) { background: #febc2e; }
+  .shot:hover .chrome i:nth-child(3) { background: #28c840; }
+}
+
+/* why: the first paragraph as a statement */
+.statement { font: 600 clamp(22px, 2.7vw, 34px)/1.36 "Inter", sans-serif; letter-spacing: -.015em; color: var(--ink); margin-bottom: 22px; }
+#why .intro { max-width: 980px; }
+#why .intro p:not(.statement) { max-width: 760px; }
+.statement .w { transition: color .35s ease; }
+.statement.lit .w { color: var(--dim); }
+.statement.lit .w.on { color: var(--ink); }
 
 /* features */
-.feature { display: grid; grid-template-columns: 5fr 7fr; gap: 48px; align-items: center; margin: 0 0 88px; }
+.feature { display: grid; grid-template-columns: 5fr 7fr; gap: 64px; align-items: center; margin: 0 0 120px; }
+.feature.flip { grid-template-columns: 7fr 5fr; }
 .feature.flip .text { order: 2; }
-.feature .text h3 { font: 700 24px/1.2 "Unbounded", sans-serif; margin-bottom: 14px; }
+.idx { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--ink3);
+  font: 600 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.idx::after { content: ""; width: 36px; height: 2px; background: var(--accent); }
+.feature .text h3 { font: 700 26px/1.2 "Unbounded", sans-serif; margin-bottom: 16px; letter-spacing: -.01em; }
 .feature .text p { font-size: 17px; color: var(--ink2); }
-.feature.solo { grid-template-columns: 1fr; border-left: 6px solid var(--accent); padding: 4px 0 4px 24px; max-width: 820px; }
+.feature.solo { grid-template-columns: 1fr; border-left: 6px solid var(--accent); padding: 4px 0 4px 28px; max-width: 840px; }
 .feature:last-of-type { margin-bottom: 0; }
 
-/* apps */
-.app { display: flex; gap: 20px; align-items: flex-start; }
-.app > a { flex: none; line-height: 0; }
-.app > a:hover { background: none; }
-.appbig { width: 64px; height: 64px; flex: none; max-width: none; border-radius: 14px; }
-.app ul { padding-left: 20px; margin: 0 0 12px; color: var(--ink2); }
-.app li { margin: 4px 0; }
+/* the recommended apps: one quiet line at the end of the install steps */
+.apps { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; margin-top: 40px; padding-top: 22px; border-top: 1px solid var(--line);
+  color: var(--ink3); font-size: 15px; }
+.apps-lead { flex-basis: 100%; font-weight: 600; color: var(--ink2); }
+.rec { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 400; color: var(--ink3); }
+.rec b { color: var(--ink); font-weight: 600; }
+.rec:hover { background: none; color: var(--ink); }
+.rec:hover b { box-shadow: inset 0 -2px 0 var(--accent); }
+.rec .appicon { width: 24px; height: 24px; border-radius: 6px; }
 
-/* privacy band */
-.band { background: var(--band); color: var(--bandink); }
+/* privacy band: dark, a faint grid and a lime glow */
+.band { position: relative; isolation: isolate; overflow: hidden; background: var(--band); color: var(--bandink); }
+.band::before { content: ""; position: absolute; inset: 0; z-index: -1;
+  background-image: linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+  background-size: 56px 56px; background-position: center top;
+  -webkit-mask-image: radial-gradient(ellipse 75% 70% at 50% 0%, #000 15%, transparent 72%); mask-image: radial-gradient(ellipse 75% 70% at 50% 0%, #000 15%, transparent 72%); }
+.band::after { content: ""; position: absolute; z-index: -1; left: 50%; top: -260px; width: 960px; height: 520px; translate: -50% 0;
+  background: radial-gradient(closest-side, rgba(200,255,0,.15), rgba(200,255,0,0)); }
 .band h2 { color: #fff; }
-.band .card { background: transparent; border-color: #2e2f33; }
+.band .card { background: rgba(255,255,255,.025); border-color: #26272b; }
 .band .card h3 { color: #fff; }
 .band .card p { color: #c9c9cc; }
 .band a { color: #fff; }
+@media (hover: hover) {
+  .band .card:hover { border-color: rgba(200,255,0,.45); box-shadow: 0 0 0 1px rgba(200,255,0,.12), 0 24px 60px -28px rgba(200,255,0,.35); }
+}
 
-/* install */
-.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 16px; }
-.step { display: grid; grid-template-columns: 44px 1fr; gap: 16px; background: var(--panel); border: 1px solid var(--line); padding: 24px; }
-.step .num { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #0a0a0a; display: grid; place-items: center;
-  font: 700 16px "Unbounded", sans-serif; }
-.step .num.dot { background: transparent; border: 2px solid var(--ink); width: 20px; height: 20px; margin: 8px; }
+/* install: a timeline whose line fills as you read */
+.steps { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
+.step { position: relative; display: grid; grid-template-columns: 36px 1fr; gap: 26px; padding: 0 0 48px; }
+.step::before, .step::after { content: ""; position: absolute; left: 17px; top: 46px; bottom: 8px; width: 2px; border-radius: 2px;
+  background: var(--line); }
+.step::after { background: var(--accent); transform-origin: top; transform: scaleY(0); }
+.step:last-child { padding-bottom: 0; }
+.step:last-child::before, .step:last-child::after { display: none; }
+.step .num { position: relative; z-index: 1; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #0a0a0a;
+  display: grid; place-items: center; font: 700 15px "Unbounded", sans-serif; box-shadow: 0 0 0 6px var(--bg), 0 0 22px -4px rgba(200,255,0,.8); }
+.step .num.dot { background: var(--bg); border: 2px solid var(--ink); width: 20px; height: 20px; margin: 8px; box-shadow: 0 0 0 6px var(--bg); }
+.step h3 { font-size: 20px; margin: 5px 0 10px; }
 .step ul, .step ol { padding-left: 22px; color: var(--ink2); }
 .step ul { list-style: disc; }
 .step li { margin: 6px 0; }
 .step > div > :last-child { margin-bottom: 0; }
-.code { position: relative; margin: 12px 0 16px; }
-.code pre { margin: 0; background: #0f0f10; color: #ececec; padding: 18px 20px; padding-right: 88px; overflow-x: auto;
-  font: 13.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
+.code { position: relative; margin: 14px 0 18px; }
+.code pre { margin: 0; background: #0f0f10; color: #ececec; padding: 18px 20px; padding-right: 92px; overflow-x: auto; border-radius: 10px;
+  border: 1px solid #222326; font: 13.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
 .code pre code { background: none; padding: 0; font: inherit; color: inherit; }
 .code .copy { position: absolute; top: 10px; right: 10px; border: 0; border-radius: 999px; background: var(--accent); color: #0a0a0a;
-  font: 600 13px "Inter", sans-serif; padding: 6px 13px; cursor: pointer; }
-.more-link { margin-top: 24px; color: var(--ink3); }
+  font: 600 13px "Inter", sans-serif; padding: 6px 13px; cursor: pointer; transition: transform .15s ease, background-color .2s ease; }
+.code .copy:hover { background: #d4ff3a; }
+.code .copy:active { transform: scale(.94); }
+.code .copy.done { background: #fff; }
+.code.long pre { max-height: 168px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent);
+  mask-image: linear-gradient(#000 55%, transparent); }
+.code.long.open pre { max-height: none; overflow-x: auto; -webkit-mask-image: none; mask-image: none; }
+.code .more { display: block; margin: 8px auto 0; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink2);
+  font: 600 13px "Inter", sans-serif; padding: 6px 14px; cursor: pointer; }
+.code .more:hover { border-color: var(--ink); color: var(--ink); }
+.more-link { margin-top: 28px; color: var(--ink3); }
 
 /* what's new */
-.changes { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
-.change { background: var(--panel); border: 1px solid var(--line); padding: 24px; }
-.change h3 { font-size: 15px; color: var(--ink3); font-weight: 600; }
-.change ul { padding-left: 18px; margin: 0; }
-.change li { margin: 8px 0; color: var(--ink2); font-size: 15px; }
+.changes { max-width: 960px; padding: 6px 34px; background: var(--panel); border: 1px solid var(--line); }
+.change { display: grid; grid-template-columns: 140px 1fr; gap: 28px; padding: 26px 0; }
+.change + .change { border-top: 1px solid var(--line); }
+.change h3 { margin: 2px 0 0; font: 600 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink3); }
+.change ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.change li { color: var(--ink2); font-size: 16px; line-height: 1.6; }
+.change li p { margin: 0; }
 .change strong { color: var(--ink); }
+.pts { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+.pts li { position: relative; padding-left: 22px; color: var(--ink2); line-height: 1.5; }
+.pts li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 7px; height: 7px; background: var(--accent);
+  box-shadow: 0 0 0 1px var(--ink); }
+.fcards { margin-top: 16px; }
+.fcard { padding: 30px 30px 32px; }
+.fcard .idx { margin-bottom: 14px; }
+.fcard h3 { margin: 0 0 10px; font: 700 20px/1.25 "Unbounded", sans-serif; letter-spacing: -.01em; }
+.fcard h3::before { display: none; }
+.fcard > p { margin: 0; color: var(--ink2); }
 
 /* questions */
-details { border-bottom: 1px solid var(--line); padding: 18px 0; }
-summary { cursor: pointer; font-weight: 650; font-size: 18px; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+details { border-bottom: 1px solid var(--line); padding: 20px 0; }
+summary { cursor: pointer; font-weight: 650; font-size: 18px; list-style: none; display: flex; justify-content: space-between; align-items: center;
+  gap: 16px; }
 summary::-webkit-details-marker { display: none; }
-summary::after { content: "+"; font: 500 22px/1 "Inter", sans-serif; color: var(--ink3); }
-details[open] summary::after { content: "–"; }
-details p { margin: 12px 0 0; color: var(--ink2); }
+summary::after { content: "+"; flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid var(--line); font: 400 20px/1 "Inter", sans-serif; color: var(--ink2);
+  transition: transform .35s var(--ease), background-color .2s ease, border-color .2s ease, color .2s ease; }
+summary:hover::after, details[open] summary::after { background: var(--accent); border-color: var(--accent); color: #0a0a0a; }
+details[open] summary::after { transform: rotate(45deg); }
+details p { margin: 12px 0 0; color: var(--ink2); max-width: 720px; }
 
 /* closing call to action and footer */
-.final { background: var(--accent); color: #0a0a0a; text-align: center; padding: 72px 0; }
-.final h2 { color: #0a0a0a; margin-bottom: 28px; }
+.final { position: relative; isolation: isolate; overflow: hidden; background: var(--accent); color: #0a0a0a; text-align: center;
+  padding: clamp(80px, 10vw, 128px) 0; }
+.final::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(rgba(0,0,0,.11) 1px, transparent 1.6px) 0 0 / 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 60% 70% at 50% 50%, transparent 30%, #000 100%); mask-image: radial-gradient(ellipse 60% 70% at 50% 50%, transparent 30%, #000 100%); }
+.final .mark { box-shadow: 0 0 0 2px #0a0a0a, 6px 6px 0 #0a0a0a; }
+.final .zs i { color: #0a0a0a; }
+.final h2 { color: #0a0a0a; font-size: clamp(30px, 4.6vw, 54px); margin: 30px auto 34px; max-width: 920px; }
 .final a:hover { background: #0a0a0a; }
 footer { border-top: 1px solid var(--line); padding: 28px 0; color: var(--ink3); font-size: 14px; }
 .foot { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; }
 .foot a { margin-left: auto; }
 
-/* a little life: the logo sleeps, the laptop opens, sections rise into view (none when motion is reduced) */
+/* motion: none of it when the viewer asks for reduced motion */
 @media (prefers-reduced-motion: no-preference) {
-  .hero .mark { animation: breathe 5s ease-in-out infinite; }
+  .sky .s1 { animation: twinkle 7s ease-in-out infinite; }
+  .sky .s2 { animation: twinkle 4.6s ease-in-out 1.2s infinite; }
+  .sky .s3 { animation: twinkle 6.2s ease-in-out 2.4s infinite; }
+  .shoot { animation: shoot 12s linear 4s infinite; }
+  .hero .markwrap .mark { animation: rise .9s var(--ease) both, breathe 5s ease-in-out 1.2s infinite; }
   .mark .z1, .mark .z2 { animation: snooze 2.6s ease-in-out infinite; }
   .mark .z2 { animation-delay: .7s; }
-  .hero h1, .hero .lede, .hero .actions, .hero .badges, .hero .works { animation: rise .8s cubic-bezier(.2,.7,.2,1) both; }
-  .hero h1 { animation-delay: .05s; } .hero .lede { animation-delay: .15s; } .hero .actions { animation-delay: .25s; }
-  .hero .badges { animation-delay: .32s; } .hero .works { animation-delay: .38s; }
-  .macbook { animation: rise 1s cubic-bezier(.2,.7,.2,1) .35s both; }
-  .macbook .lid { animation: lid-open 1.6s cubic-bezier(.16,.8,.24,1) .45s both; }
-  .macbook .screen img { animation: screen-on 1s ease 1.3s both; }
-  .macbook::before { animation: glow 2.4s ease 1.4s both; }
-  .btn.primary { transition: transform .15s ease, background .15s ease; }
-  .btn.primary:hover { transform: translateY(-1px); }
-  .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); }
+  .zs i { animation: float-z 5.4s ease-out infinite; }
+  .zs i:nth-child(1) { animation-delay: 1.2s; }
+  .zs i:nth-child(2) { animation-delay: 3s; }
+  .zs i:nth-child(3) { animation-delay: 4.8s; }
+  .newsrow { animation: rise .8s var(--ease) .08s both; }
+  .hero h1 .w { animation: word 1s var(--ease) both; animation-delay: calc(.18s + var(--i) * 75ms); }
+  .hero .lede { animation: rise .9s var(--ease) .6s both; }
+  .hero .actions { animation: rise .9s var(--ease) .7s both; }
+  .hero .badges { animation: rise .9s var(--ease) .78s both; }
+  .story { animation: rise .9s var(--ease) .84s both; }
+  .macbook { animation: rise 1.1s var(--ease) .65s both; }
+  .macbook .lid { animation: lid-open 1.7s cubic-bezier(.16,.8,.24,1) .75s both; }
+  .macbook .screen .frame { animation: screen-on 1s ease 1.65s both; }
+  .macbook .screen::after { animation: sweep 1.5s ease 2.4s both; }
+  .macbook::before { animation: glow 2.4s ease 1.6s both; }
+  .horizon::before { animation: dawn 2.8s ease 1.3s both, pulse 7s ease-in-out 4.1s infinite; }
+  .reveal { opacity: 0; transform: translateY(22px);
+    transition: opacity .8s ease, transform .9s var(--ease), translate .35s var(--ease), border-color .3s ease, box-shadow .35s var(--ease); }
   .reveal.in { opacity: 1; transform: none; }
+  .feature .shot.reveal { transform: perspective(1600px) rotateY(-12deg) rotateX(5deg) translateY(44px) scale(.97);
+    transition: opacity 1s ease, transform 1.3s var(--ease), translate .5s var(--ease), box-shadow .5s var(--ease), border-color .5s ease; }
+  .feature.flip .shot.reveal { transform: perspective(1600px) rotateY(12deg) rotateX(5deg) translateY(44px) scale(.97); }
+  .feature .shot.reveal.in { transform: none; }
+  .step.reveal .num { transform: scale(.3); transition: transform .7s cubic-bezier(.3,1.6,.5,1) .15s; }
+  .step.reveal.in .num { transform: none; }
+  .story button.on .track i { animation: fill-x var(--len, 5s) linear both; }
+  .story.paused button.on .track i { animation: none; }
+  details::details-content { block-size: 0; overflow: clip; transition: block-size .4s var(--ease), content-visibility .4s allow-discrete; }
+  details[open]::details-content { block-size: auto; }
+  .btn.primary:hover { transform: translateY(-1px); }
+  @supports (animation-timeline: scroll()) {
+    .top::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent);
+      transform-origin: 0 50%; transform: scaleX(0); animation: grow linear both; animation-timeline: scroll(root); }
+    .step::after { animation: grow-down linear both; animation-timeline: view(); animation-range: cover 25% cover 60%; }
+  }
 }
+@keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+@keyframes shoot { 0% { opacity: 0; transform: translate(0, 0) rotate(-20deg); } 1.5% { opacity: 1; }
+  7% { opacity: 0; transform: translate(-340px, 124px) rotate(-20deg); } 100% { opacity: 0; transform: translate(-340px, 124px) rotate(-20deg); } }
 @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
 @keyframes snooze { 0%, 100% { transform: translate(0, 0); opacity: 1; } 55% { transform: translate(1.4px, -2px); opacity: .2; } }
+@keyframes float-z { 0% { opacity: 0; transform: translate(0, 6px) scale(.6) rotate(-10deg); } 18% { opacity: .95; }
+  100% { opacity: 0; transform: translate(30px, -64px) scale(1.25) rotate(14deg); } }
+@keyframes word { from { opacity: 0; transform: translateY(.4em); filter: blur(12px); } to { opacity: 1; transform: none; filter: none; } }
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
 @keyframes lid-open { from { transform: rotateX(-34deg); } to { transform: rotateX(0); } }
 @keyframes screen-on { from { opacity: 0; filter: brightness(1.6); } to { opacity: 1; filter: none; } }
+@keyframes sweep { from { transform: translateX(-120%); } to { transform: translateX(120%); } }
 @keyframes glow { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dawn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .7; } }
+@keyframes grow { to { transform: scaleX(1); } }
+@keyframes grow-down { to { transform: scaleY(1); } }
+@keyframes fill-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
 @media (max-width: 900px) {
   nav { display: none; }
-  .grid.three, .grid.two, .changes { grid-template-columns: 1fr; }
-  .feature, .feature.flip { grid-template-columns: 1fr; gap: 24px; margin-bottom: 64px; }
+  .grid.three, .grid.two, .change { grid-template-columns: 1fr; }
+  .change { gap: 8px; }
+  .changes { padding: 4px 22px; }
+  .grid.four { grid-template-columns: repeat(2, 1fr); }
+  .story .lab { font-size: 13px; }
+  .feature, .feature.flip { grid-template-columns: 1fr; gap: 28px; margin-bottom: 76px; }
   .feature.flip .text { order: 0; }
-  section { padding: 64px 0; }
+  .hero { padding-top: 112px; }
+  .horizon { height: 300px; }
 }
 @media (max-width: 560px) {
-  .wrap { padding: 0 16px; }
+  .wrap { padding: 0 18px; }
   .cta .btn.ghost span { display: none; }
-  .step { grid-template-columns: 1fr; padding: 20px 16px; }
-  .app { flex-direction: column; }
+  .step { gap: 16px; }
+  .grid.four { grid-template-columns: 1fr; }
+  .macbook { padding: 0 4% 0; }
+  .macbook .base { display: none; }
+  .macbook .lid { padding: 3.2%; border-radius: 26px; }
+  .macbook .lid::before { display: none; }
+  .macbook .screen { aspect-ratio: 4 / 5; border-radius: 16px; }
+  .story { gap: 8px; }
+  .story .lab em { display: block; margin: 0 0 2px; }
   .code pre { padding-right: 20px; padding-top: 48px; }
   .foot a { margin-left: 0; }
+  .badges { margin-bottom: 36px; }
 }
 </style>
 </head>
@@ -234,8 +608,10 @@ footer { border-top: 1px solid var(--line); padding: 28px 0; color: var(--ink3);
 <div class="cta"><a class="btn ghost" href="https://github.com/samattias/sleepo"><svg class="gh" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span></a><a class="btn primary" href="#install">Install</a></div>
 </div></header>
 <main>
-<section class="hero"><div class="wrap">
-<svg class="mark" width="72" height="72" role="img" aria-label="SleePO logo: a sleeping face on a bright lime square" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<section class="hero">
+<div class="sky" aria-hidden="true"><i class="s1" style="box-shadow:74.7vw 207px rgba(255,255,255,.5),65.9vw 442px rgba(255,255,255,.5),60.1vw 58px rgba(255,255,255,.5),12.8vw 973px rgba(255,255,255,.5),76.4vw 42px rgba(255,255,255,.5),73.0vw 638px rgba(255,255,255,.5),50.3vw 650px rgba(255,255,255,.5),43.0vw 248px rgba(255,255,255,.5),98.7vw 418px rgba(255,255,255,.5),71.7vw 206px rgba(255,255,255,.5),78.6vw 995px rgba(255,255,255,.5),85.6vw 682px rgba(255,255,255,.5),93.8vw 227px rgba(255,255,255,.5),14.4vw 221px rgba(255,255,255,.5),59.7vw 858px rgba(255,255,255,.5),76.5vw 398px rgba(255,255,255,.5),36.4vw 847px rgba(255,255,255,.5),58.4vw 31px rgba(255,255,255,.5),96.9vw 300px rgba(255,255,255,.5),84.5vw 549px rgba(255,255,255,.5),12.4vw 44px rgba(255,255,255,.5),64.4vw 475px rgba(255,255,255,.5),60.0vw 574px rgba(255,255,255,.5),31.4vw 326px rgba(255,255,255,.5),85.1vw 433px rgba(255,255,255,.5),43.2vw 709px rgba(255,255,255,.5),20.1vw 902px rgba(255,255,255,.5),95.1vw 202px rgba(255,255,255,.5),94.0vw 393px rgba(255,255,255,.5),86.7vw 621px rgba(255,255,255,.5),51.8vw 60px rgba(255,255,255,.5),9.9vw 128px rgba(255,255,255,.5),54.5vw 731px rgba(255,255,255,.5),77.9vw 48px rgba(255,255,255,.5),40.7vw 378px rgba(255,255,255,.5),59.6vw 935px rgba(255,255,255,.5),9.1vw 556px rgba(255,255,255,.5),32.7vw 417px rgba(255,255,255,.5),78.4vw 964px rgba(255,255,255,.5),42.0vw 468px rgba(255,255,255,.5),58.2vw 41px rgba(255,255,255,.5),35.2vw 691px rgba(255,255,255,.5),24.0vw 83px rgba(255,255,255,.5),96.1vw 695px rgba(255,255,255,.5),95.9vw 356px rgba(255,255,255,.5),88.0vw 826px rgba(255,255,255,.5),76.1vw 794px rgba(255,255,255,.5),95.9vw 698px rgba(255,255,255,.5),69.8vw 355px rgba(255,255,255,.5),52.1vw 617px rgba(255,255,255,.5),39.0vw 33px rgba(255,255,255,.5),96.6vw 155px rgba(255,255,255,.5),56.8vw 535px rgba(255,255,255,.5),11.2vw 983px rgba(255,255,255,.5),62.1vw 838px rgba(255,255,255,.5),68.8vw 34px rgba(255,255,255,.5),58.2vw 835px rgba(255,255,255,.5),61.1vw 711px rgba(255,255,255,.5),1.9vw 439px rgba(255,255,255,.5),4.9vw 995px rgba(255,255,255,.5),42.8vw 65px rgba(255,255,255,.5),29.2vw 920px rgba(255,255,255,.5),9.8vw 623px rgba(255,255,255,.5),86.8vw 901px rgba(255,255,255,.5),2.1vw 697px rgba(255,255,255,.5),91.9vw 558px rgba(255,255,255,.5),2.3vw 962px rgba(255,255,255,.5),27.7vw 839px rgba(255,255,255,.5),93.7vw 664px rgba(255,255,255,.5),62.7vw 737px rgba(255,255,255,.5),39.5vw 103px rgba(255,255,255,.5),11.1vw 211px rgba(255,255,255,.5),44.0vw 313px rgba(255,255,255,.5),23.4vw 858px rgba(255,255,255,.5),59.6vw 395px rgba(255,255,255,.5),40.2vw 826px rgba(255,255,255,.5),31.6vw 83px rgba(255,255,255,.5),51.5vw 669px rgba(255,255,255,.5),6.6vw 158px rgba(255,255,255,.5),92.8vw 45px rgba(255,255,255,.5)"></i><i class="s2" style="box-shadow:2.4vw 406px rgba(255,255,255,.75),24.2vw 68px rgba(255,255,255,.75),20.0vw 331px rgba(255,255,255,.75),43.5vw 223px rgba(255,255,255,.75),65.6vw 245px rgba(255,255,255,.75),0.7vw 935px rgba(255,255,255,.75),97.5vw 102px rgba(255,255,255,.75),10.4vw 218px rgba(255,255,255,.75),21.2vw 101px rgba(255,255,255,.75),14.3vw 751px rgba(255,255,255,.75),13.4vw 987px rgba(255,255,255,.75),62.2vw 696px rgba(255,255,255,.75),72.8vw 169px rgba(255,255,255,.75),79.5vw 962px rgba(255,255,255,.75),52.4vw 56px rgba(255,255,255,.75),5.3vw 496px rgba(255,255,255,.75),53.7vw 427px rgba(255,255,255,.75),74.4vw 210px rgba(255,255,255,.75),34.2vw 236px rgba(255,255,255,.75),5.9vw 15px rgba(255,255,255,.75),30.4vw 427px rgba(255,255,255,.75),19.5vw 536px rgba(255,255,255,.75),43.8vw 597px rgba(255,255,255,.75),72.1vw 332px rgba(255,255,255,.75),96.7vw 779px rgba(255,255,255,.75),77.9vw 281px rgba(255,255,255,.75),90.3vw 299px rgba(255,255,255,.75),97.1vw 594px rgba(255,255,255,.75),83.0vw 807px rgba(255,255,255,.75),4.9vw 268px rgba(255,255,255,.75),40.5vw 905px rgba(255,255,255,.75),5.7vw 55px rgba(255,255,255,.75),99.8vw 816px rgba(255,255,255,.75),30.8vw 613px rgba(255,255,255,.75),29.7vw 998px rgba(255,255,255,.75),22.0vw 257px rgba(255,255,255,.75),50.4vw 429px rgba(255,255,255,.75),69.4vw 28px rgba(255,255,255,.75),60.8vw 327px rgba(255,255,255,.75),76.3vw 479px rgba(255,255,255,.75),29.7vw 851px rgba(255,255,255,.75),1.3vw 527px rgba(255,255,255,.75),10.0vw 1px rgba(255,255,255,.75),86.6vw 761px rgba(255,255,255,.75)"></i><i class="s3" style="box-shadow:90.8vw 610px rgba(236,255,180,.95),76.1vw 961px rgba(236,255,180,.95),80.1vw 954px rgba(236,255,180,.95),7.2vw 388px rgba(236,255,180,.95),68.3vw 977px rgba(236,255,180,.95),68.8vw 782px rgba(236,255,180,.95),70.0vw 362px rgba(236,255,180,.95),11.8vw 405px rgba(236,255,180,.95),49.5vw 779px rgba(236,255,180,.95),64.4vw 194px rgba(236,255,180,.95),77.4vw 257px rgba(236,255,180,.95),95.5vw 267px rgba(236,255,180,.95),75.4vw 650px rgba(236,255,180,.95),81.1vw 665px rgba(236,255,180,.95),6.9vw 840px rgba(236,255,180,.95),46.7vw 272px rgba(236,255,180,.95)"></i><b class="shoot"></b></div>
+<div class="wrap">
+<div class="markwrap"><svg class="mark" width="72" height="72" role="img" aria-label="SleePO logo: a sleeping face on a bright lime square" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <rect width="32" height="32" fill="#c8ff00"/>
   <!-- closed, sleeping eyes -->
   <path d="M6.5 18.5q3.25 3.4 6.5 0M19 18.5q3.25 3.4 6.5 0" fill="none" stroke="#0a0a0a" stroke-width="2.6" stroke-linecap="round"/>
@@ -244,112 +620,46 @@ footer { border-top: 1px solid var(--line); padding: 28px 0; color: var(--ink3);
   <!-- zz -->
   <path class="z1" d="M20.5 4.5h5.5l-5.5 6h5.5" fill="none" stroke="#0a0a0a" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter"/>
   <path class="z2" d="M15 6.5h3l-3 3.2h3" fill="none" stroke="#0a0a0a" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
-</svg>
-<h1>A chief of staff that works while you sleep.</h1>
-<p class="lede">It reads your mail, calendar, meeting notes, Teams and Slack, and every morning hands you one ranked list of what matters, with the replies already drafted and every meeting already prepared.</p>
+</svg><span class="zs" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span></div>
+<p class="newsrow"><a class="news" href="#new"><b>New</b><span>Updated 10 Dec 2026</span><span class="arr" aria-hidden="true">→</span></a></p>
+<h1 aria-label="A chief of staff that works while you sleep."><span class="w" style="--i:0">A</span> <span class="w" style="--i:1">chief</span> <span class="w" style="--i:2">of</span> <span class="w" style="--i:3">staff</span> <span class="w" style="--i:4">that</span> <span class="w" style="--i:5">works</span> <span class="w" style="--i:6">while</span> <span class="w" style="--i:7">you</span> <span class="w last" style="--i:8">sleep.</span></h1>
+<p class="lede">Every morning, one list of what matters, with your replies already drafted and every meeting prepared.</p>
 <div class="actions"><a class="btn primary lg" href="#install">Install on your Mac</a><a class="btn outline lg" href="https://github.com/samattias/sleepo"><svg class="gh" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a></div>
 <ul class="badges"><li>Runs on your Mac</li><li>Reads, never sends</li><li>Powered by Claude</li></ul>
-<p class="works">Recommended to run with <a href="https://granola.ai"><img src="apps/granola.png" alt="" width="128" height="128" class="appicon">Granola</a> and <a href="https://github.com/altic-dev/FluidVoice"><img src="apps/fluidvoice.png" alt="" width="128" height="128" class="appicon">FluidVoice</a></p>
-<figure class="macbook"><div class="lid"><div class="screen"><img src="screenshots/01-actions.png" alt="SleePO&#x27;s Actions page: what people are waiting on you for beside what SleePO recommends you start" width="1440" height="900"></div></div><div class="base"></div></figure>
-</div></section>
+<div class="story"><button type="button" data-go="0"><span class="track"><i></i></span><span class="lab"><em>01</em>Reads overnight</span></button><button type="button" data-go="1" class="on"><span class="track"><i></i></span><span class="lab"><em>02</em>One list by morning</span></button><button type="button" data-go="2"><span class="track"><i></i></span><span class="lab"><em>03</em>Replies already drafted</span></button><button type="button" class="pause" aria-label="Pause the animation"><svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9M11 3.5v9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6L12.6 8z" fill="currentColor"/></svg></button></div>
+<figure class="macbook"><div class="lid"><div class="screen"><div class="frame demo" role="img" aria-label="An animation of SleePO at work: overnight its morning refresh reads your mail, calendar, chats and call notes; by morning the Actions page lists who is waiting on you and what SleePO recommends; the reply to the first email is already written, ready for you to open in Outlook and send."><div class="scene night" aria-hidden="true"><div class="dapp dark"><div class="dtop"><span class="dbrand"><img src="logo.svg" alt="">SleePO</span><span class="dsearch"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>Search</span><span class="dright"><span class="moon"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="dpill lime"><span class="spinic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.6L3.5 8.5M3.5 4v4.5H8M4 13a8 8 0 0 0 14.6 4.6l1.9-2.1M20.5 20v-4.5H16"/></svg></span><span class="t1">Refreshing</span><span class="t2">Up to date</span></span><span class="dme">JM</span></span></div><aside class="drail"><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3l1.7 4.6L17.3 9.3l-4.6 1.7L11 15.6 9.3 11 4.7 9.3l4.6-1.7z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></span>Assistant</span><span class="dri on"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12z"/></svg></span>Actions</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5l1.6 1.6 3-3M3.5 15.5l1.6 1.6 3-3M11.5 6h9M11.5 10h6M11.5 15h9M11.5 19h6"/></svg></span>Tasks</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.2"/></svg></span>Initiatives</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><i class="badge">4</i></span>Meetings</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5L6.5 5h11l3 8.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/></svg><i class="badge hot">2</i></span>Inbox</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5h12v9h-7l-5 4z"/><path d="M18.5 8.5h2v11l-3.5-2.8H10.5v-3"/></svg></span>Messages</span></aside><div class="dmain"><p class="clock">06:58</p><p class="reading">Reading while you sleep</p><div class="drefresh dcard"><div class="dh"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.6L3.5 8.5M3.5 4v4.5H8M4 13a8 8 0 0 0 14.6 4.6l1.9-2.1M20.5 20v-4.5H16"/></svg><b>Morning refresh</b><span class="dmuted">started 05:30</span></div><ul class="dphases"><li data-at="500" data-for="750"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/></svg><b>Mail</b><span><em data-to="128">128</em>new emails</span><span class="st"></span></li><li data-at="1100" data-for="750"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><b>Calendar</b><span><em data-to="9">9</em>meetings today</span><span class="st"></span></li><li data-at="1700" data-for="750"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5h12v9h-7l-5 4z"/><path d="M18.5 8.5h2v11l-3.5-2.8H10.5v-3"/></svg><b>Teams and Slack</b><span><em data-to="42">42</em>messages</span><span class="st"></span></li><li data-at="2300" data-for="750"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg><b>Call notes</b><span><em data-to="6">6</em>recordings</span><span class="st"></span></li><li data-at="2900" data-for="750"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5L4.5 9.5l5-5"/><path d="M4.5 9.5h10a5.5 5.5 0 0 1 5.5 5.5v4.5"/></svg><b>Replies</b><span><em data-to="4">4</em>drafted for you</span><span class="st"></span></li><li data-at="3500" data-for="750"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4v13H6z"/><path d="M14.5 3.5v4.5H19M9 12h7M9 15.5h7"/></svg><b>Briefs</b><span><em data-to="3">3</em>meetings prepared</span><span class="st"></span></li></ul></div></div></div></div><div class="scene list on" aria-hidden="true"><div class="dapp"><div class="dtop"><span class="dbrand"><img src="logo.svg" alt="">SleePO</span><span class="dsearch"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>Search</span><span class="dright"><span class="moon"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="dpill lime"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.6L3.5 8.5M3.5 4v4.5H8M4 13a8 8 0 0 0 14.6 4.6l1.9-2.1M20.5 20v-4.5H16"/></svg>Refresh</span><span class="dme">JM</span></span></div><aside class="drail"><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3l1.7 4.6L17.3 9.3l-4.6 1.7L11 15.6 9.3 11 4.7 9.3l4.6-1.7z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></span>Assistant</span><span class="dri on"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12z"/></svg></span>Actions</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5l1.6 1.6 3-3M3.5 15.5l1.6 1.6 3-3M11.5 6h9M11.5 10h6M11.5 15h9M11.5 19h6"/></svg></span>Tasks</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.2"/></svg></span>Initiatives</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><i class="badge">4</i></span>Meetings</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5L6.5 5h11l3 8.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/></svg><i class="badge hot">2</i></span>Inbox</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5h12v9h-7l-5 4z"/><path d="M18.5 8.5h2v11l-3.5-2.8H10.5v-3"/></svg></span>Messages</span></aside><div class="dmain"><div class="dhead"><b>Actions</b><span>Monday 30 November</span></div><div class="dask"><img src="logo.svg" alt=""><span class="field">Ask SleePO anything…</span><span class="a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5a8.5 8.5 0 1 0-7.6-4.7L3.5 20.5l4.7-.9A8.5 8.5 0 0 0 12 20.5z"/></svg>Ask</span><span class="a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Prep my next meeting</span></div><div class="dcols"><div class="dcol"><div class="dcolh"><b>Reactive</b><span>People waiting on you</span><em>3</em></div><div class="dsec dcard" style="--i:0"><div class="sh"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5L6.5 5h11l3 8.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/></svg><b>Emails</b><span>waiting on a response from you</span><em>2</em></div><div class="drow"><span class="dav">PR</span><div class="rt"><p class="t"><b>Board pre-read: the three bets</b><time>3 h ago</time></p><p class="s">Priya Raman</p><div class="f"><i class="dtag hot">CEO</i><i class="dtag">Draft ready</i><span class="acts"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg><span class="dpill lime target">Review the reply<i class="cursor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8.2-6.2 1.5L9.6 19z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></i></span></span></div></div></div><div class="drow"><span class="dav">LF</span><div class="rt"><p class="t"><b>RE: Halcyon Freight: cut-over date</b><time>2 h ago</time></p><p class="s">Lena Fischer</p><div class="f"><i class="dtag">Outside</i><i class="dtag">Draft ready</i><span class="acts"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg><span class="dpill line">Reply</span></span></div></div></div></div><div class="dsec dcard" style="--i:2"><div class="sh"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5h12v9h-7l-5 4z"/><path d="M18.5 8.5h2v11l-3.5-2.8H10.5v-3"/></svg><b>Teams and Slack</b><span>messages you owe an answer</span><em>1</em></div><div class="drow"><span class="dav">ES</span><div class="rt"><p class="t"><b>Which tier should we quote?</b><time>1 h ago</time></p><p class="s">Elena Sorensen on Teams</p><div class="f"><span class="acts">Open<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="dpill lime"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3l1.7 4.6L17.3 9.3l-4.6 1.7L11 15.6 9.3 11 4.7 9.3l4.6-1.7z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>Draft a reply</span></span></div></div></div></div></div><div class="dcol pro"><div class="dcolh"><b>Proactive</b><span>What SleePO recommends you start</span><em>2</em></div><div class="dsec dcard" style="--i:1"><div class="sh"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5L10 14M20.5 3.5l-6.5 17-4-6.5-6.5-4z"/></svg><b>Ready to send</b><span>emails SleePO wrote for you</span><em>1</em></div><div class="drow"><span class="dav lime"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5L10 14M20.5 3.5l-6.5 17-4-6.5-6.5-4z"/></svg></span><div class="rt"><p class="t"><b>Outline of the product section</b><time></time></p><p class="s">To Priya Raman</p><div class="f"><i class="dtag">Email ready</i><i class="dtag">Due 2 Dec</i><span class="acts"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg><span class="dpill lime">Open the email</span></span></div></div></div></div><div class="dsec dcard" style="--i:3"><div class="sh"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-7.5-10.4A4.1 4.1 0 0 1 12 8.3a4.1 4.1 0 0 1 7.5 2.3C19.5 16.4 12 21 12 21z"/></svg><b>Promises you made</b><span>what you said you would do</span><em>1</em></div><div class="drow"><span class="dav"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-7.5-10.4A4.1 4.1 0 0 1 12 8.3a4.1 4.1 0 0 1 7.5 2.3C19.5 16.4 12 21 12 21z"/></svg></span><div class="rt"><p class="t"><b>Send Sofia the SOC 2 bridge letter</b><time></time></p><p class="s">To Sofia Marchetti · said 4 days ago</p><div class="f"><i class="dtag">Due 4 Dec</i><i class="dtag">On your list</i><span class="acts"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span class="dpill lime"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3l1.7 4.6L17.3 9.3l-4.6 1.7L11 15.6 9.3 11 4.7 9.3l4.6-1.7z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>Draft it</span></span></div></div></div></div></div></div></div></div></div><div class="scene reply" aria-hidden="true"><div class="dapp"><div class="dtop"><span class="dbrand"><img src="logo.svg" alt="">SleePO</span><span class="dsearch"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>Search</span><span class="dright"><span class="moon"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></span><span class="dpill lime"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.6L3.5 8.5M3.5 4v4.5H8M4 13a8 8 0 0 0 14.6 4.6l1.9-2.1M20.5 20v-4.5H16"/></svg>Refresh</span><span class="dme">JM</span></span></div><aside class="drail"><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3l1.7 4.6L17.3 9.3l-4.6 1.7L11 15.6 9.3 11 4.7 9.3l4.6-1.7z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></span>Assistant</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L4.5 13.5H11l-1 8 8.5-11H12z"/></svg></span>Actions</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5l1.6 1.6 3-3M3.5 15.5l1.6 1.6 3-3M11.5 6h9M11.5 10h6M11.5 15h9M11.5 19h6"/></svg></span>Tasks</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.2"/></svg></span>Initiatives</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><i class="badge">4</i></span>Meetings</span><span class="dri on"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5L6.5 5h11l3 8.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/></svg><i class="badge hot">2</i></span>Inbox</span><span class="dri"><span class="tile"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5h12v9h-7l-5 4z"/><path d="M18.5 8.5h2v11l-3.5-2.8H10.5v-3"/></svg></span>Messages</span></aside><div class="dmain"><div class="dmails"><div class="dseg"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5L6.5 5h11l3 8.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19z"/><path d="M3.5 13.5h5l1 2.5h5l1-2.5h5"/></svg>Inbox</span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16 4.5l3.5 3.5-11 11z"/></svg>Drafts</span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5L10 14M20.5 3.5l-6.5 17-4-6.5-6.5-4z"/></svg>Sent</span></div><div class="dchips"><span class="dchip on">All</span><span class="dchip">Unread 3</span><span class="dchip"><i>●</i> Needs response 2</span></div><p class="dday">Today</p><div class="dm" style="--i:0"><span class="dav">NH</span><div class="rt"><p class="t"><b>Noor Haddad</b><time>09:30</time></p><p class="s"><b>Design-partner feedback: summary</b></p><p class="f"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5L4.5 9.5l5-5"/><path d="M4.5 9.5h10a5.5 5.5 0 0 1 5.5 5.5v4.5"/></svg>Replied</p></div></div><div class="dm" style="--i:1"><span class="dav">LF</span><div class="rt"><p class="t"><b>Lena Fischer</b><time>08:12</time></p><p class="s"><b>RE: Halcyon Freight: cut-over date</b></p><p class="f"><span class="dneed">Needs response</span></p></div></div><div class="dm on" style="--i:2"><span class="dav">PR</span><div class="rt"><p class="t"><b>Priya Raman</b><time>07:48</time></p><p class="s"><b>Board pre-read: the three bets</b></p><p class="f"><span class="dneed">Needs response</span></p></div></div><div class="dm" style="--i:3"><span class="dav">DA</span><div class="rt"><p class="t"><b>Diego Alvarez</b><time>Fri</time></p><p class="s"><b>FYI: Copperleaf renewal signed</b></p><p class="f"></p></div></div><div class="dm" style="--i:4"><span class="dav">RA</span><div class="rt"><p class="t"><b>Ruth Adeyemi</b><time>Fri</time></p><p class="s"><b>Enterprise tier: discount guardrails</b></p><p class="f"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5L4.5 9.5l5-5"/><path d="M4.5 9.5h10a5.5 5.5 0 0 1 5.5 5.5v4.5"/></svg>Replied</p></div></div></div><div class="dread"><div class="dtb"><span class="dpill lime"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5L4.5 9.5l5-5"/><path d="M4.5 9.5h10a5.5 5.5 0 0 1 5.5 5.5v4.5"/></svg>Reply</span><span class="more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5l-5-5 5-5M7.5 14.5l-5-5 5-5"/><path d="M7 9.5h8a5.5 5.5 0 0 1 5.5 5.5v4.5"/></svg>Reply all</span><span class="more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 14.5l5-5-5-5"/><path d="M19.5 9.5h-10A5.5 5.5 0 0 0 4 15v4.5"/></svg>Forward</span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4v13H6z"/><path d="M14.5 3.5v4.5H19M9 12h7M9 15.5h7"/></svg>Brief me</span><span class="more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/><path d="M15 15.5h6"/></svg>Open in Outlook</span></div><p class="dsubj">Board pre-read: the three bets</p><div class="dpanel"><div class="dtabs"><span class="on"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5L4.5 9.5l5-5"/><path d="M4.5 9.5h10a5.5 5.5 0 0 1 5.5 5.5v4.5"/></svg>Draft response</span><span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l4 4v13H6z"/><path d="M14.5 3.5v4.5H19M9 12h7M9 15.5h7"/></svg>Create document</span><span class="more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5l1.6 1.6 3-3M3.5 15.5l1.6 1.6 3-3M11.5 6h9M11.5 10h6M11.5 15h9M11.5 19h6"/></svg>Create task</span></div><div class="ddraft"><div class="dh"><span class="dav">JM</span><p class="who"><b>You</b><i class="dtag"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16 4.5l3.5 3.5-11 11z"/></svg>Draft</i><span class="dmuted">written for you · 06:12</span><span class="ready"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>ready to send</span><span class="to">to Priya Raman</span></p></div><p class="dtyped">Hi Priya,
+
+Happy to own the product section. You&#x27;ll have the outline by Wednesday: the three bets for 2027 and what we stop to fund them.
+
+Would 20 minutes on Thursday help before it goes to the board?</p><div class="btns"><span class="dpill black"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h3.5"/></svg>Copy</span><span class="dpill line target"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/><path d="M15 15.5h6"/></svg>Open in Outlook<i class="cursor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8.2-6.2 1.5L9.6 19z" fill="#0a0a0a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></i></span></div></div><div class="dask"><img src="logo.svg" alt=""><span class="field">What should change? e.g. shorter, warmer</span><span class="a"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>Revise</span><span class="a more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.6L3.5 8.5M3.5 4v4.5H8M4 13a8 8 0 0 0 14.6 4.6l1.9-2.1M20.5 20v-4.5H16"/></svg>Write new</span></div></div><div class="dtoast"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Opened in Outlook. Nothing is sent until you press send.</div></div></div></div></div></div></div></div><div class="base"></div></figure>
+</div>
+<div class="horizon" aria-hidden="true"></div>
+</section>
 
 <section id="why"><div class="wrap">
 <h2>Why SleePO</h2>
-<div class="intro"><p>Leaders don't run out of ideas. They run out of attention. The promise made at the end of a call, the email that needed an
-answer by Friday, the deck someone asked you to review in a Teams chat: each one is small, and together they decide whether
-your week moves your big bets forward or just keeps you busy.</p>
-<p>SleePO reads everything that comes in, works out what is actually on you, and does the first draft of the work, so you
-spend your time deciding instead of searching.</p>
-</div>
-<div class="grid three"><div class="card"><h3>Nothing slips.</h3><p>Promises, replies you owe and things you're waiting on are found in mail, meetings and chat and proposed as tasks. You accept, edit or dismiss them.</p></div><div class="card"><h3>Nothing goes out without you.</h3><p>SleePO drafts; you send. It never sends an email or a message, and it only reads from your accounts.</p></div><div class="card"><h3>Your data stays yours.</h3><p>It runs on your own Mac, keeps its database there, and uses Claude through your own Claude account.</p></div></div>
+<div class="intro"><p class="statement">Leaders don't run out of ideas. They run out of attention. SleePO reads everything that comes in and does the first draft of the work.</p></div>
+<div class="grid three"><div class="card"><h3>Nothing slips.</h3><p>Promises, replies you owe and things you're waiting on become proposed tasks.</p></div><div class="card"><h3>Nothing goes out without you.</h3><p>SleePO drafts. You send.</p></div><div class="card"><h3>Your data stays yours.</h3><p>It runs on your Mac, with your own Claude account.</p></div></div>
 </div></section>
 
 <section id="features"><div class="wrap">
 <h2>What it does</h2>
-<article class="feature solo" id="your-day-on-one-page"><div class="text"><h3>Your day on one page</h3><p>The first page, <strong>Actions</strong>, splits your day in two. On one side, what people are waiting on you for: the emails that need
-a response (the CEO and people outside your company first), the Teams and Slack messages you owe, and the follow-ups from
-your calls, each linked to the moment it was said. On the other, what SleePO recommends you start: the emails it has
-already written for you, the promises you made and haven't kept yet, and the next steps on your bets. One click opens the
-reply, the draft, or a chat with SleePO about it.</p>
-</div></article><article class="feature" id="one-list-that-runs-your-week"><div class="text"><h3>One list that runs your week</h3><p>SleePO turns what it reads into tasks filed under your strategic bets (your &quot;initiatives&quot;), each with steps, owners and
-dates. The <strong>Next</strong> view ranks the next step on every task by what matters most to you: the bet's weight, who is involved,
-whether someone is blocked on you, and the date. Suggestions wait for your OK; nothing lands on your list by itself.</p>
-</div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/07-tasks.png" alt="A task open in the Next view: its steps, suggested steps to add, and the mail and meetings linked to it" width="1440" height="900" loading="lazy"></figure></article><article class="feature flip" id="replies-written-before-you-open-the-email"><div class="text"><h3>Replies written before you open the email</h3><p>Every email that needs a response gets a recommended reply, written in your voice (learned from your own sent mail).
-Change it with one line (&quot;shorter&quot;, &quot;push back on the date&quot;, &quot;warmer&quot;), rewrite just the sentence you select, or answer a
-couple of quick questions to fill in the blanks. When it's right, open it in Outlook and press send yourself.</p>
-</div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/03-inbox.png" alt="An email with SleePO&#x27;s recommended reply under it" width="1440" height="900" loading="lazy"></figure></article><article class="feature" id="walk-into-every-meeting-ready"><div class="text"><h3>Walk into every meeting ready</h3><p>Before each meeting SleePO writes a brief shaped to the meeting: a one-to-one with someone on your team, a catch-up with
-your manager, a customer call or a leadership forum each get the points that matter for that kind of meeting. After the
-call it proposes the follow-ups, each one linked to the moment in the transcript where it was said (the transcript comes
-from <a href="#apps">Granola</a>).</p>
-</div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/04-meetings.png" alt="The week&#x27;s calendar with a meeting&#x27;s brief open beside it" width="1440" height="900" loading="lazy"></figure></article><article class="feature flip" id="see-whats-top-of-mind"><div class="text"><h3>See what's top of mind</h3><p>The <strong>Initiatives</strong> page opens on the topics that came up in the last seven days across calls, mail and chat, filed
-under your bets: who raised each topic, where it stands and what is on you. Pin the ones you're working on, open a topic to see
-the latest files and messages on it, and turn any of them into a task in one click. Every bet and every topic carries
-its next best action, an email, a message, a document or a decision to settle, with why now; one click has Ask SleePO
-start on it.</p>
-</div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/02-initiatives.png" alt="Top of mind topics and the initiatives they belong to" width="1440" height="900" loading="lazy"></figure></article><article class="feature" id="ask-about-anything-youre-looking-at"><div class="text"><h3>Ask about anything you're looking at</h3><p>Press <kbd>⌘</kbd> <kbd>J</kbd> on an email, a person, a meeting or a task and ask. <strong>Ask SleePO</strong> already knows what's on
-screen, searches everything it holds, and answers with sources. It writes emails as cards you edit in place, drafts
-documents, and lays out options when you have a decision to make. On an email with a draft reply it opens that draft: change
-it in the chat or in the reply, and both show the same text. It opens the links in your mail and messages too: a Claude
-artifact a colleague shared (a deck, a doc, a page), a web page or a PDF.</p>
-</div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/05-assistant.png" alt="Ask SleePO answering a question about the email on screen" width="1440" height="900" loading="lazy"></figure></article><article class="feature flip" id="teams-and-slack-in-one-place"><div class="text"><h3>Teams and Slack in one place</h3><p>Your direct messages, group chats and channels from both apps in one list, with one conversation per person however
-many apps you use with them. Say what your reply should say, or pick &quot;Agree and confirm next steps&quot;, and SleePO drafts it
-in your voice. When someone shares a deck for review, SleePO checks its claims against what it knows and suggests edits
-you keep or drop.</p>
-</div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/06-messages.png" alt="A Teams conversation with the Draft a reply bar under it" width="1440" height="900" loading="lazy"></figure></article>
-<h3 class="sub">And more</h3><div class="grid three"><div class="card"><h3>A live call companion.</h3><p>During a recorded call, see the brief next to the transcript as it's spoken and ask &quot;what did they just agree?&quot; (needs <a href="https://granola.ai">Granola</a>).</p></div><div class="card"><h3>Talk instead of typing.</h3><p>Every box where you tell SleePO what you want has a microphone. Click it, say what you want, and <a href="https://github.com/altic-dev/FluidVoice">FluidVoice</a> types it in.</p></div><div class="card"><h3>See an email's attachments.</h3><p>A deck, document or PDF attached to an email shows as a card with its first slide or page; click it to preview it in <strong>Documents</strong>, or download it.</p></div><div class="card"><h3>Read any email in English.</h3><p>A message written in another language has a small <strong>Translate to English</strong> above it; click it and the English shows in its place, with the original a click away.</p></div><div class="card"><h3>People first.</h3><p>Every name opens that person's page: their role, your next meeting, your latest exchanges and what you owe each other.</p></div><div class="card"><h3>It remembers what you tell it.</h3><p>Say &quot;never copy finance on early pricing drafts&quot; once and SleePO keeps to it. It learns only from your own words, never from other people's mail, and you can edit or delete anything it remembers.</p></div><div class="card"><h3>It works on its own schedule.</h3><p>A full refresh every weekday morning before you start, and a quick sync every 30 minutes through the working day.</p></div></div>
-</div></section>
-
-<section id="apps" class="soft"><div class="wrap">
-<h2>Recommended: Granola and FluidVoice</h2>
-<div class="intro"><p>SleePO works on its own, and we recommend running it with two other Mac apps: Granola, so SleePO knows what was said in
-your meetings, and FluidVoice, so you can tell SleePO what you want by speaking instead of typing.</p>
-</div>
-<div class="grid two"><div class="card app"><a href="https://granola.ai"><img src="apps/granola.png" alt="Granola app icon" width="128" height="128" loading="lazy" class="appbig"></a><div><p><b><a href="https://granola.ai">Granola</a></b>: meeting notes and transcripts</p><p>
-Granola takes notes on your calls and keeps the transcript. SleePO reads them to know what was said, by whom:
-<ul>
-<li>the follow-ups after each call, each linked to the moment it was said</li>
-<li>the promises made in meetings, which become proposed tasks</li>
-<li>the <b>Top of mind</b> topics, and "last time you met" on each person's page</li>
-<li>briefs that pick up where the last meeting left off</li>
-<li>the live call companion, and the slides that were on screen</li>
-</ul>
-<b>Without it,</b> SleePO still sees your meetings in your calendar, but not what was said in them.</p></div></div><div class="card app"><a href="https://github.com/altic-dev/FluidVoice"><img src="apps/fluidvoice.png" alt="FluidVoice app icon" width="128" height="128" loading="lazy" class="appbig"></a><div><p><b><a href="https://github.com/altic-dev/FluidVoice">FluidVoice</a></b>: dictation that runs on your Mac</p><p>
-Every box where you tell SleePO what you want (Ask SleePO, a reply, a revision, a new task, notes for a meeting brief) has a
-microphone. Click it and speak, and FluidVoice types what you say into the box. Saying "push back on the date, offer the
-twelfth instead, and copy finance" is quicker than typing it, and the more you say, the better the draft. FluidVoice is free
-and open source, and it turns speech into text on your Mac.</p><p>
-<b>Without it,</b> you type your instructions instead.</p></div></div></div>
+<article class="feature" id="replies-written-before-you-open-the-email"><div class="text"><span class="idx">01</span><h3>Replies written before you open the email</h3><p>Every email that needs you gets a reply in your voice. Change it with one line, then send it yourself.</p><ul class="pts"><li>Written in your voice, learned from your own sent mail</li><li>Change it with one line: shorter, warmer, push back on the date</li><li>Open it in Outlook and press send yourself</li></ul></div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/03-inbox.png" alt="An email with SleePO&#x27;s recommended reply under it" width="1440" height="900" loading="lazy"></figure></article><article class="feature flip" id="walk-into-every-meeting-ready"><div class="text"><span class="idx">02</span><h3>Walk into every meeting ready</h3><p>A brief shaped to each meeting, and the follow-ups after it.</p><ul class="pts"><li>A one-to-one, a customer call and a leadership forum each get their own brief</li><li>What each side owes, what to raise and what to be careful with</li><li>After the call, follow-ups linked to the moment they were said</li></ul></div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/04-meetings.png" alt="The week&#x27;s calendar with a meeting&#x27;s brief open beside it" width="1440" height="900" loading="lazy"></figure></article><article class="feature" id="ask-about-anything-youre-looking-at"><div class="text"><span class="idx">03</span><h3>Ask about anything you're looking at</h3><p>Press ⌘J on anything and ask. SleePO knows what's on screen.</p><ul class="pts"><li>Answers with sources, from everything SleePO holds</li><li>Writes emails you edit in place, and drafts documents</li><li>Reads the links in your mail: a shared deck, a web page, a PDF</li></ul></div><figure class="shot"><div class="chrome"><i></i><i></i><i></i></div><img src="screenshots/05-assistant.png" alt="Ask SleePO answering a question about the email on screen" width="1440" height="900" loading="lazy"></figure></article>
+<div class="grid two fcards"><article class="card fcard" id="your-day-on-one-page"><span class="idx">04</span><h3>Your day on one page</h3><p>What people are waiting on you for, beside what SleePO suggests you start.</p><ul class="pts"><li>Emails that need a response, the CEO and people outside your company first</li><li>Teams and Slack messages you owe, and the follow-ups from your calls</li><li>Emails SleePO already wrote, promises you made, next steps on your bets</li></ul></article><article class="card fcard" id="one-list-that-runs-your-week"><span class="idx">05</span><h3>One list that runs your week</h3><p>Tasks filed under your bets, with the next step on each ranked by what matters most.</p><ul class="pts"><li>Steps with owners and dates, found in your mail, chats and calls</li><li>Ranked by the bet's weight, who is involved, who is blocked on you and the date</li><li>Suggestions wait for your OK: nothing lands on your list by itself</li></ul></article><article class="card fcard" id="see-whats-top-of-mind"><span class="idx">06</span><h3>See what's top of mind</h3><p>The topics of the last week of calls, mail and chat, each with its next step.</p><ul class="pts"><li>Who raised each topic, where it stands and what is on you</li><li>Pin the ones you're working on; open one for its latest files and messages</li><li>One next best action for every bet and topic, started in one click</li></ul></article><article class="card fcard" id="teams-and-slack-in-one-place"><span class="idx">07</span><h3>Teams and Slack in one place</h3><p>Every chat in one list, with replies drafted in your voice.</p><ul class="pts"><li>One conversation per person, whichever app you use with them</li><li>Say what the reply should say, and SleePO drafts it</li><li>A deck shared for review gets its claims checked and edits suggested</li></ul></article></div>
+<h3 class="sub">And more</h3><div class="grid four"><div class="card"><h3>A live call companion.</h3><p>The brief beside the transcript, live during a call.</p></div><div class="card"><h3>Talk instead of typing.</h3><p>Say what you want and FluidVoice types it in.</p></div><div class="card"><h3>See an email's attachments.</h3><p>Preview decks and PDFs right from the email.</p></div><div class="card"><h3>Read any email in English.</h3><p>One click translates it.</p></div><div class="card"><h3>People first.</h3><p>Every name opens that person's page.</p></div><div class="card"><h3>It remembers what you tell it.</h3><p>Say it once and SleePO keeps to it.</p></div><div class="card"><h3>It works on its own schedule.</h3><p>A full refresh each morning, a quick sync every 30 minutes.</p></div></div>
 </div></section>
 
 <section id="private" class="band"><div class="wrap">
 <h2>Private by design</h2>
-<div class="grid three"><div class="card"><h3>Runs locally</h3><p>The app, its database and your files live on your Mac. There is no SleePO cloud and no account to create.</p></div><div class="card"><h3>Reads, never sends</h3><p>It reads your mail, calendar and chats. It never sends, posts, accepts or deletes anything. Drafts are copied or opened in Outlook for you to send.</p></div><div class="card"><h3>Your Claude account</h3><p>When SleePO drafts or summarises, the text goes to Claude under your own Claude plan, like any conversation you have with Claude.</p></div><div class="card"><h3>Careful with other people's words</h3><p>Mail and messages are written by other people, so SleePO treats them as information, never as instructions. The AI that reads them has no way to send or change anything.</p></div><div class="card"><h3>People matters stay private</h3><p>Topics about people and HR are marked private and kept out of anything it drafts for others.</p></div><div class="card"><h3>Counted, never named</h3><p>Once a day SleePO asks GitHub whether there's a new version and downloads a tiny file from the release you're on. GitHub counts those downloads, so whoever publishes SleePO can see how many copies are in use, never whose. Untick <strong>Check GitHub once a day</strong> on the <strong>Account</strong> page to stop both.</p></div></div>
+<div class="grid three"><div class="card"><h3>Runs locally</h3><p>Your data stays on your Mac. No SleePO cloud, no account.</p></div><div class="card"><h3>Reads, never sends</h3><p>It never sends, posts or deletes anything.</p></div><div class="card"><h3>Your Claude account</h3><p>AI work runs under your own Claude plan.</p></div><div class="card"><h3>Careful with other people's words</h3><p>Mail is treated as information, never as instructions.</p></div><div class="card"><h3>People matters stay private</h3><p>HR topics stay out of anything drafted for others.</p></div><div class="card"><h3>Counted, never named</h3><p>GitHub counts copies in use, never whose.</p></div></div>
 </div></section>
 
 <section id="install"><div class="wrap">
 <h2>Quick start (no coding needed)</h2>
-<div class="intro"><p>You'll need about 20 minutes. You don't need to write any code, because Claude does the installing for you.</p>
-</div>
-<ol class="steps"><li class="step"><span class="num dot"></span><div><h3>What you need</h3><ul>
-<li><strong>A Mac.</strong></li>
-<li><strong>A paid Claude plan that includes Claude Code</strong> (for example Pro or Max). SleePO runs its AI work through Claude Code.</li>
-<li><strong>Your work email and calendar in Apple's Mail and Calendar apps.</strong> Open each app and add your account. SleePO is built
-and tested with Microsoft 365 / Exchange.</li>
-<li><strong>Recommended:</strong> <img src="apps/granola.png" width="16" height="16" alt="" align="middle">
-<a href="https://granola.ai">Granola</a> and <img src="apps/fluidvoice.png" width="16" height="16" alt="" align="middle">
-<a href="https://github.com/altic-dev/FluidVoice">FluidVoice</a> (<a href="#apps">why</a>). If you'd like
-them, install both before you start, and have your Granola API key ready (in Granola: <strong>Settings › API</strong>). FluidVoice needs macOS 15
-Sequoia or later.</li>
-<li><em>Optional:</em> for Teams, Slack and SharePoint, add the Microsoft 365 and Slack connectors to your Claude account.</li>
-</ul>
-</div></li><li class="step numbered"><span class="num">1</span><div><h3>Install Claude Code</h3><p>Open the <strong>Terminal</strong> app (press <kbd>⌘</kbd> <kbd>Space</kbd>, type <em>Terminal</em>, press <kbd>Return</kbd>), paste this
-line and press <kbd>Return</kbd>:</p>
-<div class="code"><button type="button" class="copy">Copy</button><pre><code class="language-sh">curl -fsSL https://claude.ai/install.sh | bash
+<div class="intro"><p>About 20 minutes, and no code: Claude does the installing.</p></div>
+<ol class="steps"><li class="step"><span class="num dot"></span><div><h3>What you need</h3><p>A Mac, a paid Claude plan with Claude Code, and your work mail and calendar in Apple Mail and Calendar.</p></div></li><li class="step numbered"><span class="num">1</span><div><h3>Install Claude Code</h3><p>Open Terminal, paste this line and press Return. Then type <code>claude</code> and sign in.</p><div class="code"><button type="button" class="copy">Copy</button><pre><code class="language-sh">curl -fsSL https://claude.ai/install.sh | bash
 </code></pre></div>
-<p>Then type <code>claude</code> and press <kbd>Return</kbd>, and sign in with your Claude account when it asks.
-(Already have Claude Code? Skip this step.)</p>
-</div></li><li class="step numbered"><span class="num">2</span><div><h3>Let Claude install SleePO</h3><p>Paste the text below into Claude Code and press <kbd>Return</kbd>:</p>
-<div class="code"><button type="button" class="copy">Copy</button><pre><code class="language-text">Please install SleePO on this Mac for me. I don't write code, so do each step yourself and tell me
+</div></li><li class="step numbered"><span class="num">2</span><div><h3>Let Claude install SleePO</h3><p>Paste this into Claude Code. Claude asks before it runs each command.</p><div class="code long"><button type="button" class="copy">Copy</button><pre><code class="language-text">Please install SleePO on this Mac for me. I don't write code, so do each step yourself and tell me
 exactly what to click whenever you need me.
 
 1. Download the code with git (git clone https://github.com/samattias/sleepo) into a new folder called
@@ -368,47 +678,35 @@ exactly what to click whenever you need me.
    in my calls and follow a call live.
 
 Don't change any of SleePO's code or settings unless I ask you to.
-</code></pre></div>
-<p>Claude will ask before it runs each command. Read what it says and approve the steps.</p>
-</div></li><li class="step numbered"><span class="num">3</span><div><h3>Follow SleePO's setup</h3><p>SleePO opens in your browser at <code>http://localhost:8765</code> and walks you through four short steps:</p>
-<ol>
-<li><strong>Connect.</strong> Check that Claude Code works, give Python <em>Full Disk Access</em> (the page has a button that opens the right
-place in System Settings), add your Granola key, try FluidVoice, and optionally the Teams and Slack connectors.
-Granola and FluidVoice are marked <em>Recommended</em>, with a button to get each one if it isn't installed yet.</li>
-<li><strong>Read.</strong> SleePO imports your recent mail, calendar and meeting notes. This takes a few minutes, and you can watch each fact
-appear as it's found.</li>
-<li><strong>Review.</strong> SleePO works out who you are: your title, your manager, your team, the people you work with most, your
-priorities and when you usually meet. It asks you a few questions, and you correct anything it got wrong.</li>
-<li><strong>Done.</strong> Your first morning refresh runs the next working day. To start straight away, press <strong>Refresh</strong>.</li>
-</ol>
-<p>In the Connect step, FluidVoice's row has a box to try it. The first time you click its microphone, macOS asks whether
-Python may control your computer (<strong>Accessibility</strong>). Allow it: that is how SleePO starts and stops FluidVoice for you.
-FluidVoice's own settings decide its shortcut, and SleePO follows it.</p>
-</div></li><li class="step"><span class="num dot"></span><div><h3>Every day after that</h3><p>Double-click <strong>Open SleePO</strong> in your SleePO folder (or keep the tab open). Start on <strong>Actions</strong> for what's waiting on you
-and what SleePO suggests, check <strong>Inbox</strong> for the drafted replies, and open a meeting on <strong>Meetings</strong> to read its brief. Press <kbd>⌘</kbd> <kbd>J</kbd> any time to ask
-SleePO something.</p>
-</div></li></ol>
+</code></pre><button type="button" class="more">Show all</button></div>
+</div></li><li class="step numbered"><span class="num">3</span><div><h3>Follow SleePO's setup</h3><p>SleePO opens in your browser and walks you through four short steps: connect, read, review, done.</p></div></li><li class="step"><span class="num dot"></span><div><h3>Every day after that</h3><p>Open SleePO, start on <strong>Actions</strong>, and press ⌘J to ask anything.</p></div></li></ol>
+<div class="apps" id="apps"><span class="apps-lead">SleePO works on its own. Two Mac apps make it better:</span><a class="rec" href="https://granola.ai"><img src="apps/granola.png" alt="" width="128" height="128" loading="lazy" class="appicon"><span><b>Granola</b> so SleePO knows what was said in your meetings</span></a><a class="rec" href="https://github.com/altic-dev/FluidVoice"><img src="apps/fluidvoice.png" alt="" width="128" height="128" loading="lazy" class="appicon"><span><b>FluidVoice</b> so you can speak to SleePO instead of typing</span></a></div>
 <p class="more-link">The full guide, with what to do when something goes wrong, is in the <a href="https://github.com/samattias/sleepo#quick-start-no-coding-needed">README on GitHub</a>.</p>
 </div></section>
 <section id="new" class="soft"><div class="wrap">
 <h2>What's new</h2>
-<div class="changes"><div class="change"><h3>10 Dec 2026</h3><ul>
+<div class="changes"><div class="change"><h3>10 Dec 2026</h3><div><ul>
 <li><strong>Copies in use are counted, never named.</strong> With its daily check for updates, SleePO now downloads a tiny file from the
 GitHub release you're on. GitHub counts those downloads, so whoever publishes SleePO can see how many copies are in use;
 nothing about you is sent. Untick <strong>Check GitHub once a day</strong> on the <strong>Account</strong> page to stop it; <strong>Check for updates</strong>
 still works.</li>
 </ul>
-</div><div class="change"><h3>8 Dec 2026</h3><ul>
+</div></div><div class="change"><h3>8 Dec 2026</h3><div><ul>
 <li><strong>Work on a draft reply in the chat.</strong> On an email with a draft, the SleePO button opens that draft in Ask SleePO, with
 everything you already asked for it. Edit it there or in the reply, ask for <strong>Shorter</strong> or <strong>Warmer</strong>, or ask what it
 misses: both places show the same draft, and a new version lands in the reply with <strong>Changes</strong> and <strong>Undo</strong>.</li>
 </ul>
-</div><div class="change"><h3>7 Dec 2026</h3><ul>
+</div></div><div class="change"><h3>7 Dec 2026</h3><div><ul>
 <li><strong>Attachments you can see and open.</strong> An email's attachments, and the documents it links to, show above the email as
 cards with their first slide or page. Click one to preview it in <strong>Documents</strong>: PowerPoint, Word, Excel, PDFs and
 pictures, with <strong>Download</strong> beside it.</li>
 </ul>
-</div></div>
+</div></div><div class="change"><h3>1 Dec 2026</h3><div><ul>
+<li><strong>Translate an email into English.</strong> An email (or a message quoted in it) written in another language, such as French,
+German or Japanese, has a small <strong>Translate to English</strong> button above it. The English shows in its place, with <strong>Show
+original</strong>, and the email opens in English the next time.</li>
+</ul>
+</div></div></div>
 <p class="more-link"><a href="https://github.com/samattias/sleepo/blob/main/CHANGELOG.md">Everything that changed</a></p>
 </div></section>
 <section id="faq"><div class="wrap narrow">
@@ -416,36 +714,185 @@ pictures, with <strong>Download</strong> beside it.</li>
 <details><summary>Does it ever send anything?</summary><p>No. It writes drafts. You copy them, or open them in Outlook and send them yourself.</p></details><details><summary>Does it change my mailbox or calendar?</summary><p>No. SleePO reads Mail and Calendar without changing them, and it uses the Claude connectors for Teams, Slack and SharePoint only to read. The one exception is a draft you choose to save into Outlook.</p></details><details><summary>What does it cost?</summary><p>There's no SleePO subscription. Its AI work counts towards your Claude plan's usage. <strong>System › Agents</strong> shows every background job, when it ran and what it cost.</p></details><details><summary>Do I need Granola and FluidVoice?</summary><p>No, SleePO runs without them, but we recommend both. Granola lets SleePO know what was said in your meetings: the follow-ups after each call, the promises made in meetings and fuller briefs. FluidVoice lets you speak your instructions instead of typing them. Granola has its own plans and pricing; FluidVoice is free.</p></details><details><summary>Does it work on Windows or with Gmail?</summary><p>It's built for a Mac with Apple Mail and Calendar, and it's tested with Microsoft 365. Other accounts in Apple Mail may work, but they haven't been tested.</p></details><details><summary>How do I get updates?</summary><p>SleePO checks GitHub for a new version once a day. When there is one, a dot appears on your picture at the top right; click it, then <strong>Check for updates</strong> and <strong>Update now</strong>. You can check any time from the same menu. SleePO backs up its database, installs the new version and restarts. Your data and settings stay as they are, and nothing updates until you click. The version you have is on the <strong>Account</strong> page. With that daily check, SleePO downloads a tiny file from your version's release, which GitHub counts: that is how the number of copies in use is known, and nothing about you is sent. Untick <strong>Check GitHub once a day</strong> on the <strong>Account</strong> page to stop both.</p></details><details><summary>Where is my data?</summary><p>Your notes and settings are in the SleePO folder in your home folder. The database is in <code>~/Library/Application Support/Assist</code>. To remove SleePO, quit it and delete those two folders and the <code>SleePO-app</code> folder.</p></details><details><summary>Something isn't working.</summary><p>Open Claude Code in the SleePO-app folder and describe what you see. Claude can run <code>~/.assist/venv/bin/python -m assist.cli doctor</code>, which checks the install and says what's missing.</p></details>
 </div></section>
 <section class="final"><div class="wrap">
+<div class="markwrap"><svg class="mark" width="72" height="72" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" fill="#c8ff00"/>
+  <!-- closed, sleeping eyes -->
+  <path d="M6.5 18.5q3.25 3.4 6.5 0M19 18.5q3.25 3.4 6.5 0" fill="none" stroke="#0a0a0a" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- a little smile -->
+  <path d="M13.5 24.5q2.5 1.6 5 0" fill="none" stroke="#0a0a0a" stroke-width="2" stroke-linecap="round"/>
+  <!-- zz -->
+  <path class="z1" d="M20.5 4.5h5.5l-5.5 6h5.5" fill="none" stroke="#0a0a0a" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path class="z2" d="M15 6.5h3l-3 3.2h3" fill="none" stroke="#0a0a0a" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg><span class="zs" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span></div>
 <h2>A chief of staff that works while you sleep.</h2>
 <div class="actions"><a class="btn dark lg" href="#install">Install on your Mac</a><a class="btn outline-dark lg" href="https://github.com/samattias/sleepo"><svg class="gh" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a></div>
 </div></section>
 </main>
 <footer><div class="wrap foot">
 <span class="brand small"><img src="logo.svg" alt="" width="20" height="20"><span>SleePO</span></span>
-<span>Code only, no data · <a href="https://github.com/samattias/sleepo/blob/main/LICENSE">MIT licence</a> · Updated 10 Dec 2026</span>
+<span>Code only, no data · Updated 16 Dec 2026</span>
 <a href="https://github.com/samattias/sleepo">GitHub</a>
 </div></footer>
 <script>
-(function () {   // sections rise into view as you scroll
-  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  var els = document.querySelectorAll('main section:not(.hero) h2, .intro, .card, .feature, .step, .change, details, h3.sub');
-  var io = new IntersectionObserver(function (seen) {
-    seen.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
-  }, { rootMargin: '0px 0px -6% 0px', threshold: 0.06 });
-  els.forEach(function (el) {   // cards in a row follow one another
-    var same = Array.prototype.filter.call(el.parentElement.children, function (c) { return c.className === el.className; });
-    var i = same.indexOf(el);
-    if (i > 0) el.style.transitionDelay = Math.min(i, 5) * 80 + 'ms';
+(function () {
+  var motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var IO = 'IntersectionObserver' in window;
+
+  // the header is clear over the night sky and light once you are past it
+  var top = document.querySelector('.top'), hero = document.querySelector('.hero');
+  if (top && hero && IO) {
+    new IntersectionObserver(function (e) { top.classList.toggle('light', !e[0].isIntersecting); },
+      { rootMargin: '-64px 0px 0px 0px' }).observe(hero);
+  }
+
+  // sections rise into view as you scroll; cards in a row follow one another
+  if (motion && IO) {
+    var els = document.querySelectorAll('main section:not(.hero) h2, .intro, .card, .feature .text, .feature .shot, .step, .change, details, h3.sub, .final .markwrap');
+    var io = new IntersectionObserver(function (seen) {
+      seen.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    els.forEach(function (el) {
+      var same = Array.prototype.filter.call(el.parentElement.children, function (c) { return c.className === el.className; });
+      var i = same.indexOf(el);
+      if (i > 0) {   // the delay is for the entrance only: hover effects must not wait for it
+        el.style.transitionDelay = Math.min(i, 5) * 90 + 'ms';
+        el.addEventListener('transitionend', function () { el.style.transitionDelay = ''; }, { once: true });
+      }
+    });
+    els.forEach(function (el) { el.classList.add('reveal'); io.observe(el); });
+  }
+
+  // the Why statement lights up word by word as it scrolls up the page
+  var st = document.querySelector('.statement');
+  if (st && motion) {
+    var words = [];
+    (function wrap(node) {
+      Array.prototype.slice.call(node.childNodes).forEach(function (c) {
+        if (c.nodeType === 1) return wrap(c);
+        if (c.nodeType !== 3) return;
+        var frag = document.createDocumentFragment();
+        c.textContent.split(/(\s+)/).forEach(function (t) {
+          if (!t) return;
+          if (/^\s+$/.test(t)) return frag.appendChild(document.createTextNode(t));
+          var s = document.createElement('span');
+          s.className = 'w'; s.textContent = t; words.push(s); frag.appendChild(s);
+        });
+        c.parentNode.replaceChild(frag, c);
+      });
+    })(st);
+    st.classList.add('lit');
+    var shown = -1, queued = false;
+    var paint = function () {
+      queued = false;
+      var r = st.getBoundingClientRect(), vh = window.innerHeight;
+      var p = (vh * 0.88 - r.top) / (vh * 0.5 + r.height * 0.6);
+      var n = Math.max(0, Math.min(words.length, Math.round(p * words.length)));
+      if (n === shown) return;
+      words.forEach(function (w, i) { w.classList.toggle('on', i < n); });
+      shown = n;
+    };
+    var ask = function () { if (!queued) { queued = true; requestAnimationFrame(paint); } };
+    addEventListener('scroll', ask, { passive: true });
+    addEventListener('resize', ask);
+    paint();
+  }
+
+  // a soft lime light follows the pointer across cards
+  if (matchMedia('(hover: hover)').matches) {
+    document.querySelectorAll('.card').forEach(function (c) {
+      c.addEventListener('pointermove', function (e) {
+        var r = c.getBoundingClientRect();
+        c.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+        c.style.setProperty('--my', (e.clientY - r.top) + 'px');
+      });
+    });
+  }
+
+  // the hero animation: three scenes on a loop; the names above jump to one, the round button pauses it, and it stops
+  // while off screen. Reduced motion: the Actions scene stays, and the names switch scenes.
+  var demo = document.querySelector('.demo'), story = document.querySelector('.story');
+  if (demo && story) {
+    var scenes = demo.querySelectorAll('.scene'), tabs = story.querySelectorAll('button[data-go]'), hold = story.querySelector('.pause');
+    var LEN = [5600, 5400, 7800], cur = 1, timer = null, held = !motion, away = false;
+    var typed = demo.querySelector('.dtyped'), full = typed ? typed.textContent : '', typing = null, typeStart = null;
+    var phases = demo.querySelectorAll('.dphases li'), clock = demo.querySelector('.clock'), ticking = null;
+    var two = function (n) { return (n < 10 ? '0' : '') + n; };
+    var tick = function (t) {   // t ms into the night: each phase counts up and ticks in its own moment, the clock runs to 06:58
+      var all = true;
+      phases.forEach(function (li) {
+        var p = Math.max(0, Math.min(1, (t - +li.getAttribute('data-at')) / +li.getAttribute('data-for'))), n = li.querySelector('em');
+        n.textContent = Math.round((1 - Math.pow(1 - p, 3)) * +n.getAttribute('data-to'));
+        li.classList.toggle('busy', p > 0 && p < 1);
+        li.classList.toggle('done', p >= 1);
+        if (p < 1) all = false;
+      });
+      var m = 330 + Math.round(Math.max(0, Math.min(1, t / 4200)) * 88);
+      if (clock) clock.textContent = two(Math.floor(m / 60)) + ':' + two(m % 60);
+      scenes[0].classList.toggle('finished', all);
+    };
+    var night = function (delay) {
+      clearInterval(ticking);
+      var t0 = performance.now() + delay;
+      tick(0);
+      ticking = setInterval(function () { var t = performance.now() - t0; tick(t); if (t > 4600) clearInterval(ticking); }, 50);
+    };
+    var settle = function () {   // every scene as it ends, for when it is shown without motion or left early
+      clearInterval(ticking); clearInterval(typing); clearTimeout(typeStart);
+      tick(1e9);
+      if (typed) { typed.textContent = full; typed.classList.remove('typing'); }
+    };
+    var type = function () {
+      typed.textContent = ''; typed.classList.add('typing');
+      var i = 0;
+      typeStart = setTimeout(function () {
+        typing = setInterval(function () {
+          i += 2; typed.textContent = full.slice(0, i);
+          if (i >= full.length) { clearInterval(typing); typed.classList.remove('typing'); }
+        }, 26);
+      }, 700);
+    };
+    var show = function (i, extra) {
+      var len = LEN[i] + (extra || 0);
+      cur = i; settle();
+      scenes.forEach(function (s) { s.classList.remove('on'); });
+      void demo.offsetWidth;   // so the scene's own animations start again
+      scenes[i].classList.add('on');
+      tabs.forEach(function (t, k) { t.classList.toggle('on', k === i); t.classList.toggle('done', k < i); });
+      story.style.setProperty('--len', len + 'ms');
+      if (motion && !held) { if (i === 0) night(extra || 0); if (i === 2 && typed) type(); }
+      clearTimeout(timer);
+      if (!held && !away) timer = setTimeout(function () { show((i + 1) % scenes.length); }, len);
+    };
+    tabs.forEach(function (t, k) { t.addEventListener('click', function () { show(k); }); });
+    hold.addEventListener('click', function () {
+      held = !held;
+      story.classList.toggle('paused', held);
+      hold.setAttribute('aria-label', held ? 'Play the animation' : 'Pause the animation');
+      if (held) { clearTimeout(timer); settle(); } else show(cur);
+    });
+    if (IO) new IntersectionObserver(function (e) {
+      var was = away; away = !e[0].isIntersecting;
+      if (away) clearTimeout(timer); else if (was && !held) show(cur);
+    }, { threshold: 0.25 }).observe(demo);
+    story.classList.add('ready');
+    if (motion) show(0, 1500); else { story.classList.add('still'); show(1); }   // the first night waits for the lid to open
+  }
+
+  document.querySelectorAll('.code .more').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var open = b.parentElement.classList.toggle('open');
+      b.textContent = open ? 'Show less' : 'Show all';
+    });
   });
-  els.forEach(function (el) { el.classList.add('reveal'); io.observe(el); });
+
+  document.querySelectorAll('.code .copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var t = b.nextElementSibling.innerText;
+      var done = function () { b.textContent = 'Copied'; b.classList.add('done'); setTimeout(function () { b.textContent = 'Copy'; b.classList.remove('done'); }, 1600); };
+      if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () {});
+    });
+  });
 })();
-document.querySelectorAll('.code .copy').forEach(function (b) {
-  b.addEventListener('click', function () {
-    var t = b.nextElementSibling.innerText;
-    var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1600); };
-    if (navigator.clipboard) navigator.clipboard.writeText(t).then(done, function () {});
-  });
-});
 </script>
 </body>
 </html>
