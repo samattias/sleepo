@@ -2,7 +2,8 @@
 // and its steps done properly. A reply shows the email and drafts from the whole thread (assist/replies.py, the Inbox's
 // writer); a deliverable is built by Claude Cowork from a context pack SleePO gathers (assist/action_context.py: the request in
 // full, meetings, documents, people) with the existing draft attached. Nothing is sent from here.
-import { useState } from 'react'
+import { copyEmail } from '../lib/outlook'
+import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, FileSpreadsheet, FileText, Mail, MessageSquare, MessageSquareQuote, Paperclip, Presentation, RefreshCw, Sparkles } from 'lucide-react'
@@ -15,6 +16,7 @@ import { FillEditor, countFills } from '@/components/FillEditor'
 import { ClaudeMark } from '@/components/ClaudeMark'
 import type { Action } from '@/components/Actions'
 import { DictateButton } from './Dictate'
+import { HeldVersion } from './ReviseBar'
 import { TZ, LOCALE } from '@/lib/time'
 import { mentionsMe } from '@/lib/profile'
 
@@ -38,7 +40,7 @@ export function SourceList({ sources }: { sources: ActionSource[] }) {
   return (
     <div className="mb-3">
       {lead.length > 0 && <>
-        <div className="mb-1.5 text-[11.5px] font-semibold text-ink2">{main.length ? 'What this answers' : 'What this is about'}</div>
+        <div className="mb-1.5 text-[12px] font-semibold text-ink2">{main.length ? 'What this answers' : 'What this is about'}</div>
         <div className="flex flex-col gap-2">{lead.map((s) => <Source key={s.ref} s={s} open />)}</div>
       </>}
       {rest.length > 0 && <div className="mt-2">
@@ -147,7 +149,7 @@ function ItemSource({ s, open }: { s: Src<'item'>; open?: boolean }) {
   return (
     <div className="border border-line bg-bg px-3 py-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="text-[11px] font-semibold text-ink2">{ITEM_KIND[s.item_kind] ?? s.item_kind}</span>
+        <span className="text-[12px] font-semibold text-ink2">{ITEM_KIND[s.item_kind] ?? s.item_kind}</span>
         <span className="text-[13.5px] font-medium leading-snug">{s.title}</span>
       </div>
       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-ink2">
@@ -195,15 +197,20 @@ export function ReplyStep({ a, email, step, targetId, onUsed }: { a: Action; ema
   const [err, setErr] = useState('')
   const [copied, setCopied] = useState(false)
   const fills = countFills(text)
+  const textRef = useRef(text)
+  textRef.current = text
+  const [held, setHeld] = useState<{ body: string; notes: string } | null>(null)   // a draft that ended after Sam changed the text: his stays
+  const take = (j: { body: string; notes: string }) => { setText(j.body); setOrigin(j.body); setNotes(j.notes); setFull(true); setHeld(null) }
 
   const redraft = async () => {
     if (busy) return
-    setBusy(true); setErr(''); setCopied(false)
+    setBusy(true); setErr(''); setCopied(false); setHeld(null)
+    const before = text
     try {
       const { job } = await api.replyGenerate(email.item_id, ask, mode, [], length)
       for (let i = 0; i < 150; i++) {
         const j = await api.replyJob(job)
-        if (!j.running) { if (!j.ok) throw new Error(j.error || 'No draft came back'); setText(j.body); setOrigin(j.body); setNotes(j.notes); setFull(true); break }
+        if (!j.running) { if (!j.ok) throw new Error(j.error || 'No draft came back'); if (textRef.current !== before && textRef.current.trim()) setHeld(j); else take(j); break }
         await new Promise((r) => setTimeout(r, 2000))
       }
     } catch (e) { setErr(String(e instanceof Error ? e.message : e)) }
@@ -211,7 +218,7 @@ export function ReplyStep({ a, email, step, targetId, onUsed }: { a: Action; ema
   }
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      await copyEmail(text)
       setCopied(true)
       onUsed?.('reply copied')
       api.feedback({ target_type: full ? 'reply' : 'action', target_id: full ? String(email.item_id) : targetId, copied: true, edit_ratio: editRatio(origin, text) })
@@ -220,7 +227,7 @@ export function ReplyStep({ a, email, step, targetId, onUsed }: { a: Action; ema
   const to = mode === 'reply' ? (email.sent ? names(email.to) : email.from.name || email.from.address) : [email.sent ? '' : email.from.name, names(email.to.filter((x) => !mentionsMe(x.address))), names(email.cc.filter((x) => !mentionsMe(x.address)))].filter(Boolean).join(', ')
   return (
     <div className="relative py-2.5 pl-7">
-      <span aria-hidden className="absolute left-0 top-[11px] inline-flex size-5 items-center justify-center rounded-full border border-line bg-panel text-[11px] tabular-nums text-ink2">{step}</span>
+      <span aria-hidden className="absolute left-0 top-[11px] inline-flex size-5 items-center justify-center rounded-full border border-line bg-panel text-[12px] tabular-nums text-ink2">{step}</span>
       <div className="flex flex-wrap items-start gap-2.5">
         <Mail size={15} className="mt-0.5 shrink-0 text-ink2" aria-hidden />
         <div className="min-w-0 flex-1">
@@ -232,7 +239,7 @@ export function ReplyStep({ a, email, step, targetId, onUsed }: { a: Action; ema
       <div className="mt-2 border border-line bg-panel2 p-3">
         <label className="mb-1 flex items-center gap-1.5 text-[12.5px] font-semibold"><Sparkles size={13} aria-hidden />What the reply should say</label>
         <div className="relative" data-dictate>
-        <textarea value={ask} onChange={(e) => setAsk(e.target.value)} rows={2} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); redraft() } }}
+        <textarea aria-label="What the reply should say" value={ask} onChange={(e) => setAsk(e.target.value)} rows={2} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); redraft() } }}
           className="w-full resize-y rounded-xl border border-line bg-bg p-2.5 pr-10 text-[13px] leading-relaxed text-ink outline-none focus:border-ink" />
           <span className="absolute bottom-2 right-2"><DictateButton /></span>
         </div>
@@ -247,12 +254,13 @@ export function ReplyStep({ a, email, step, targetId, onUsed }: { a: Action; ema
           {fills > 0 && <span className="ml-auto rounded-full border border-hot px-2 py-px font-medium text-hot">{fills} to fill in</span>}
         </div>
         <FillEditor value={text} onChange={(v) => { setText(v); setCopied(false) }} rows={Math.min(16, Math.max(5, text.split('\n').length + 1))} />
+        {held && <HeldVersion text={held.body} onUse={() => take(held)} onDrop={() => setHeld(null)} />}
         {notes && <div className="mt-1.5 text-[12px] text-ink2"><b className="text-ink">Check:</b> {notes}</div>}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button onClick={copy} disabled={!text.trim()} className={cn(btn, 'border-ink bg-ink px-2.5 py-1 text-[12.5px] text-bg hover:opacity-90 disabled:opacity-50')}>
             {copied ? <Check size={13} aria-hidden /> : <ClipboardCopy size={13} aria-hidden />}{copied ? 'Copied' : 'Copy'}</button>
           {email.web_link && <a href={email.web_link} target="_blank" rel="noopener" className={cn(secondary, 'px-2.5 py-1 text-[12.5px] no-underline')}><ExternalLink size={13} aria-hidden />{email.web_link.startsWith('message:') ? 'Open in Mail' : 'Open in Outlook'}</a>}
-          <span className="text-[11.5px] text-ink3">{mode === 'replyall' ? 'Reply all' : 'Reply'} there and paste. Nothing is sent from here.</span>
+          <span className="text-[12px] text-ink3">{mode === 'replyall' ? 'Reply all' : 'Reply'} there and paste. Nothing is sent from here.</span>
         </div>
       </div>
     </div>
@@ -284,7 +292,7 @@ export function ClaudeStep({ a, step, index, targetId, act }: { a: Action; step:
   }
   return (
     <div className="relative py-2.5 pl-7">
-      <span aria-hidden className="absolute left-0 top-[11px] inline-flex size-5 items-center justify-center rounded-full border border-line bg-panel text-[11px] tabular-nums text-ink2">{step}</span>
+      <span aria-hidden className="absolute left-0 top-[11px] inline-flex size-5 items-center justify-center rounded-full border border-line bg-panel text-[12px] tabular-nums text-ink2">{step}</span>
       <div className="flex flex-wrap items-start gap-2.5">
         <Icon size={15} className="mt-0.5 shrink-0 text-ink2" aria-hidden />
         <div className="min-w-0 flex-1">
@@ -308,7 +316,7 @@ export function ClaudeStep({ a, step, index, targetId, act }: { a: Action; step:
         <span>{chat ? 'The context follows your prompt in the chat.' : 'SleePO adds the request in full, meetings, documents and people as a context file, plus working copies of the files involved.'}</span>
       </div>
       {edit && <div className="mt-2 border border-line bg-panel2 p-3"><FillEditor value={prompt} onChange={setPrompt} rows={Math.min(12, Math.max(4, prompt.split('\n').length + 1))} />
-        <div className="mt-1 text-[11.5px] text-ink2">Your edits are what Claude gets.</div></div>}
+        <div className="mt-1 text-[12px] text-ink2">Your edits are what Claude gets.</div></div>}
       {msg && <div className={cn('mt-2 text-[12.5px]', state === 'error' ? 'text-hot' : 'text-ink2')}>{msg}</div>}
     </div>
   )

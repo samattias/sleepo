@@ -12,7 +12,7 @@ import { ago, day } from '@/lib/time'
 import { cn } from '@/lib/util'
 import { useSearchSync } from '@/lib/nav'
 import { org } from '@/lib/profile'
-import { btnClass, Card, inputClass, Loading, selectClass } from '@/components/ui'
+import { btnClass, Card, inputClass, Loading, selectClass, Wait } from '@/components/ui'
 import { AssistPill } from '@/components/AssistPill'
 
 const STALE_DAYS = 30
@@ -33,7 +33,7 @@ export function CodeBase({ q: q0 }: { q?: string }) {
   const update = async (name?: string) => { await api.codeUpdate(name); qc.invalidateQueries({ queryKey: ['code'] }) }
   const wasRunning = data.data?.running
   useEffect(() => { if (wasRunning === false) qc.invalidateQueries({ queryKey: ['code-search'] }) }, [wasRunning, qc])
-  if (!data.data) return <Loading />
+  if (!data.data) return <Wait q={data} />
   const d = data.data
   const company = org().name || 'the company'
 
@@ -137,7 +137,7 @@ function RepoCard({ r, host, running, onUpdate, onHide }: { r: CodeRepo; host: s
           {r.fetch?.note ? <span className={cn(r.fetch.ok === false && 'text-hot')}>Last update {ago(r.fetch.finished)}: {r.fetch.note}</span>
             : r.fetched_at ? `Last updated from ${host} ${ago(r.fetched_at)}` : `Not updated from ${host} since it was cloned`}
         </div>
-        <div className="truncate font-mono text-[11.5px] text-ink3" title={r.path}>{r.path.replace(/^\/Users\/[^/]+/, '~')}</div>
+        <div className="truncate font-mono text-[12px] text-ink3" title={r.path}>{r.path.replace(/^\/Users\/[^/]+/, '~')}</div>
       </div>
       <div className="mt-3 flex gap-1.5">
         <button className={btnClass('outline')} disabled={running} onClick={onUpdate}><RefreshCw size={12} className={cn(running && 'animate-spin')} />{running ? 'Updating…' : 'Update'}</button>
@@ -181,15 +181,15 @@ function FileHit({ f, repo }: { f: CodeHit; repo: string }) {
         <button className="min-w-0 truncate text-left font-mono text-[12.5px] hover:underline" onClick={() => setOpen(!open)} title={open ? 'Hide the code' : 'Show the code around the first match'}>
           <span className="text-ink3">{dir}</span><span className="font-semibold">{f.path.slice(dir.length)}</span>
         </button>
-        <span className="shrink-0 text-[11.5px] text-ink3">{f.hits} line{f.hits === 1 ? '' : 's'}{f.test ? ' · test' : ''}</span>
+        <span className="shrink-0 text-[12px] text-ink3">{f.hits} line{f.hits === 1 ? '' : 's'}{f.test ? ' · test' : ''}</span>
         <a href={f.link} target="_blank" rel="noopener" className="no-underline ml-auto shrink-0 text-ink3 hover:text-ink" title="Open in GitLab"><ExternalLink size={12} /></a>
       </div>
       {!open && <div className="mt-1 space-y-0.5">
-        {f.lines.map((l) => <a key={l.n} href={l.link} target="_blank" rel="noopener" className="no-underline flex gap-3 rounded-sm font-mono text-[11.5px] leading-snug text-ink2 hover:bg-panel2 hover:text-ink" title="Open this line in GitLab">
+        {f.lines.map((l) => <a key={l.n} href={l.link} target="_blank" rel="noopener" className="no-underline flex gap-3 rounded-sm font-mono text-[12px] leading-snug text-ink2 hover:bg-panel2 hover:text-ink" title="Open this line in GitLab">
           <span className="w-10 shrink-0 text-right text-ink3">{l.n}</span><span className="min-w-0 truncate">{l.text}</span></a>)}
       </div>}
       {open && <div className="mt-1.5 overflow-hidden rounded-md border border-line bg-bg">
-        {file.data ? <pre className="max-h-[420px] overflow-auto p-2 font-mono text-[11.5px] leading-snug">{file.data.text.split('\n').map((ln) => {
+        {file.data ? <pre className="max-h-[420px] overflow-auto p-2 font-mono text-[12px] leading-snug">{file.data.text.split('\n').map((ln) => {
           const m = /^\s*(\d+)\s{2}(.*)$/.exec(ln)
           const n = m ? Number(m[1]) : 0
           return <div key={n || ln} className={cn('flex gap-3', f.lines.some((x) => x.n === n) && 'bg-accentbg')}>
@@ -219,7 +219,7 @@ function AddClone({ hidden, onDone }: { hidden: string[]; onDone: (o: CodeOvervi
       </div>
       {hidden.length > 0 && <div className="mt-3 space-y-1">
         <div className="text-ink3">Not used:</div>
-        {hidden.map((h) => <div key={h} className="flex items-center gap-2 font-mono text-[11.5px]">{h.replace(/^\/Users\/[^/]+/, '~')}
+        {hidden.map((h) => <div key={h} className="flex items-center gap-2 font-mono text-[12px]">{h.replace(/^\/Users\/[^/]+/, '~')}
           <button className={btnClass('ghost', 'sm', 'font-sans')} onClick={async () => onDone(await api.codeRepos({ show: h }))}>Use again</button></div>)}
       </div>}
       <p className="mt-2 text-ink3">SleePO finds the clones in your home folder whose remote is on the company's code host by itself.</p>

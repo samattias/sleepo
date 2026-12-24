@@ -2,6 +2,7 @@
 A moved meeting moves (and leaves its old day), a meeting no longer on the calendar is marked removed, Sam's reply is read
 (tentative, not answered), multi-day events come once, and ids match the connector's so links survive.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import base64
 import json
 import sqlite3

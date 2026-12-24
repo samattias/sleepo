@@ -36,7 +36,7 @@ export function DictateButton({ target, className, size = 15 }: { target?: RefOb
     <span className="relative inline-flex shrink-0">
       <button ref={me} type="button" onMouseDown={(e) => e.preventDefault()} onClick={click} aria-pressed={on}
         aria-label={on ? 'Stop dictating' : 'Dictate with FluidVoice'} title={on ? 'Listening: click again (or press Fn) to stop' : 'Dictate with FluidVoice (Fn)'}
-        className={cn('relative grid size-7 place-items-center rounded-full transition-colors', on ? 'bg-hot text-white' : 'text-ink2 hover:bg-panel2 hover:text-ink', className)}>
+        className={cn('relative grid size-7 place-items-center rounded-full transition-colors', on ? 'bg-hot text-onhot' : 'text-ink2 hover:bg-panel2 hover:text-ink', className)}>
         {on && <span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-hot/40" />}
         <Mic size={size} aria-hidden className="relative" />
       </button>

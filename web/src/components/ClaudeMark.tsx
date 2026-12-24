@@ -3,5 +3,5 @@
 import { cn } from '@/lib/util'
 
 export function ClaudeMark({ size = 14, className }: { size?: number; className?: string }) {
-  return <img src="/claude-desktop.png" width={size} height={size} alt="" aria-hidden draggable={false} className={cn('shrink-0 select-none', className)} />
+  return <img src={`${import.meta.env.BASE_URL}claude-desktop.png`} width={size} height={size} alt="" aria-hidden draggable={false} className={cn('shrink-0 select-none', className)} />
 }

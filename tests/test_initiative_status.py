@@ -1,6 +1,7 @@
 """An initiative's status (assist/initiatives.py draft_update): written by SleePO and current at once (no draft left to
 approve), with suggested actions stored as task suggestions under the initiative, never repeating a task Sam has.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

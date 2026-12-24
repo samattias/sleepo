@@ -3,6 +3,7 @@
 // status, theme, owner, committed and audience; click an initiative for everything the workbook says about it.
 // The workbook is authoritative: SleePO keeps a snapshot, refreshed when the file changes (assist/roadmap.py), and on
 // Refresh (Sam, 30 Oct 2026), which reads Rowan's workbook again now.
+import { useModal } from '@/lib/a11y'
 import { useSearchSync } from '@/lib/nav'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -11,7 +12,7 @@ import { ExternalLink, Flag, RefreshCw, X } from 'lucide-react'
 import { api, type RoadmapItem } from '@/lib/api'
 import { ago, LOCALE } from '@/lib/time'
 import { cn, usePersisted } from '@/lib/util'
-import { btnClass, Loading, selectClass } from '@/components/ui'
+import { btnClass, RowOpen, selectClass, SortTh, Wait } from '@/components/ui'
 import { FilterBar, FilterRow, Opt, Segmented } from '@/components/FilterBar'
 import { org } from '@/lib/profile'
 import { AssistPill } from '@/components/AssistPill'
@@ -23,7 +24,6 @@ const STATUS: Record<string, { label: string; bar: string; dot: string }> = {
   planned: { label: 'Planned', bar: 'bg-panel text-ink border-ink', dot: 'border border-ink' },
   paused: { label: 'Paused', bar: 'bg-panel text-hot border-hot border-dashed', dot: 'border border-dashed border-hot' },
 }
-const THEMES = ['Big Bets', 'Strengthening the Core', 'Working Smarter']
 const HORIZONS = ['Shipped', '0-6 mo', '6-12 mo', '12-24 mo', '24 mo+ / TBD']
 const qIndex = (q: string) => { const m = /Q([1-4])\s+(\d{4})/.exec(q || ''); return m ? Number(m[2]) * 4 + Number(m[1]) - 1 : null }
 const qLabel = (i: number) => `Q${(i % 4) + 1} ${Math.floor(i / 4)}`
@@ -40,13 +40,14 @@ export function Roadmap({ item }: { item?: string }) {
   useSearchSync('item', open)   // the open initiative stays in the address: Back returns to it (lib/nav.ts)
   const all = q.data?.items ?? []
   const owners = useMemo(() => [...new Set(all.flatMap((i) => i.owners))].sort(), [all])
+  const themes = useMemo(() => [...new Set(all.map((i) => i.theme).filter(Boolean))].sort(), [all])   // the workbook's own, whatever a company calls them
   const list = useMemo(() => {
     const re = f.q.trim() ? new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null
     return all.filter((i) => (!f.status.length || f.status.includes(i.status)) && (!f.theme || i.theme === f.theme) && (!f.owner || i.owners.includes(f.owner))
       && (!f.committed || i.committed) && (!f.audience || (f.audience === 'public' ? i.show_public : f.audience === 'nda' ? i.show_nda : i.show_internal))
       && (!re || re.test([i.id, i.name_internal, i.name_external, i.value, i.detail, i.customers, i.grp, i.owners.join(' ')].join(' '))))
   }, [all, f])
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const meta = q.data.meta
   const cur = all.find((i) => i.id === open)
   const toggleStatus = (s: string) => setF({ ...f, status: f.status.includes(s) ? f.status.filter((x) => x !== s) : [...f.status, s] })
@@ -81,7 +82,7 @@ export function Roadmap({ item }: { item?: string }) {
         </FilterRow>
         <FilterRow label="Theme">
           <Opt on={!f.theme} onClick={() => setF({ ...f, theme: '' })}>All</Opt>
-          {THEMES.map((t) => <Opt key={t} on={f.theme === t} onClick={() => setF({ ...f, theme: f.theme === t ? '' : t })} count={all.filter((i) => i.theme === t).length}>{t}</Opt>)}
+          {themes.map((t) => <Opt key={t} on={f.theme === t} onClick={() => setF({ ...f, theme: f.theme === t ? '' : t })} count={all.filter((i) => i.theme === t).length}>{t}</Opt>)}
         </FilterRow>
         <FilterRow label="Owner">
           <select aria-label="Owner" value={f.owner} onChange={(e) => setF({ ...f, owner: e.target.value })} className={sel}><option value="">All owners</option>{owners.map((o) => <option key={o}>{o}</option>)}</select>
@@ -135,7 +136,7 @@ function Timeline({ items, group, onOpen }: { items: RoadmapItem[]; group: 'them
   const qs = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k)
   const cols = `minmax(220px,300px) repeat(${qs.length}, minmax(64px,1fr)) 64px`
   const key = (i: RoadmapItem) => group === 'theme' ? i.theme : group === 'grp' ? i.grp : (i.owners[0] ?? 'No owner')
-  const groups = [...new Set(items.map(key))].sort((a, b) => group === 'theme' ? THEMES.indexOf(a) - THEMES.indexOf(b) : a.localeCompare(b))
+  const groups = [...new Set(items.map(key))].sort((a, b) => (a ?? '').localeCompare(b ?? ''))
   return (
     <div className="overflow-x-auto border border-line bg-panel">
       <div className="min-w-[900px]">
@@ -153,12 +154,12 @@ function Timeline({ items, group, onOpen }: { items: RoadmapItem[]; group: 'them
               return (
                 <div key={i.id} className="grid border-b border-line2 text-[12.5px] hover:bg-panel2" style={{ gridTemplateColumns: cols }}>
                   <button onClick={() => onOpen(i.id)} style={{ gridRow: 1, gridColumn: 1 }} className="truncate px-3 py-1.5 text-left" title={i.name_internal}>
-                    <span className="mr-1.5 font-mono text-[11px] text-ink2">{i.id}</span>{i.name_internal}</button>
+                    <span className="mr-1.5 font-mono text-[12px] text-ink2">{i.id}</span>{i.name_internal}</button>
                   {qs.map((qq, k) => <div key={qq} style={{ gridRow: 1, gridColumn: k + 2 }} className={cn('border-l border-line2', qq === nowQ && 'bg-accentbg/60')} />)}
                   <div style={{ gridRow: 1, gridColumn: qs.length + 2 }} className="border-l border-line2" />
                   {/* the bar spans its quarters (or sits in TBD) */}
                   <button onClick={() => onOpen(i.id)} title={`${i.name_internal} · ${st.label} · ${i.start_q}–${i.end_q}`}
-                    className={cn('z-0 my-1 flex items-center gap-1 overflow-hidden whitespace-nowrap border px-1.5 text-[11px] font-medium', st.bar)}
+                    className={cn('z-0 my-1 flex items-center gap-1 overflow-hidden whitespace-nowrap border px-1.5 text-[12px] font-medium', st.bar)}
                     style={{ gridRow: 1, gridColumn: s == null ? `${qs.length + 2} / span 1` : `${s - lo + 2} / ${(e ?? s) - lo + 3}` }}>
                     {i.committed && <Flag size={10} className="shrink-0" />}{i.size ? `${i.size} · ` : ''}{i.name_external || i.name_internal}</button>
                 </div>)
@@ -177,9 +178,9 @@ function Board({ items, onOpen }: { items: RoadmapItem[]; onOpen: (id: string) =
           <div className="mb-1.5 flex items-baseline gap-2 border-b-2 border-ink pb-1 text-[13px] font-semibold">{h}<span className="font-normal text-ink2">{col.length}</span></div>
           <div className="space-y-2">{col.map((i) => { const st = STATUS[i.status] ?? STATUS.planned; return (
             <button key={i.id} onClick={() => onOpen(i.id)} className="block w-full border border-line bg-panel p-2.5 text-left hover:border-ink">
-              <div className="flex items-center gap-1.5 text-[11px] text-ink2"><span className={cn('size-2 rounded-full', st.dot)} /><span className="font-mono">{i.id}</span>{i.committed && <Flag size={10} />}<span className="ml-auto">{i.size}</span></div>
+              <div className="flex items-center gap-1.5 text-[12px] text-ink2"><span className={cn('size-2 rounded-full', st.dot)} /><span className="font-mono">{i.id}</span>{i.committed && <Flag size={10} />}<span className="ml-auto">{i.size}</span></div>
               <div className="mt-1 text-[13px] font-medium leading-snug">{i.name_internal}</div>
-              <div className="mt-1 text-[11.5px] text-ink2">{i.start_q}{i.end_q && i.end_q !== i.start_q ? `–${i.end_q}` : ''}{i.owners.length ? ` · ${i.owners.join(', ')}` : ''}</div>
+              <div className="mt-1 text-[12px] text-ink2">{i.start_q}{i.end_q && i.end_q !== i.start_q ? `–${i.end_q}` : ''}{i.owners.length ? ` · ${i.owners.join(', ')}` : ''}</div>
             </button>) })}</div>
         </div>) })}
     </div>
@@ -190,15 +191,15 @@ function List({ items, onOpen }: { items: RoadmapItem[]; onOpen: (id: string) =>
   const [sort, setSort] = useState<{ k: keyof RoadmapItem; desc: boolean }>({ k: 'start_q', desc: false })
   const val = (i: RoadmapItem, k: keyof RoadmapItem) => k === 'start_q' || k === 'end_q' ? (qIndex(String(i[k])) ?? 9e9) : String(i[k] ?? '')
   const rows = [...items].sort((a, b) => { const x = val(a, sort.k), y = val(b, sort.k); const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y)); return sort.desc ? -c : c })
-  const Th = ({ k, children }: { k: keyof RoadmapItem; children: string }) => <th className="cursor-pointer select-none whitespace-nowrap px-2 py-2 hover:text-ink" onClick={() => setSort({ k, desc: sort.k === k ? !sort.desc : false })}>{children}{sort.k === k ? (sort.desc ? ' ↓' : ' ↑') : ''}</th>
+  const th = (k: keyof RoadmapItem, label: string) => <SortTh key={k} dir={sort.k === k ? (sort.desc ? 'desc' : 'asc') : null} onSort={() => setSort({ k, desc: sort.k === k ? !sort.desc : false })} className="px-2 py-2">{label}</SortTh>   // called, not a component of its own: that would lose the keyboard's place on each sort
   return (
     <div className="overflow-x-auto border border-line bg-panel">
       <table className="w-full border-collapse text-[13px]">
-        <thead><tr className="border-b border-line text-left text-[12px] text-ink2"><Th k="id">ID</Th><Th k="name_internal">Initiative</Th><Th k="theme">Theme</Th><Th k="status">Status</Th><Th k="start_q">Start</Th><Th k="end_q">End</Th><Th k="size">Size</Th><Th k="confidence">Confidence</Th><th className="px-2 py-2">Owners</th><Th k="customers">Customers</Th></tr></thead>
+        <thead><tr className="border-b border-line text-left text-[12px] text-ink2">{th('id', 'ID')}{th('name_internal', 'Initiative')}{th('theme', 'Theme')}{th('status', 'Status')}{th('start_q', 'Start')}{th('end_q', 'End')}{th('size', 'Size')}{th('confidence', 'Confidence')}<th className="px-2 py-2">Owners</th>{th('customers', 'Customers')}</tr></thead>
         <tbody>{rows.map((i) => { const st = STATUS[i.status] ?? STATUS.planned; return (
           <tr key={i.id} onClick={() => onOpen(i.id)} className="cursor-pointer border-b border-line2 hover:bg-panel2 [&>td]:px-2 [&>td]:py-1.5 [&>td]:align-top">
-            <td className="whitespace-nowrap font-mono text-[11.5px] text-ink2">{i.id}</td>
-            <td className="font-medium">{i.name_internal}{i.committed && <Flag size={11} className="ml-1 inline" />}</td>
+            <td className="whitespace-nowrap font-mono text-[12px] text-ink2">{i.id}</td>
+            <td className="font-medium"><RowOpen>{i.name_internal}</RowOpen>{i.committed && <Flag size={11} className="ml-1 inline" />}</td>
             <td className="whitespace-nowrap text-ink2">{i.theme}</td>
             <td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><span className={cn('size-2 rounded-full', st.dot)} />{st.label}</span></td>
             <td className="whitespace-nowrap">{i.start_q}</td><td className="whitespace-nowrap">{i.end_q}</td><td>{i.size}</td><td>{i.confidence}</td>
@@ -210,13 +211,14 @@ function List({ items, onOpen }: { items: RoadmapItem[]; onOpen: (id: string) =>
 }
 
 function Detail({ it, url, onClose }: { it: RoadmapItem; url?: string; onClose: () => void }) {
-  useEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  const box = useRef<HTMLElement>(null)
+  useModal(box, true, onClose)
   const st = STATUS[it.status] ?? STATUS.planned
   const aud = [it.show_public && 'public', it.show_nda && 'NDA', it.show_investor && 'investors', it.show_internal && 'internal'].filter(Boolean).join(', ')
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/20" onClick={onClose} />
-      <aside role="dialog" aria-label={it.name_internal} className="fixed bottom-0 right-0 top-0 z-50 flex w-[min(560px,100vw)] flex-col border-l border-line bg-panel shadow-2xl">
+      <aside ref={box} role="dialog" aria-modal="true" tabIndex={-1} aria-label={it.name_internal} className="fixed bottom-0 right-0 top-0 z-50 flex w-[min(560px,100vw)] flex-col border-l border-line bg-panel shadow-2xl">
         <header className="border-b border-line px-5 pb-3 pt-3.5">
           <div className="flex items-center gap-2 text-[12.5px] text-ink2">
             <span className={cn('size-2 rounded-full', st.dot)} /><span className="font-medium text-ink">{st.label}</span>{it.committed && <><span>·</span><span className="inline-flex items-center gap-1 font-medium text-ink"><Flag size={11} />committed</span></>}

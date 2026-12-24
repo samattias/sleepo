@@ -9,7 +9,7 @@ import { ArrowUpRight, Bot, CheckCircle2, ChevronDown, CircleAlert, CircleDot, C
 import { api, type AgentInfo, type AgentRunning } from '@/lib/api'
 import { useAgents } from '@/lib/agents'
 import { cn } from '@/lib/util'
-import { btnClass, Loading } from '@/components/ui'
+import { btnClass, Wait } from '@/components/ui'
 import { TZ, LOCALE } from '@/lib/time'
 
 const at = (s?: string | null) => (s ? new Date(/[zZ]|[+-]\d\d:\d\d$/.test(s) ? s : s.replace(' ', 'T') + (s.includes('T') ? 'Z' : '')) : null)
@@ -32,7 +32,7 @@ function LogPanel({ agentKey, live }: { agentKey: string; live: boolean }) {
   const copy = () => navigator.clipboard?.writeText(lines.join('\n'))
   return (
     <div className="mt-3 border border-ink bg-ink text-bg">
-      <div className="flex items-center gap-2 border-b border-bg/15 px-3 py-1.5 text-[11.5px] opacity-80">
+      <div className="flex items-center gap-2 border-b border-bg/15 px-3 py-1.5 text-[12px] opacity-80">
         <TerminalSquare size={13} aria-hidden />
         <span>{q.data?.source === 'refresh' ? 'Full refresh log' : q.data?.source === 'manual' ? `Last run started ${clock(q.data.started)}` : 'Log'}</span>
         {q.data?.running && <span className="inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" />live</span>}
@@ -40,7 +40,7 @@ function LogPanel({ agentKey, live }: { agentKey: string; live: boolean }) {
         <button onClick={copy} title="Copy the log" className="inline-flex items-center gap-1"><ClipboardCopy size={12} />Copy</button>
       </div>
       <div ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}
-        className="max-h-[380px] overflow-auto px-3 py-2 font-mono text-[11.5px] leading-[1.55]">
+        className="max-h-[380px] overflow-auto px-3 py-2 font-mono text-[12px] leading-[1.55]">
         {!q.data ? <div className="opacity-60">Loading…</div> : lines.length === 0 ? <div className="opacity-60">No log yet.</div>
           : lines.map((l, i) => {
             const t = l.replace(/^\d\d:\d\d:\d\d /, '')
@@ -81,7 +81,7 @@ function RunningCard({ r, info }: { r: AgentRunning; info?: AgentInfo }) {
       </div>
       {r.progress != null && <div className="mx-4 mt-2.5 h-1 bg-panel2"><div className="h-full bg-accent transition-all" style={{ width: `${Math.round(r.progress * 100)}%` }} /></div>}
       {phases.length > 0 && (
-        <ol className="mx-4 mt-2.5 flex flex-wrap items-center gap-x-1 gap-y-1 text-[11.5px]">
+        <ol className="mx-4 mt-2.5 flex flex-wrap items-center gap-x-1 gap-y-1 text-[12px]">
           {phases.map((p, i) => (
             <li key={p.name} className="inline-flex items-center gap-1">
               <span className={cn('inline-flex items-center gap-1', p.status === 'running' ? 'font-semibold text-ink' : p.status === 'done' ? 'text-ink2' : p.status === 'failed' ? 'text-hot' : 'text-ink3')}>
@@ -164,6 +164,7 @@ export function Agents() {
   const [errs, setErrs] = useState<Record<string, string>>({})
   const [openRow, setOpenRow] = useState<number | null>(null)
   const run = useMutation({
+    meta: { quiet: true },
     mutationFn: (key: string) => api.agentRun(key),
     onMutate: (key) => setErrs((e) => ({ ...e, [key]: '' })),
     onError: (e, key) => setErrs((x) => ({ ...x, [key]: String(e).replace(/^Error: /, '') })),
@@ -176,7 +177,7 @@ export function Agents() {
     for (const r of log?.slice(0, 50) ?? []) { const d = dayOf(r.started); if (g.at(-1)?.day !== d) g.push({ day: d, rows: [] }); g.at(-1)!.rows.push(r) }
     return g
   }, [log])
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const { running, agents } = q.data
   const byKey = Object.fromEntries(agents.map((a) => [a.key, a]))
   const failed = agents.filter((a) => a.ok === false && !a.running)

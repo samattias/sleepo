@@ -23,14 +23,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-try:
-    from zoneinfo import ZoneInfo
-    LOCAL_TZ = ZoneInfo("Europe/London")
-except Exception:  # pragma: no cover
-    LOCAL_TZ = None
-
 APP = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(APP))
+from assist.profile import HERE as LOCAL_TZ  # noqa: E402  (the user's zone as it is now)
 from assist.db import ASSIST  # noqa: E402  (the user's data folder: ASSIST_HOME, ~/.assist/home, else this folder)
 RAW = ASSIST.parent / "Granola Export" / "raw-json"
 INBOX = ASSIST / "inbox" / "granola"

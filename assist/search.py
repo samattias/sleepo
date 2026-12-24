@@ -14,6 +14,7 @@ The index is rebuilt from the database when it changes (a few seconds); nothing 
 import json
 import math
 import re
+import sqlite3
 import time
 from datetime import datetime, timezone
 
@@ -51,26 +52,29 @@ def ensure(con):
 
 
 # ---------------------------------------------------------------- build
-def _rows(con):
-    """Yield (kind, ref, title, body, people, tags, ts, url, meta) for everything searchable."""
+def _rows(con, body_max=None):
+    """Yield (kind, ref, title, body, people, tags, ts, url, meta) for everything searchable. body_max: how much of a body
+    (BODY_MAX for the search index; the passage index, assist/retrieve.py, takes long bodies whole)."""
+    bm = body_max or BODY_MAX
     for p in con.execute("SELECT * FROM people"):
         if p["is_me"]:
             continue
         org = con.execute("SELECT name FROM orgs WHERE id=?", (p["org_id"],)).fetchone() if p["org_id"] else None
-        yield ("person", f"p-{p['id']}", p["name"], _clean(p["profile_md"])[:BODY_MAX], p["name"],
+        yield ("person", f"p-{p['id']}", p["name"], _clean(p["profile_md"])[:bm], p["name"],
                " ".join(filter(None, [p["title"], p["role"], p["department"], p["location"], p["affiliation"], org["name"] if org else ""])),
                p["updated_at"], f"/people/p-{p['id']}", {"sub": p["title"] or p["role"] or p["affiliation"] or ""})
-    for i in con.execute("SELECT * FROM initiatives"):
-        yield ("initiative", f"i-{i['id']}", i["name"], _clean(i["profile_md"])[:BODY_MAX], i["owner"] or "", f"{i['status'] or ''} {i['next_milestone'] or ''}",
+    for i in con.execute("SELECT * FROM initiatives WHERE COALESCE(active, 1)=1"):   # not the ones merged into another since
+        yield ("initiative", f"i-{i['id']}", i["name"], _clean(i["profile_md"])[:bm], i["owner"] or "", f"{i['status'] or ''} {i['next_milestone'] or ''}",
                i["updated_at"], f"/explore/library/i-{i['id']}", {"sub": f"weight {i['weight']}" + (f" · {i['status']}" if i["status"] else "")})
+    items = dict(con.execute("SELECT fact_id, id FROM loops WHERE fact_type='commitment'"))   # each opens in the register, where it was said
     for c in con.execute("SELECT * FROM commitments"):
         yield ("commitment", f"t-{c['id']}", c["title"], _clean(c["context"]), c["counterparty"] or "", f"{c['kind']} {c['status']}",
-               c["created_at"], "/commitments", {"sub": ("you owe" if c["kind"] == "owed_by_me" else "owed to you" if c["kind"] == "owed_to_me" else c["kind"])
+               c["created_at"], f"/loops?open={items[c['id']]}" if c["id"] in items else "/loops", {"sub": ("you owe" if c["kind"] == "owed_by_me" else "owed to you" if c["kind"] == "owed_to_me" else c["kind"])
                                                  + f" · {c['status']}" + (f" · due {c['due']}" if c["due"] else "")})
     from . import transcripts
     for m in con.execute("SELECT m.*, i.external_id FROM meetings m JOIN items i ON i.id=m.note_item_id WHERE m.status != 'personal'"):
         att = ", ".join(a for a in json.loads(m["attendees"] or "[]") if not profile.is_me(a))
-        yield ("meeting", f"m-{m['id']}", m["title"] or "Untitled meeting", _clean(_summary(m["digest_md"]))[:BODY_MAX], att, "", m["starts_at"],
+        yield ("meeting", f"m-{m['id']}", m["title"] or "Untitled meeting", _clean(_summary(m["digest_md"]))[:bm], att, "", m["starts_at"],
                f"/meetings/m-{m['id']}", {"sub": f"with {att}" if att else "meeting notes"})
         try:
             _, path = transcripts._file(con, f"m-{m['id']}")
@@ -80,16 +84,16 @@ def _rows(con):
             text = path.read_text(errors="ignore")
             body = text.split("## Transcript", 1)[1] if "## Transcript" in text else ""
             body = re.sub(r"\*\*\[\d\d:\d\d:\d\d\] ([^:*]+):\*\*", r"\1:", body)
-            yield ("transcript", f"m-{m['id']}", f"Transcript · {m['title'] or 'meeting'}", _clean(body)[:BODY_MAX], att, "", m["starts_at"],
+            yield ("transcript", f"m-{m['id']}", f"Transcript · {m['title'] or 'meeting'}", _clean(body)[:bm], att, "", m["starts_at"],
                    f"/meetings/m-{m['id']}", {"sub": "what was said"})
         from . import granola_shots   # what was on the shared screen, by Granola's description; opens that moment
         start = granola_shots.first_clock(text) if path else None
         for sh in granola_shots.for_meeting(con, m["id"], start):
-            yield ("screen", f"sh-{sh['id']}", f"Screen · {m['title'] or 'meeting'}", _clean(sh["description"])[:BODY_MAX], att, "", sh["captured_at"],
+            yield ("screen", f"sh-{sh['id']}", f"Screen · {m['title'] or 'meeting'}", _clean(sh["description"])[:bm], att, "", sh["captured_at"],
                    f"/meetings/m-{m['id']}" + (f"?t={sh['t']}" if sh["t"] is not None else ""), {"sub": "on the shared screen"})
     try:   # the product roadmap (assist/roadmap.py)
         for r in con.execute("SELECT * FROM roadmap_items"):
-            yield ("roadmap", f"rm-{r['id']}", f"{r['id']} · {r['name_internal']}", _clean(" ".join(x or "" for x in (r["name_external"], r["value"], r["detail"], r["gap"], r["customers"], r["grp"], r["theme"])))[:BODY_MAX],
+            yield ("roadmap", f"rm-{r['id']}", f"{r['id']} · {r['name_internal']}", _clean(" ".join(x or "" for x in (r["name_external"], r["value"], r["detail"], r["gap"], r["customers"], r["grp"], r["theme"])))[:bm],
                    " ".join(json.loads(r["owners"] or "[]")), f"{r['status']} {r['horizon']}", r["updated_at"], f"/roadmap?item={r['id']}",
                    {"sub": f"{r['status']} · {r['start_q']}–{r['end_q']} · {r['grp']}"})
     except Exception:   # roadmap not imported yet
@@ -99,7 +103,7 @@ def _rows(con):
         have_mail.add(r["item_id"])
         ppl = " ".join([r["from_name"] or "", r["from_address"] or ""] + [f"{x['name']} {x['address']}" for x in json.loads(r["to_json"] or "[]") + json.loads(r["cc_json"] or "[]")])
         sent = r["folder"] == "sentitems"
-        yield ("email", f"e-{r['item_id']}", r["subject"] or "(no subject)", _clean((r["note"] or "") + " " + (r["body_text"] or ""))[:BODY_MAX], ppl,
+        yield ("email", f"e-{r['item_id']}", r["subject"] or "(no subject)", _clean((r["note"] or "") + " " + (r["body_text"] or ""))[:bm], ppl,
                "sent" if sent else "inbox", r["received_at"] or r["sent_at"], f"/mail?open={r['item_id']}",
                {"sub": ("you → " + ", ".join(x["name"] or x["address"] for x in json.loads(r["to_json"] or "[]"))[:60]) if sent else (r["from_name"] or "")})
     for r in con.execute("SELECT * FROM items WHERE source_id LIKE 'outlook.%' AND kind IN ('mail','sent')"):
@@ -108,13 +112,13 @@ def _rows(con):
                    f"/mail?open={r['id']}", {"sub": (r["from_name"] or "") + " · summary only"})
     try:
         for r in con.execute("SELECT c.*, i.source_id FROM chat_messages c JOIN items i ON i.id=c.item_id"):
-            yield ("chat", f"c-{r['item_id']}", f"{r['author'] or ''} in {r['conversation_name'] or r['source_id']}", _clean(r["body_text"])[:BODY_MAX],
+            yield ("chat", f"c-{r['item_id']}", f"{r['author'] or ''} in {r['conversation_name'] or r['source_id']}", _clean(r["body_text"])[:bm],
                    r["author"] or "", r["source_id"], r["sent_at"], r["web_link"] or "/messages", {"sub": (r["source_id"] or "").split(".")[0].title()})
     except Exception:
         pass
     for r in con.execute("SELECT a.id, a.name, a.text, m.subject, m.from_name, COALESCE(m.received_at, m.sent_at) AS ts FROM mail_attachments a "
                          "JOIN mail_messages m ON m.item_id=a.item_id WHERE a.is_inline=0"):
-        yield ("attachment", f"ma-{r['id']}", r["name"], _clean(r["text"])[:BODY_MAX], r["from_name"] or "", r["subject"] or "", r["ts"],
+        yield ("attachment", f"ma-{r['id']}", r["name"], _clean(r["text"])[:bm], r["from_name"] or "", r["subject"] or "", r["ts"],
                f"doc:ma-{r['id']}", {"sub": f"attachment on “{r['subject']}”"})
     try:
         for r in con.execute("SELECT a.id, a.name, c.author, c.conversation_name, c.sent_at FROM chat_attachments a JOIN chat_messages c ON c.item_id=a.item_id"):
@@ -125,10 +129,10 @@ def _rows(con):
     pre = {"sharepoint": ("sp", "SharePoint"), "acme-kb": ("kb", "Knowledge base"), "local": ("lf", "This Mac")}
     for r in con.execute("SELECT * FROM items WHERE kind='doc' AND source_id IN ('sharepoint', 'acme-kb', 'local')"):
         p, label = pre[r["source_id"]]
-        yield ("document", f"{p}-{r['id']}", r["subject"] or "(untitled)", _clean(r["text"])[:BODY_MAX], r["from_name"] or "", f"{label} {r['thread'] or ''}",
+        yield ("document", f"{p}-{r['id']}", r["subject"] or "(untitled)", _clean(r["text"])[:bm], r["from_name"] or "", f"{label} {r['thread'] or ''}",
                r["ts"], f"doc:{p}-{r['id']}", {"sub": f"{label}" + (f" · {r['thread']}" if r["thread"] else "")})
     for d in con.execute("SELECT * FROM documents"):
-        yield ("library", d["id"], d["title"], _clean(d["body_md"])[:BODY_MAX], "", d["section"], d["updated_at"], f"/explore/library/{d['id']}",
+        yield ("library", d["id"], d["title"], _clean(d["body_md"])[:bm], "", d["section"], d["updated_at"], f"/explore/library/{d['id']}",
                {"sub": d["section"]})
     for r in con.execute("SELECT * FROM items WHERE kind='event'"):
         p = json.loads(r["payload"] or "{}")
@@ -155,31 +159,87 @@ def signature(con):
     return sig
 
 
-def ensure_fresh(con, min_age=20):
-    """Rebuild when the content changed since the last build (checked cheaply on every search)."""
-    ensure(con)
-    sig = signature(con)
+def _stale(con, min_age):
+    """(stale, whether there is an index to search meanwhile)"""
     row = con.execute("SELECT value FROM settings WHERE key='search_sig'").fetchone()
     at = con.execute("SELECT value FROM settings WHERE key='search_built_at'").fetchone()
-    stale = not row or row[0] != sig or not con.execute("SELECT 1 FROM search_fts LIMIT 1").fetchone()
-    if stale and (not at or (datetime.now(timezone.utc) - datetime.fromisoformat(at[0].replace("Z", "+00:00"))).total_seconds() > min_age or not row):
+    has = bool(con.execute("SELECT 1 FROM search_fts LIMIT 1").fetchone())
+    old = not row or not at or (datetime.now(timezone.utc) - datetime.fromisoformat(at[0].replace("Z", "+00:00"))).total_seconds() > min_age
+    return old and (not row or not has or row[0] != signature(con)), has
+
+
+def ensure_fresh(con, min_age=20, wait=False):
+    """Rebuild when the content changed since the last build (checked cheaply on every search). One rebuild at a time, in
+    any process: while another search rebuilds, or anything else is writing, a search uses the index there is, and a later
+    one rebuilds (23 Dec 2026: it tried to rebuild too and failed at once with "database is locked", a 500 on /api/search).
+    wait: take its turn instead, for a caller that needs the newest rows; so does a search with no index at all."""
+    ensure(con)
+    stale, has = _stale(con, min_age)
+    if not stale:
+        return
+    mine = not con.in_transaction
+    if mine:
+        now = has and not wait
+        ms = con.execute("PRAGMA busy_timeout").fetchone()[0]
+        try:
+            if now:
+                con.execute("PRAGMA busy_timeout = 0")
+            con.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as e:
+            if now and "locked" in str(e):
+                return
+            raise
+        finally:
+            con.execute(f"PRAGMA busy_timeout = {int(ms)}")
+        try:
+            fresh = not _stale(con, min_age)[0]   # another one built it while this one waited
+        except BaseException:
+            con.rollback()
+            raise
+        if fresh:
+            con.rollback()
+            return
+    try:
         build(con)
+    except BaseException:
+        if mine:
+            con.rollback()
+        raise
 
 
 def build(con):
+    """Rebuild the index from scratch. The two tables are dropped and made again rather than emptied: an FTS5 DELETE goes
+    row by row, re-reading every row to take its words out, and with secure_delete on (14 Dec 2026) that took 7.7 minutes
+    on 14,000 rows, holding the write lock the whole time, so every other write in the app failed with "database is
+    locked" (500 on /api/chat). Dropping takes under 2 s and the whole build about 7 s. One savepoint: other connections
+    keep reading the old index until the new one is complete, and a failure leaves the old one in place. The write lock is
+    taken first, so a rebuild waits its turn: a savepoint starts as a read, and turning that into a write while another
+    connection writes fails at once."""
     t0 = time.time()
-    ensure(con)
-    con.execute("DELETE FROM search_fts")
-    con.execute("DELETE FROM search_tri")
-    n = 0
-    for kind, ref, title, body, people, tags, ts, url, meta in _rows(con):
-        con.execute("INSERT INTO search_fts (title, body, people, tags, kind, ref, ts, url, meta) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (title or "", body or "", people or "", tags or "", kind, ref, ts or "", url or "", json.dumps(meta or {}, ensure_ascii=False)))
-        con.execute("INSERT INTO search_tri (text, kind, ref) VALUES (?,?,?)", (f"{title or ''} {people or ''} {(body or '')[:TRI_BODY]}", kind, ref))
-        n += 1
-    con.execute("INSERT INTO search_fts(search_fts) VALUES ('optimize')")
-    con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('search_built_at', ?)", (db.now(),))
-    con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('search_sig', ?)", (signature(con),))
+    mine = not con.in_transaction
+    if mine:
+        con.execute("BEGIN IMMEDIATE")
+    con.execute("SAVEPOINT search_build")
+    try:
+        con.execute("DROP TABLE IF EXISTS search_fts")
+        con.execute("DROP TABLE IF EXISTS search_tri")
+        ensure(con)
+        n = 0
+        for kind, ref, title, body, people, tags, ts, url, meta in _rows(con):
+            con.execute("INSERT INTO search_fts (title, body, people, tags, kind, ref, ts, url, meta) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (title or "", body or "", people or "", tags or "", kind, ref, ts or "", url or "", json.dumps(meta or {}, ensure_ascii=False)))
+            con.execute("INSERT INTO search_tri (text, kind, ref) VALUES (?,?,?)", (f"{title or ''} {people or ''} {(body or '')[:TRI_BODY]}", kind, ref))
+            n += 1
+        con.execute("INSERT INTO search_fts(search_fts) VALUES ('optimize')")
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('search_built_at', ?)", (db.now(),))
+        con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('search_sig', ?)", (signature(con),))
+    except BaseException:
+        con.execute("ROLLBACK TO search_build")
+        con.execute("RELEASE search_build")
+        if mine:
+            con.rollback()   # let go of the write lock
+        raise
+    con.execute("RELEASE search_build")
     con.commit()
     return n, round(time.time() - t0, 1)
 

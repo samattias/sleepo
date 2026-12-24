@@ -20,6 +20,7 @@ Guards, because the chat reads untrusted mail (links.py's reason for never fetch
 - Never this Mac or the local network (the SleePO server among them): every address, redirects included, must be public.
 """
 import html
+import http.client
 import io
 import ipaddress
 import json
@@ -548,14 +549,63 @@ def refuse(url):
     if m:
         return f"opening it may act (“{m.group(0)}”: confirm, unsubscribe, sign in, record a click…)"
     try:
-        addrs = {a[4][0] for a in socket.getaddrinfo(host, p.port or (443 if p.scheme == "https" else 80), proto=socket.IPPROTO_TCP)}
-    except OSError:
+        _public(host, p.port or (443 if p.scheme == "https" else 80))
+    except _Private as e:
+        return str(e)
+    except (OSError, ValueError):
         return f"{host} does not resolve"
-    for a in addrs:
-        ip = ipaddress.ip_address(a.split("%")[0])
-        if not ip.is_global:
-            return "it points at this Mac or the local network"
     return None
+
+
+class _Private(OSError):
+    pass
+
+
+def _public(host, port):
+    """The host's addresses, all of them public, or _Private."""
+    found = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    for a in found:
+        if not ipaddress.ip_address(a[4][0].split("%")[0]).is_global:
+            raise _Private("it points at this Mac or the local network")
+    return found
+
+
+def _connect(address, timeout=TIMEOUT, source_address=None):
+    """A connection to an address checked here and used as checked: looked up again by the connection itself, a site could
+    answer the check with a public address and the visit with this Mac's (23 Dec 2026)."""
+    err = None
+    for family, kind, proto, _, where in _public(*address):
+        s = socket.socket(family, kind, proto)
+        try:
+            s.settimeout(timeout if isinstance(timeout, (int, float)) else TIMEOUT)
+            s.connect(where)
+            return s
+        except OSError as e:
+            err = e
+            s.close()
+    raise err or OSError(f"{address[0]} does not resolve")
+
+
+class _Http(http.client.HTTPConnection):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._create_connection = _connect
+
+
+class _Https(http.client.HTTPSConnection):   # the certificate is still checked against the site's name
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._create_connection = _connect
+
+
+class _HttpHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_Http, req)
+
+
+class _HttpsHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_Https, req, context=self._context)
 
 
 class _Checked(urllib.request.HTTPRedirectHandler):
@@ -569,7 +619,7 @@ class _Checked(urllib.request.HTTPRedirectHandler):
 
 def _opener():
     # no cookie processor: nothing is signed in and nothing is remembered between links
-    return urllib.request.build_opener(_Checked(), urllib.request.HTTPSHandler(), urllib.request.HTTPHandler())
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _Checked(), _HttpsHandler(), _HttpHandler())
 
 
 def web(url):
@@ -609,7 +659,7 @@ def web(url):
 
 def _decode(data, ctype, charset, name):
     """(title, text) of what a link returned, or (title, None) for a kind SleePO does not read."""
-    from . import chat_tools
+    from . import filetext
     if ctype in ("text/html", "application/xhtml+xml") or (ctype == "application/octet-stream" and data[:200].lstrip().lower().startswith((b"<!doctype html", b"<html"))):
         return html_text(data.decode(charset, errors="ignore"), with_title=True)
     if ctype.startswith("text/") or ctype in ("application/json", "application/xml"):
@@ -626,7 +676,7 @@ def _decode(data, ctype, charset, name):
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-            return "", {".docx": chat_tools._docx, ".xlsx": chat_tools._xlsx, ".pptx": chat_tools._pptx}[ext](Path(tmp))
+            return "", {".docx": filetext.docx, ".xlsx": filetext.workbook, ".pptx": filetext.pptx}[ext](Path(tmp))
         finally:
             os.unlink(tmp)
     return "", None

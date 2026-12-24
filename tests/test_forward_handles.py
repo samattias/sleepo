@@ -2,6 +2,7 @@
 of Noel Owner's advisory to Gray stayed on Needs response, because Gray was not on the original and Apple Mail gave the
 forward its own conversation id). A forward does not answer mail that wanted a reply.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import unittest
 
 from assist import replies

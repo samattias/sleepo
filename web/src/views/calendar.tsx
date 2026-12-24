@@ -1,4 +1,5 @@
-import { cloneElement, isValidElement, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react'
+import { modalOpen, useModal } from '@/lib/a11y'
+import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PrepGenerate } from '@/components/PrepGenerate'
 import { MeetingFollowup } from '@/components/MeetingFollowup'
@@ -12,11 +13,11 @@ import { CalendarDays, CalendarRange, ChevronDown, ChevronLeft, ChevronRight, Ci
 import 'react-big-calendar/lib/css/react-big-calendar.css'
 import { api, type CalEvent, type Meeting, type Person } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
-import { wall, LOCALE } from '@/lib/time'
+import { macZone, onZone, wall, zoneNow, LOCALE } from '@/lib/time'
 import { JoinButton } from '@/components/JoinButton'
 import { ListResizer } from '@/components/ListResizer'
 import { MeetingPeople } from '@/components/MeetingPeople'
-import { Avatar, btnClass, Loading, Markdown } from '@/components/ui'
+import { Avatar, btnClass, Loading, Markdown, RowOpen } from '@/components/ui'
 import { mentionsMe, profile } from '@/lib/profile'
 import { AssistPill } from '@/components/AssistPill'
 import { useAssistChip } from '@/components/AssistContext'
@@ -39,13 +40,12 @@ const secondClock = () => {
   return second
 }
 const ampm = (s: string) => s.replace(/\s*([ap])\.?m\.?$/i, (_, x: string) => ` ${x.toLowerCase()}m`)
-const HERE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone
-const HERE = HERE_TZ === 'Europe/London' ? 'UK' : HERE_TZ.split('/').pop()!.replace(/_/g, ' ')   // "Lisbon"
+const hereName = () => { const z = macZone(); return z === 'Europe/London' ? 'UK' : z.split('/').pop()!.replace(/_/g, ' ') }   // "Paris"
 const hereTime = (d: Date) => format(d, 'h aaa')
 function GutterHeader() {
   const s = secondClock()
-  return <div className="two-clock flex h-full items-end pb-1 text-[10.5px] font-semibold" title={`${HERE} time (this Mac's)` + (s ? `, and ${s.label} time (${s.tz})` : '')}>
-    <span className="text-ink2">{HERE}</span>{s && <span className="text-ink3">{s.label}</span>}</div>
+  return <div className="two-clock flex h-full items-end pb-1 text-[12px] font-semibold" title={`${hereName()} time (this Mac's)` + (s ? `, and ${s.label} time (${s.tz})` : '')}>
+    <span className="text-ink2">{hereName()}</span>{s && <span className="text-ink3">{s.label}</span>}</div>
 }
 function SlotWrapper({ value, children }: { value: Date; children?: ReactNode }) {
   const el = children as ReactElement<{ children?: ReactNode }> | undefined
@@ -66,8 +66,8 @@ export type Slot = {
 export const unconfirmed = (e?: CalEvent) => e?.reply === 'tentative' || e?.reply === 'not answered'
 export const REPLY_LABEL: Record<string, string> = { tentative: 'Tentative', 'not answered': 'Not answered', accepted: 'Accepted', organizer: 'You organise it', declined: 'Declined' }
 
-// The server sends London wall-clock times; the grid runs on this Mac's clock, so a timed event becomes the real moment
-// (14:00 London is 23:00 in Lisbon). An all-day event stays on its date wherever Sam is.
+// The server sends each meeting's exact moment; the grid runs on this Mac's clock, so it shows at the local time wherever Sam
+// is (22 Dec 2026: it had sent London times without saying so, and in France they were read as French ones). An all-day event stays on its date wherever Sam is.
 const at = (s: string, allDay = false) => (allDay ? new Date(s.length === 16 ? s + ':00' : s) : wall(s))
 
 export function toSlots(events: CalEvent[], meetings: Meeting[], todayIso: string): Slot[] {
@@ -92,9 +92,11 @@ export function toSlots(events: CalEvent[], meetings: Meeting[], todayIso: strin
 
 const KIND_LABEL: Record<Slot['kind'], string> = { recorded: 'Recorded in Granola', missed: 'Not recorded', meeting: 'Meeting', block: 'Time block', 'granola-only': 'Granola recording, no calendar match' }
 
-function SlotEvent({ event }: { event: Slot }) {
+// The library makes a timed event a button but not an all-day or month one: there its text is what the keyboard reaches.
+const press = (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); e.currentTarget.click() } }
+function SlotEvent({ event, ...cell }: { event: Slot; slotStart?: Date }) {
   return (
-    <span className="flex min-w-0 items-start gap-1">
+    <span className="flex min-w-0 items-start gap-1" {...('slotStart' in cell ? { role: 'button', tabIndex: 0, 'data-row-open': true, onKeyDown: press } : {})}>
       {(event.kind === 'recorded' || event.kind === 'granola-only') && <Mic size={11} aria-label="recorded" className="mt-[2px] shrink-0" />}
       {unconfirmed(event.event) && <CircleDashed size={11} aria-label={REPLY_LABEL[event.event!.reply!]} className="mt-[2px] shrink-0" />}
       <span className="break-words" style={{ display: '-webkit-box', WebkitBoxOrient: 'vertical', overflow: 'hidden', WebkitLineClamp: Math.max(1, Math.floor(((event.end.getTime() - event.start.getTime()) / 60000 - 6) / 15)) }}>{event.title}</span>
@@ -135,7 +137,7 @@ function Toolbar({ label, view, date, onNavigate, onView, onList, right }: Toolb
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
-      if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable) return
+      if (modalOpen() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable) return
       const map: Record<string, () => void> = { t: () => onNavigate('TODAY'), arrowleft: () => onNavigate('PREV'), arrowright: () => onNavigate('NEXT'),
         m: () => onView('month'), w: () => onView('week'), d: () => onView('day'), l: () => onList?.() }
       const f = map[e.key.toLowerCase()]
@@ -162,7 +164,7 @@ function Toolbar({ label, view, date, onNavigate, onView, onList, right }: Toolb
 const weekend = (d: Date) => d.getDay() === 0 || d.getDay() === 6
 function DayHeader({ date }: { date: Date }) {
   const today = isSameDay(date, new Date())
-  return <span className={cn('flex flex-col items-center leading-tight', weekend(date) && 'cal-weekend')}><span className="text-[11px] font-medium uppercase tracking-wide text-ink3">{format(date, 'EEE')}</span>
+  return <span className={cn('flex flex-col items-center leading-tight', weekend(date) && 'cal-weekend')}><span className="text-[12px] font-medium uppercase tracking-wide text-ink3">{format(date, 'EEE')}</span>
     <span className={cn('mt-0.5 inline-flex size-7 items-center justify-center rounded-full text-[15px] tabular-nums', today ? 'bg-accent font-semibold text-onaccent' : 'text-ink')}>{format(date, 'd')}</span></span>
 }
 function MonthDate({ date, label }: { date: Date; label: string }) {
@@ -176,12 +178,13 @@ export function CalendarGrid({ slots, onOpen, onList, right }: { slots: Slot[]; 
   const [pref, setPref] = usePersisted(calViewKey(), { view: (narrow ? Views.DAY : Views.WEEK) as View })
   const [date, setDate] = useState(() => new Date())
   const view = pref.view === Views.AGENDA ? (narrow ? Views.DAY : Views.WEEK) : pref.view
+  const zone = useSyncExternalStore(onZone, zoneNow)   // drawn again when the Mac changes zone
   const busy = useMemo(() => new Set(slots.filter((s) => !s.allDay && s.kind !== 'block').map((s) => format(s.start, 'yyyy-MM-dd'))), [slots])
   return (
     <div className="flex min-h-0 flex-1 gap-6">{/* fills the fixed canvas: the grid scrolls inside itself, the page does not */}
     <div className="assist-cal flex min-h-[420px] min-w-0 flex-1 flex-col">
       <div className="min-h-0 flex-1">
-      <BigCalendar<Slot>
+      <BigCalendar<Slot> key={zone}
         localizer={localizer}
         culture="en-GB"
         events={slots}
@@ -191,6 +194,7 @@ export function CalendarGrid({ slots, onOpen, onList, right }: { slots: Slot[]; 
         date={date}
         onNavigate={setDate}
         onSelectEvent={onOpen}
+        onKeyPressEvent={(s, e) => { const k = e as unknown as { key: string; preventDefault(): void }; if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); onOpen(s) } }}
         selectable={false}
         popup
         scrollToTime={new Date(1970, 0, 1, 7, 40)}  /* a little before 08:00 so that hour's label, which sits on its line, is not clipped */
@@ -208,7 +212,7 @@ export function CalendarGrid({ slots, onOpen, onList, right }: { slots: Slot[]; 
       />
       </div>
       {/* the colour key, folded away (each event also says what it is on hover) */}
-      <details className="group mt-1.5 text-[11.5px] text-ink3">
+      <details className="group mt-1.5 text-[12px] text-ink3">
         <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-full px-2 py-0.5 font-medium text-ink2 transition-colors hover:bg-panel2 hover:text-ink [&::-webkit-details-marker]:hidden">
           <ChevronRight size={12} aria-hidden className="transition-transform group-open:rotate-90" />Colour key</summary>
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 px-2">
@@ -247,22 +251,22 @@ function UpNext({ slots, onOpen }: { slots: Slot[]; onOpen: (s: Slot) => void })
         {next.length === 0 && <p className="px-1 py-2 text-[12.5px] text-ink2">No meetings in the next week.</p>}
         {days.map((d) => (
           <div key={d}>
-            <div className="px-1 pb-0.5 pt-2 text-[11px] font-semibold text-ink3">{dayName(new Date(d + 'T12:00:00'))}</div>
+            <div className="px-1 pb-0.5 pt-2 text-[12px] font-semibold text-ink3">{dayName(new Date(d + 'T12:00:00'))}</div>
             {next.filter((s) => format(s.start, 'yyyy-MM-dd') === d).map((s) => {
               const e = s.event!, label = soon(s), live = label === 'Now'
               const who = e.attendees.filter((n) => !mentionsMe(n)).map((n) => n.split(' ')[0])
               return (
-                <div key={s.id} role="button" tabIndex={0} onClick={() => onOpen(s)} onKeyDown={(k) => { if (k.key === 'Enter') onOpen(s) }}
+                <div key={s.id} onClick={() => onOpen(s)}
                   className={cn('group cursor-pointer rounded-lg border-l-2 px-2 py-1.5 transition-colors hover:bg-panel2', live ? 'border-l-accent bg-accentbg' : 'border-l-transparent')}>
-                  <div className="flex items-center gap-1.5 text-[11.5px] tabular-nums text-ink2">
+                  <div className="flex items-center gap-1.5 text-[12px] tabular-nums text-ink2">
                     <span>{format(s.start, 'HH:mm')}–{format(s.end, 'HH:mm')}</span>
-                    {label && <span className={cn('rounded-full px-1.5 text-[10.5px] font-semibold leading-[16px]', live ? 'bg-accent text-onaccent' : 'bg-panel2 text-ink')}>{label}</span>}
+                    {label && <span className={cn('rounded-full px-1.5 text-[12px] font-semibold leading-[16px]', live ? 'bg-accent text-onaccent' : 'bg-panel2 text-ink')}>{label}</span>}
                     {unconfirmed(e) && <CircleDashed size={11} aria-label={REPLY_LABEL[e.reply!]} className="shrink-0" />}
                   </div>
                   <div className="mt-0.5 flex items-start gap-2">
                     <div className="min-w-0 flex-1">
-                      <div className="line-clamp-2 text-[12.5px] font-medium leading-snug">{s.title}</div>
-                      {who.length > 0 && <div className="truncate text-[11.5px] text-ink3">with {who.slice(0, 3).join(', ')}{who.length > 3 ? ` +${who.length - 3}` : ''}</div>}
+                      <RowOpen className="line-clamp-2 text-[12.5px] font-medium leading-snug">{s.title}</RowOpen>
+                      {who.length > 0 && <div className="truncate text-[12px] text-ink3">with {who.slice(0, 3).join(', ')}{who.length > 3 ? ` +${who.length - 3}` : ''}</div>}
                     </div>
                     <JoinButton url={e.join_url} start={e.start} end={e.end} size="sm" className="mt-0.5" />
                   </div>
@@ -293,7 +297,7 @@ function MiniMonth({ date, view, busy, onPick }: { date: Date; view: View; busy:
         <div className="flex-1 text-center text-[13.5px] font-semibold" aria-live="polite">{format(month, 'MMMM yyyy')}</div>
         <button onClick={() => setMonth(addMonths(month, 1))} aria-label="Next month" title="Next month" className={nav}><ChevronRight size={15} aria-hidden /></button>
       </div>
-      <div className="grid grid-cols-7 text-center text-[11px] font-semibold">
+      <div className="grid grid-cols-7 text-center text-[12px] font-semibold">
         {MINI_DAYS.map((l, i) => <span key={i} className={cn('py-1', i >= 5 ? 'text-ink3' : 'text-ink2')}>{l}</span>)}
       </div>
       {rows.map((wk) => {
@@ -350,7 +354,7 @@ function PanelBrief({ e, upcoming }: { e: CalEvent; upcoming: boolean }) {
   const past = useQuery({ queryKey: ['prepBrief', e.id], queryFn: () => api.prepBrief(e.id), enabled: !upcoming })   // the window lists upcoming meetings only
   const brief = it?.brief ?? past.data?.brief ?? null
   const doc = useQuery({ queryKey: ['doc', brief?.doc_id, brief?.updated_at], queryFn: () => api.doc(brief!.doc_id), enabled: !!brief })
-  const run = useMutation({ mutationFn: (notes: string) => api.prepRun(e.id, notes), onSettled: () => { qc.invalidateQueries({ queryKey: ['prep'] }) } })
+  const run = useMutation({ meta: { quiet: true }, mutationFn: (notes: string) => api.prepRun(e.id, notes), onSettled: () => { qc.invalidateQueries({ queryKey: ['prep'] }) } })
   if (!brief && (!upcoming || e.attendees.length === 0)) return null
   const busy = !!it?.job?.running || run.isPending
   return (
@@ -403,7 +407,8 @@ export function MeetingPanel({ slot, meetings, people, onClose }: { slot: Slot; 
   const [panelW, setPanelW] = usePersisted<number>('assist-meeting-panel-width', 0)   // 0: the default
   const m = slot.meetingId ? meetings.find((x) => x.id === slot.meetingId) : undefined
   const doc = useQuery({ queryKey: ['doc', slot.meetingId], queryFn: () => api.doc(slot.meetingId!), enabled: !!slot.meetingId })
-  useEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k) }, [onClose])
+  const box = useRef<HTMLElement>(null)
+  useModal(box, true, onClose)
   const e = slot.event
   // what the pill passes: the recording when there is one, else the calendar event (its brief); a block with nobody invited none
   const target = m && m.status !== 'personal' ? { kind: 'meeting', ref: m.id.replace(/^m-/, '') } : e && slot.kind !== 'block' ? { kind: 'event', ref: e.id } : null
@@ -426,7 +431,7 @@ export function MeetingPanel({ slot, meetings, people, onClose }: { slot: Slot; 
     <>
       <div className="fixed inset-0 z-40 bg-black/20" onClick={onClose} />
       {/* wider by default, and Sam can drag its left edge (Sam, 22 Oct 2026); the width is remembered like the lists' */}
-      <aside role="dialog" aria-label={slot.title} style={{ width: `min(${panelW || PANEL_DEFAULT}px, 100vw)` }} className="fixed bottom-0 right-0 top-0 z-50 flex flex-col border-l border-line bg-panel shadow-2xl">
+      <aside ref={box} role="dialog" aria-modal="true" tabIndex={-1} aria-label={slot.title} style={{ width: `min(${panelW || PANEL_DEFAULT}px, 100vw)` }} className="fixed bottom-0 right-0 top-0 z-50 flex flex-col border-l border-line bg-panel shadow-2xl">
         <ListResizer side="left" width={panelW} onChange={setPanelW} label="Resize the meeting panel" min={440} max={1100} share={0.8} />
         <header className="border-b border-line px-5 pb-3 pt-3.5">
           <div className="flex items-center gap-2 text-[12.5px] text-ink2">

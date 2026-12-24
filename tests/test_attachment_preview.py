@@ -5,6 +5,7 @@ file written to a private temporary folder only while Quick Look renders it, a f
 downloaded it, and nothing written to the database. On a throwaway database and preview cache; Apple Mail and Quick Look
 are faked.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import os
 import tempfile
 import unittest
@@ -67,6 +68,23 @@ class AttachmentPreview(unittest.TestCase):
                                         "VALUES (?, ?, ?, 'application/octet-stream', 20, 0, 'file', 'text')", (self.mail, gid, name)).lastrowid)
         self.con.commit()
         self.pdf, self.deck_a, self.deck_b = (f"ma-{i}" for i in ids)
+
+    def test_an_attached_email_shows_its_subject_and_words(self):
+        """24 Dec 2026: it had shown as "attachment-1 · not downloaded"."""
+        inner = EmailMessage()
+        inner["Subject"], inner["From"], inner["To"] = "Contract: renewal 2027", "Ben Roe <ben@example.com>", "Ada <ada@example.com>"
+        inner.set_content("We accept the renewal at the same price.")
+        outer = EmailMessage()
+        outer["Subject"] = "See attached"
+        outer.set_content("As discussed.")
+        outer.add_attachment(inner)
+        a = applemail._attachments(outer, with_text=True)[0]
+        self.assertEqual((a["name"], a["downloaded"]), ("Contract renewal 2027.eml", True))
+        self.assertIn("We accept the renewal at the same price.", a["text"])
+        self.assertIn("From: Ben Roe", a["text"])
+        i, name, part = next(applemail._attachment_parts(outer))
+        self.assertEqual((i, name), (1, "Contract renewal 2027.eml"))
+        self.assertIn(b"We accept the renewal", applemail._part_bytes(part, name, {}))
 
     def test_the_original_is_read_by_name_and_number(self):
         self.assertEqual(previews.attachment_bytes(self.con, self.pdf)[:2], (PDF, "Offer.pdf"))
@@ -176,6 +194,23 @@ class AttachmentPreview(unittest.TestCase):
             self.msg = message()                                 # Apple Mail has it now: found once the miss is forgotten
             self.assertIn(b'"original":true', knowledge.api_document_card(self.pdf).body)
         self.assertIn(b'"original":null', knowledge.api_document_card("lf-1").body)
+
+    def test_a_file_quick_look_never_finishes_with_is_not_asked_for_again(self):
+        asked = []
+
+        def hangs(cmd, **k):
+            asked.append(k["timeout"])
+            raise previews.subprocess.TimeoutExpired(cmd, k["timeout"])
+        with mock.patch.object(previews.subprocess, "run", hangs):
+            self.assertIsNone(previews.thumbnail(self.con, self.deck_a, 160))   # the list shows the file's icon, not an error
+            with mock.patch.object(previews.time, "time", lambda t=previews.time.time(): t + 3600):
+                self.assertIsNone(previews.thumbnail(self.con, self.deck_a, 160))
+            self.assertEqual(len(asked), 1)                                     # an hour later: still not kept waiting
+            self.assertLessEqual(asked[0], 15)
+            self.assertIsNone(previews.quicklook(self.con, self.deck_a))        # the preview itself is asked for on its own
+            self.assertIsNone(previews.quicklook(self.con, self.deck_a))
+        self.assertEqual(len(asked), 2)
+        self.assertFalse([d for d in self.temps if d.exists()])
 
     def test_the_sender_cannot_name_the_temporary_file(self):
         seen = []

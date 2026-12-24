@@ -14,7 +14,6 @@ import os
 import re
 import subprocess
 import time
-import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -38,15 +37,6 @@ SF_DATALESS = 0x40000000  # macOS: placeholder whose content lives only in the c
 
 
 # ---------------------------------------------------------------- text
-def _xml_text(z, names, tag):
-    out = []
-    for n in names:
-        xml = z.read(n).decode("utf-8", "ignore")
-        xml = re.sub(r"</(w:p|a:p|si|row)>", "\n", xml)
-        out.append(" ".join(re.findall(rf"<{tag}[^>]*>([^<]*)</{tag}>", xml)).replace(" \n", "\n"))
-    return "\n".join(out)
-
-
 def html_text(html):
     """The readable text of an HTML page: no scripts, styles or tags; block elements end a line."""
     import html as _h
@@ -63,16 +53,9 @@ def extract(path, ext):
             return path.read_text(errors="ignore")[:MAX_TEXT]
         if ext in ("html", "htm"):
             return html_text(path.read_text(errors="ignore"))[:MAX_TEXT]
-        if ext == "docx":
-            with zipfile.ZipFile(path) as z:
-                return _xml_text(z, ["word/document.xml"], "w:t")[:MAX_TEXT]
-        if ext == "pptx":
-            with zipfile.ZipFile(path) as z:
-                slides = sorted((n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
-                return _xml_text(z, slides, "a:t")[:MAX_TEXT]
-        if ext == "xlsx":
-            with zipfile.ZipFile(path) as z:
-                return _xml_text(z, [n for n in z.namelist() if n == "xl/sharedStrings.xml"], "t")[:MAX_TEXT]
+        if ext in ("docx", "pptx", "xlsx"):
+            from . import filetext
+            return filetext.workbook(path, MAX_TEXT) if ext == "xlsx" else getattr(filetext, ext)(path)[:MAX_TEXT]
         if ext == "pdf":
             from pypdf import PdfReader
             r = PdfReader(str(path))
@@ -159,10 +142,8 @@ def scan(con, log=print):
             n += 1
             with_text += bool(text) or bool(unchanged and recent)
     gone = [r["id"] for r in con.execute("SELECT id, external_id FROM items WHERE source_id='local'") if r["external_id"] not in seen]
-    for iid in gone:
-        con.execute("DELETE FROM mentions WHERE ref_type='item' AND ref_id=?", (iid,))
-        con.execute("UPDATE fact_sources SET item_id=NULL WHERE item_id=?", (iid,))
-        con.execute("DELETE FROM items WHERE id=?", (iid,))
+    from . import lineage
+    lineage.forget_items(con, gone)   # with its cards, folders, links and graph touches (assist/lineage.py)
     db.finish_pull(con, pull, available=n + skipped_dup, pulled=n, noise=skipped_dup, complete=1)
     con.execute("UPDATE sources SET health='ok', note=? WHERE id='local'",
                 (f"{n} files · {skipped_dup} already in SharePoint/OneDrive · {cloud_only} cloud-only (metadata) · text kept {days or 'unlimited'} days",))

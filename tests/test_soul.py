@@ -1,8 +1,10 @@
 """The soul pages reach the agents whole (assist/soul.py): headed sections, not the first N characters; a renamed section falls
 back to the whole page; every section an agent is meant to carry exists in the live pages.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import re
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from assist import db, soul
@@ -49,8 +51,29 @@ class Parse(unittest.TestCase):
         self.assertIn("Beliefs", t)
 
 
-class Live(unittest.TestCase):
-    """Against the real pages in memory/context/: if Sam renames a heading an agent relies on, this says which."""
+class Filled(unittest.TestCase):
+    """A new user's pages still hold the questions they were set up with: no agent reads those as rules (24 Dec 2026)."""
+    def test_no_page_of_a_new_user_asks_the_model_to_fill_it_in(self):
+        root = Path(__file__).resolve().parent.parent / "templates/data/memory"
+        pages = [f for f in root.rglob("*.md") if f.name != "README.md"]
+        self.assertGreater(len(pages), 6)
+        for f in pages:
+            out = soul.filled(f.read_text())
+            self.assertNotRegex(out, r"(?m)^\s*(?:- )?_[^_\n]+", f.name)
+            self.assertNotRegex(out, r"(?m)^## .+\n+(?=## |\Z)", f.name)   # no heading without words
+
+    def test_what_the_user_wrote_stays(self):
+        mine = "# Voice\n\n## Email\n_Never more than five lines._\nGreeting: Hi.\n\n## Slack\n_How you write in Slack, if you use it._\n\n## Teams\n- _Anything else: mornings kept free, meetings clustered, buffers._\n- One line.\n"
+        out = soul.filled(mine)
+        self.assertIn("_Never more than five lines._", out)
+        self.assertIn("Greeting: Hi.", out)
+        self.assertNotIn("Slack", out)
+        self.assertIn("## Teams\n- One line.", out)
+
+
+class Starter(unittest.TestCase):
+    """Against the pages a new user starts with: every section an agent is meant to carry is there, with the rules that make
+    drafts and briefs good (24 Dec 2026: a new user had half of them)."""
 
     def test_every_section_an_agent_carries_exists(self):
         for key, label, name, wanted, how in soul.USES:
@@ -88,6 +111,21 @@ class Live(unittest.TestCase):
         self.assertTrue(all(x["exists"] for x in u.values()))
         self.assertFalse([x for v in u.values() for x in v["used_by"] if x["missing"]])
 
+
+@unittest.skipUnless(_home.REAL == _home.ROOT and (_home.REAL / soul.FILES["company"]).exists(), "a copy of the code without the user's own pages")
+class Live(Starter):
+    """The same against the user's own pages, read only: if they rename a heading an agent relies on, this says which. Only
+    where the code and the pages share a folder; elsewhere `assist.cli doctor` and the Soul tab say it."""
+    def setUp(self):
+        from assist import profile
+        p = mock.patch.object(db, "ASSIST", _home.REAL)
+        p.start()
+        self.addCleanup(p.stop)
+        profile.use(_home.REAL_PROFILE or _home.PROFILE)
+        self.addCleanup(profile.use, None)
+
+
+class OneWayIn(unittest.TestCase):
     def test_prompts_read_the_souls_through_this_module(self):
         # One way in, so a prompt cannot go back to clipping the page. (The importer only files the pages in the library.)
         for p in sorted((db.APP / "assist").glob("*.py")):

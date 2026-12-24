@@ -1,6 +1,7 @@
 """Actions that show what they answer and act with context (assist/action_context.py): an action's sources resolved for the
 page, the context pack Claude gets, and the Cowork hand-off (working copies, never the original).
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import urllib.parse

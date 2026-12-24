@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
 import { api, type ActionType } from '@/lib/api'
 import { cn } from '@/lib/util'
-import { Loading } from '@/components/ui'
+import { Wait } from '@/components/ui'
 import { Segmented } from '@/components/FilterBar'
 
 const HELP: Record<string, string> = { email: 'Drafts emails', teams: 'Drafts Teams messages', slack: 'Drafts Slack messages', create: 'Hands off to Claude', edit: 'Hands off to Claude', draft: 'Thinks it through in Claude', prep: 'Writes meeting briefs' }
@@ -27,7 +27,7 @@ function Row({ t, max }: { t: ActionType; max: number }) {
       <button onClick={() => setOpen(!open)} className={cn('grid w-full grid-cols-[minmax(0,1fr)_120px_70px_90px_20px] items-center gap-3 px-4 py-2.5 text-left hover:bg-panel2 max-md:grid-cols-[minmax(0,1fr)_70px_20px]', !t.measured && 'text-ink2')}>
         <span className="min-w-0">
           <span className="block truncate text-[14px] font-medium">{t.name}</span>
-          {t.sleepo && <span className="block truncate text-[11.5px] text-ink2">SleePO {HELP[t.sleepo]?.toLowerCase() ?? 'helps'}</span>}
+          {t.sleepo && <span className="block truncate text-[12px] text-ink2">SleePO {HELP[t.sleepo]?.toLowerCase() ?? 'helps'}</span>}
           <span className="mt-1 block h-1 bg-panel2" style={{ width: 120 }}><span className="block h-full bg-accent" style={{ width: `${(t.count / max) * 100}%` }} /></span>
         </span>
         <span className="max-md:hidden"><Spark weeks={t.weeks} /></span>
@@ -51,7 +51,7 @@ function Row({ t, max }: { t: ActionType; max: number }) {
 export function ActionTypes() {
   const [days, setDays] = useState<'30' | '60' | '90'>('30')
   const q = useQuery({ queryKey: ['actionProfile', days], queryFn: () => api.actionProfile(Number(days)) })
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const { types, by_person } = q.data
   const max = Math.max(1, ...types.map((t) => t.count))
   const total = types.filter((t) => t.measured).reduce((a, t) => a + t.count, 0)
@@ -79,10 +79,10 @@ export function ActionTypes() {
                 <div className="mt-1 flex h-1.5 overflow-hidden bg-panel2">
                   {Object.entries(p.channels).map(([ch, n]) => <span key={ch} title={`${ch}: ${n}`} className={cn('h-full', ch === 'Email' ? 'bg-ink' : ch === 'Teams' ? 'bg-accent' : 'bg-ink/40')} style={{ width: `${(n / tot) * 100}%` }} />)}
                 </div>
-                <div className="mt-0.5 text-[11.5px] text-ink2">{Object.entries(p.channels).map(([ch, n]) => `${ch} ${n}`).join(' · ')}</div>
+                <div className="mt-0.5 text-[12px] text-ink2">{Object.entries(p.channels).map(([ch, n]) => `${ch} ${n}`).join(' · ')}</div>
               </div>) })}
           </div>
-          <div className="mt-1.5 flex gap-3 text-[11.5px] text-ink2"><span className="inline-flex items-center gap-1"><span className="size-2 bg-ink" />Email</span><span className="inline-flex items-center gap-1"><span className="size-2 bg-accent" />Teams</span><span className="inline-flex items-center gap-1"><span className="size-2 bg-ink/40" />Slack</span></div>
+          <div className="mt-1.5 flex gap-3 text-[12px] text-ink2"><span className="inline-flex items-center gap-1"><span className="size-2 bg-ink" />Email</span><span className="inline-flex items-center gap-1"><span className="size-2 bg-accent" />Teams</span><span className="inline-flex items-center gap-1"><span className="size-2 bg-ink/40" />Slack</span></div>
         </aside>
       </div>
     </div>

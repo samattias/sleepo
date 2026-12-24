@@ -11,12 +11,13 @@ import { ExternalLink, ListChecks, Lock, Pin, Plus, X } from 'lucide-react'
 import { api, workBase, type TopicFile, type TopicPage as TopicData, type TopicSource } from '@/lib/api'
 import { ago } from '@/lib/time'
 import { cn } from '@/lib/util'
-import { Avatar, Empty, Loading } from '@/components/ui'
+import { AvatarStack, Wait } from '@/components/ui'
 import { FileIcon } from '@/components/FileIcon'
-import { ItemRow, WorkBar, useWork, type Work, type WorkItem } from '@/components/InitnfhgjcAlmi'
+import { ItemRow, WorkBar, useWork, type Work, type WorkItem } from '@/components/InitiativeWork'
 import { usePageTitle, useSearchSync } from '@/lib/nav'
 import { NewSince } from '@/components/NewSince'
 import { NextAction } from '@/components/NextAction'
+import { WhereTheyStand } from '@/components/Room'
 
 const pill = 'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors disabled:opacity-60'
 const HEALTH: Record<string, string> = { 'on track': 'bg-accent ring-1 ring-ink/30', 'at risk': 'bg-transparent ring-2 ring-inset ring-hot', 'off track': 'bg-hot', blocked: 'bg-hot' }
@@ -41,8 +42,7 @@ export function TopicPage({ id, open }: { id: number; open?: string }) {
   const act = useMutation({ mutationFn: (a: 'pin' | 'unpin' | 'task' | 'dismiss' | 'restore') => api.topicAction(id, a),
     onMutate: (a) => { if (a === 'pin' || a === 'unpin') qc.setQueryData<TopicData>(['topic', id], (d) => d && { ...d, pinned: a === 'pin' }); if (a === 'dismiss') setSetAside(true); if (a === 'restore') setSetAside(false) },
     onSettled: (_r, _e, a) => { refresh(); if (a === 'task') qc.invalidateQueries({ queryKey: ['tasks'] }) } })
-  if (q.isError) return <Empty>This topic is no longer top of mind: a later run did not name it. <Link to="/initiatives">Back to Top of mind</Link></Empty>
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} gone={<>This topic is no longer top of mind: a later run did not name it. <Link to="/initiatives">Back to Top of mind</Link></>} />
   const t = q.data
   const items = t.sources.map(item)
   const facts = [t.raised_by === 'you' ? 'You raised it' : t.raised_by ? `Raised by ${t.raised_by}` : '', t.meetings ? plural(t.meetings, 'meeting') : '', t.mails ? plural(t.mails, 'email thread') : '',
@@ -70,10 +70,7 @@ export function TopicPage({ id, open }: { id: number; open?: string }) {
             title={t.pinned ? 'Unpin: it goes when a run no longer names it' : 'Pin: kept first in Top of mind, and kept when a run no longer names it'}
             className={cn(pill, t.pinned ? 'bg-ink text-bg' : 'border border-line text-ink hover:border-ink')}>
             {t.pinned ? <><Pin size={13} aria-hidden className="fill-current" />Pinned</> : <><Pin size={13} aria-hidden />Pin</>}</button>
-          {faces.length > 0 && <div className="flex -space-x-1.5" aria-label="People in it">{faces.slice(0, 6).map((n) => {
-            const p = who(n); const face = <Avatar p={p ?? { name: n, avatar: '' }} size={26} />
-            return p?.id ? <Link key={n} to="/people/$id" params={{ id: String(p.id) }} title={n} className="rounded-full ring-2 ring-bg">{face}</Link>
-              : <span key={n} title={n} className="rounded-full ring-2 ring-bg">{face}</span> })}</div>}
+          {faces.length > 0 && <div aria-label="People in it"><AvatarStack names={faces.slice(0, 6)} person={who} size={26} max={6} ring="ring-bg" linked /></div>}
         </div>
       </header>
 
@@ -98,6 +95,8 @@ export function TopicPage({ id, open }: { id: number; open?: string }) {
       </section>
 
       <NextAction base={base} onTaken={refresh} />
+
+      {!t.private && <WhereTheyStand kind="topic" id={id} subject={t.title} />}
 
       <WorkBar subj={{ kind: 'topic', base, key: `topic-${id}`, name: t.title, work: t.work }} w={w} />
 
@@ -145,10 +144,10 @@ function FileCard({ f }: { f: TopicFile }) {
   return (
     <a href={f.url} target={external ? '_blank' : undefined} rel="noopener" title={`${f.name}\n${fileWhere(f)}${f.label ? ` · shared in “${f.label}”` : ''}`}
       className="group flex min-w-0 items-center gap-2.5 border border-line bg-panel px-2.5 py-2 font-normal text-ink no-underline transition-colors hover:border-ink">
-      <FileIcon name={f.name} share={f.share} size={30} fallback={<span className="grid h-8 w-9 shrink-0 place-items-center border border-line text-[10px] font-semibold tracking-wide text-ink2 group-hover:border-ink group-hover:text-ink">{typeOf(f)}</span>} />
+      <FileIcon name={f.name} share={f.share} size={30} fallback={<span className="grid h-8 w-9 shrink-0 place-items-center border border-line text-[12px] font-semibold tracking-wide text-ink2 group-hover:border-ink group-hover:text-ink">{typeOf(f)}</span>} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium">{f.name}</span>
-        <span className="block truncate text-[11.5px] text-ink3">{[byWho(f.who), f.ts && ago(f.ts)].filter(Boolean).join(' · ')}</span>
+        <span className="block truncate text-[12px] text-ink3">{[byWho(f.who), f.ts && ago(f.ts)].filter(Boolean).join(' · ')}</span>
       </span>
       <ExternalLink size={13} aria-hidden className="shrink-0 text-ink3 group-hover:text-ink" />
     </a>
@@ -161,7 +160,7 @@ function Said({ s, open, onOpen }: { s: TopicSource; open: boolean; onOpen: () =
   const files = s.files ?? []
   if (!lines.length && !files.length) return null
   return (
-    <div onClick={(e) => { if (!open && !(e.target as HTMLElement).closest('a')) onOpen() }}
+    <div data-mouse-extra onClick={(e) => { if (!open && !(e.target as HTMLElement).closest('a')) onOpen() }}
       className={cn('-mt-1 space-y-0.5 pb-2 pl-[59px] pr-3 max-sm:pl-4', !open && 'cursor-pointer')}>
       {lines.map((l, i) => <p key={i} className="line-clamp-2 text-[12.5px] leading-snug text-ink2 [overflow-wrap:anywhere]">
         {l.who && <span className="font-medium text-ink">{byWho(l.who)}</span>}

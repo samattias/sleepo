@@ -28,11 +28,11 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 import asyncio
 from pydantic import BaseModel
 
-from . import connections, db, llm
+from . import awake, connections, db, guard, llm
 from . import org
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
 from .retention import RETENTION_DAYS
-from . import web
+from . import views, web
 from .web import WEB_DIST, _nocache, _versions, con, snapshot   # shared with the route groups in assist/routes/
 
 ASSIST, ROOT = web.ASSIST, web.ROOT
@@ -41,6 +41,8 @@ app = FastAPI(title="Assist", docs_url="/api/reference", redoc_url=None)
 # Requests that change something or launch an app must come from the app itself. A web page in the browser can POST to
 # this localhost server without a CORS preflight, so check Origin (or Referer) on every non-GET request.
 TRUSTED_ORIGINS = {f"http://{h}:{p}" for h in ("localhost", "127.0.0.1") for p in sorted({8765, db.PORT, 5173})}   # this server's own port too (the demo copy)
+from . import outlook_addin as _outlook_addin  # noqa: E402
+TRUSTED_ORIGINS |= _outlook_addin.ORIGINS   # the Outlook pane, served by this server over https (assist/outlook_addin.py)
 
 
 TRUSTED_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
@@ -194,7 +196,9 @@ def salesforce_due(days=None):
 # .claude/settings.local.json is left out: it collects "always allow" clicks from interactive sessions (it allows
 # "pnpm build *", which runs any package.json a pull could write under inbox/). The project settings stay: they carry the skills.
 PULL_MODE = "default"
-PULL_SETTINGS = ["--setting-sources", "user,project"]
+# assist/guard.py checks every command and file before it is used (23 Dec 2026): the rules below allow every assist.cli command,
+# the project settings the same, "Read" any file, and "json.tool *" could write over one. Its refusals win over these rules.
+PULL_SETTINGS = ["--setting-sources", "user,project", "--settings", guard.settings("pull", ASSIST, scripts=db.APP / "scripts")]
 PROTECTED = ["Edit(CLAUDE.md)", "Edit(DESIGN.md)", "Edit(memory/**)", "Edit(.claude/**)", "Edit(assist/**)", "Edit(scripts/**)",
              "Edit(evals/**)", "Edit(briefs/**)", "Edit(drafts/**)", "Edit(tests/**)", "Edit(.git/**)"]
 ALLOWED = [f"Bash(python3 {SCRIPTS}/collect_granola.py)", f"Bash(python3 {SCRIPTS}/collect_granola.py --prune)", f"Bash(python3 {SCRIPTS}/reconcile_calendar.py)",
@@ -219,9 +223,9 @@ def log(line):
 # ---- refresh progress: named phases, each timed; past runs give the estimate for the next one
 PHASES = {"sync": ["Calendar", "Granola meetings", "Local files", "Mail sync", "Documents", "Open items"],
           "full": ["Calendar", "Granola meetings", "Local files", "Mail sync", "Mail (Claude)", "Salesforce", "Knowledge base",
-                   "Calendar, Teams, Slack", "Linking", "Documents", "Open items", "Initiatives", "Top of mind", "Next actions", "Tasks", "Meeting prep", "Meeting follow-ups"]}
+                   "Calendar, Teams, Slack", "Linking", "Documents", "Open items", "Who said what", "Where people stand", "Initiatives", "Top of mind", "Tasks", "Meeting prep", "Meeting follow-ups"]}
 DEFAULT_SECS = {"Calendar": 5, "Granola meetings": 40, "Local files": 20, "Mail sync": 30, "Mail (Claude)": 180, "Salesforce": 90, "Knowledge base": 300,
-                "Calendar, Teams, Slack": 150, "Linking": 10, "Documents": 60, "Open items": 150, "Initiatives": 90, "Top of mind": 120, "Next actions": 90, "Tasks": 100,
+                "Calendar, Teams, Slack": 150, "Linking": 10, "Documents": 60, "Open items": 150, "Who said what": 60, "Where people stand": 120, "Initiatives": 90, "Top of mind": 120, "Tasks": 100,
                 "Meeting prep": 180, "Meeting follow-ups": 150, "sync:Open items": 2}   # mode:phase overrides a phase that differs by mode
 HISTORY = db.db_path().parent / "refresh_history.json"
 
@@ -234,7 +238,7 @@ def _history():
 
 
 def _typical(mode, name):
-    runs = [r["phases"][name] for r in [x for x in _history().get(mode, []) if x.get("ok")][-7:] if name in r.get("phases", {})]
+    runs = [r["phases"][name] for r in [x for x in _history().get(mode, []) if x.get("ok") and not x.get("asleep")][-7:] if name in r.get("phases", {})]
     return sorted(runs)[len(runs) // 2] if runs else DEFAULT_SECS.get(f"{mode}:{name}", DEFAULT_SECS.get(name, 60))
 
 
@@ -251,7 +255,7 @@ def phase(name, status="running"):
         if j < i and x["status"] in ("pending", "running"):
             if x["status"] == "running":
                 x["secs"] = round(now - x["started"])
-            x["status"] = "done" if x["status"] == "running" else "skipped"
+            x["status"] = ("failed" if x.get("bad") else "done") if x["status"] == "running" else "skipped"
     x = STATE["phases"][i]
     if status == "running" and x["status"] != "running":
         x.update(status="running", started=now)
@@ -259,7 +263,23 @@ def phase(name, status="running"):
     elif status in ("done", "failed", "skipped"):
         if x["status"] == "running":
             x["secs"] = round(now - x["started"])
-        x["status"] = status
+        x["status"] = "failed" if x.get("bad") and status == "done" else status
+
+
+def fail(why, name=None):
+    """Record what went wrong in a phase (the one running when no name is given), once per phase and reason: the Refresh menu
+    and the run's history name it. The phase ends as failed; the rest of the refresh goes on."""
+    phases = STATE.get("phases") or []
+    name = name or next((x["name"] for x in phases if x["status"] == "running"), None) or (phases[STATE["phase_index"]]["name"] if phases else "Refresh")
+    x = next((x for x in phases if x["name"] == name), None)
+    if x:
+        x["bad"] = True
+        if x["status"] == "done":
+            x["status"] = "failed"
+    row = {"phase": name, "why": re.sub(r"\s+", " ", why or "").strip()[:200] or "it stopped without saying why"}
+    if row not in STATE.setdefault("failures", []):
+        STATE["failures"].append(row)
+    log(f"!! {name}: {row['why']}")
 
 
 def record_mail_pull(since, ok):
@@ -287,7 +307,7 @@ def phase_set(name, status):
             else:
                 if x["status"] == "running" and x.get("started"):
                     x["secs"] = round(now - x["started"])
-                x["status"] = status
+                x["status"] = "failed" if x.get("bad") and status == "done" else status
 
 
 def tagged_line(tag, line):
@@ -332,8 +352,9 @@ def _progress():
 def _record_history():
     phases = {x["name"]: x["secs"] for x in STATE["phases"] if x["status"] == "done" and x.get("secs") is not None}
     h = _history()
-    h.setdefault(STATE["mode"], []).append({"finished": time.strftime("%Y-%m-%dT%H:%M:%S"), "ok": STATE["ok"], "phases": phases,
-                                            "total": round(time.time() - STATE["started_ts"])})
+    h.setdefault(STATE["mode"], []).append({"started": STATE["started"].replace(" ", "T"), "finished": time.strftime("%Y-%m-%dT%H:%M:%S"), "ok": STATE["ok"],
+                                            "phases": phases, "total": round(time.time() - STATE["started_ts"]), "asleep": STATE.get("asleep") or 0,
+                                            "failures": STATE.get("failures") or [], "missing": STATE.get("missing") or [], "cut": bool(STATE.get("cut"))})
     h[STATE["mode"]] = h[STATE["mode"]][-20:]
     try:
         HISTORY.write_text(json.dumps(h, indent=1))
@@ -374,25 +395,42 @@ def claude_line(line):
         log(f"  Claude finished: {ev.get('subtype')} in {round((ev.get('duration_ms') or 0) / 1000)}s, {ev.get('num_turns')} turns")
 
 
-def run(cmd, cwd, env=None, on_line=None):
+# No step may run for ever: one that hung held up every later sync (23 Dec 2026). Seconds awake; the steps that write a lot get more.
+STEP_LIMIT = 45 * 60
+LONG_STEP = 90 * 60
+
+
+def _run(cmd, cwd, env=None, on_line=None, limit=STEP_LIMIT):
+    """Run one step into the log. Returns (exit code, why it failed: its last words, or that it was stopped)."""
     log("$ " + " ".join(shlex.quote(c) for c in cmd)[:400])
-    p = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
-    for line in p.stdout:
+    last = [""]
+
+    def line_in(line):
+        if line.strip() and not line.lstrip().startswith("{"):   # not a stream-json event
+            last[0] = line.strip()
         (on_line or log)(line)
-    p.wait()
-    log(f"(exit {p.returncode})")
-    return p.returncode == 0
+    rc, stopped = awake.stream(cmd, cwd, env, line_in, limit)
+    log(f"(exit {rc})")
+    if stopped:
+        return rc or 1, f"it took over {limit // 60} minutes and was stopped"
+    return rc, last[0] if rc else ""
+
+
+def run(cmd, cwd, env=None, on_line=None, limit=STEP_LIMIT):
+    return _run(cmd, cwd, env, on_line, limit)[0] == 0
 
 
 def run_rc(cmd, cwd, env=None):
     """run(), returning the exit code (callers that need to tell failures apart)."""
-    log("$ " + " ".join(shlex.quote(c) for c in cmd)[:400])
-    p = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
-    for line in p.stdout:
-        log(line)
-    p.wait()
-    log(f"(exit {p.returncode})")
-    return p.returncode
+    return _run(cmd, cwd, env)[0]
+
+
+def step(cmd, cwd, env=None, on_line=None, limit=STEP_LIMIT, name=None):
+    """A step the refresh needs: when it fails, its phase and its reason are kept (fail). Returns whether it worked."""
+    rc, why = _run(cmd, cwd, env, on_line, limit)
+    if rc:
+        fail(why or f"it stopped (exit {rc})", name)
+    return rc == 0
 
 
 def refresh(mode):
@@ -405,7 +443,7 @@ def refresh(mode):
         pass
     # which connectors are signed in (assist/connections.py): Claude's start-up report, about 5 s, beside the steps below.
     # A connector that needs a new sign-in shows in the header with a way to sign in, not only in this log.
-    connections.check_in_background("refresh", ASSIST)
+    probe = connections.check_in_background("refresh", ASSIST)
     phase("Calendar")
     # Calendar.app's local store (assist/applecal.py): moved meetings, removed or declined ones and Sam's replies, in seconds.
     # First, so the recordings below are matched against today's calendar. Exit 2 = no Full Disk Access, 3 = not synced lately.
@@ -424,10 +462,10 @@ def refresh(mode):
     elif cal_rc not in (0, 3):
         log(f"!! Calendar.app import failed (exit {cal_rc}); the calendar comes from the connector pull")
     phase("Granola meetings")
-    ok = run(["/usr/bin/python3", web.granola_script()], web.granola_dir(), env)
-    ok &= run(["/usr/bin/python3", f"{SCRIPTS}/collect_granola.py", "--prune"], ASSIST, env)
+    step(["/usr/bin/python3", web.granola_script()], web.granola_dir(), env)
+    step(["/usr/bin/python3", f"{SCRIPTS}/collect_granola.py", "--prune"], ASSIST, env)
     run(["/usr/bin/python3", f"{SCRIPTS}/reconcile_calendar.py"], ASSIST, env)   # match new recordings to the calendar now, not only in the full pull
-    ok &= run([PY, "-m", "assist.cli", "sync-granola"], ASSIST, env)
+    step([PY, "-m", "assist.cli", "sync-granola"], ASSIST, env)
     # screenshots of the shared screen through Granola's MCP (assist/granola_shots.py); after the notes, so they link.
     # Not part of ok: a missing sign-in (exit 2) leaves the rest of the refresh alone.
     shots_rc = run_rc([PY, "-m", "assist.cli", "granola-shots", "--days", "3" if mode == "sync" else "7"], ASSIST, env)
@@ -437,7 +475,7 @@ def refresh(mode):
     elif shots_rc:
         log(f"!! Granola screenshots failed (exit {shots_rc})")
     phase("Local files")
-    ok &= run([PY, "-m", "assist.cli", "scan-local"], ASSIST, env)
+    step([PY, "-m", "assist.cli", "scan-local"], ASSIST, env)
     from . import mailsync
     phase("Mail sync")
     # Apple Mail's local store (assist/applemail.py): Inbox and Sent in seconds, read only. Exit 2 = no Full Disk Access.
@@ -459,7 +497,7 @@ def refresh(mode):
     connections.note_local("apple-mail", "no-access" if local_rc == 2 else "ok" if local_mail
                            else "not-running" if local_rc == 0 and not _mail_running() else "ok")
     if mailsync.signed_in():
-        ok &= run([PY, "-m", "assist.cli", "mail-sync"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "mail-sync"], ASSIST, env)
     if mode == "full":
         claude = os.path.expanduser("~/.local/bin/claude")
         claude = claude if os.path.exists(claude) else "claude"
@@ -467,7 +505,13 @@ def refresh(mode):
         env = dict(env, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="1800000")   # if it does start background work, give it 30 min
         # 1. pulls: the only steps with connector tools. Mail, calendar/Teams/Slack and (weekly) Salesforce run side by side.
         pull_started = db.now()
+        phase_set("Mail sync", "done")   # its own time, not that of the pulls below (23 Dec 2026: "Mail sync, 2.7 hours")
         jobs = ["mail", "chat"] + (["salesforce"] if salesforce_due() else [])
+        # a connector that does not answer cannot be pulled from: said once at the top of the menu and on Sources, not tried
+        # twice every morning and counted as a failed refresh (17 to 23 Dec 2026)
+        crm_down = _connector_down("salesforce", probe) if "salesforce" in jobs else None
+        if crm_down:
+            jobs.remove("salesforce")
         if _chat_state().get("running"):   # the Messages page is pulling Teams and Slack right now: not twice at once
             jobs.remove("chat")
             log("Teams, Slack: the Messages page's pull is running; this refresh leaves them to it")
@@ -475,7 +519,9 @@ def refresh(mode):
             log("Mail: Inbox and Sent came from Apple Mail; the Claude mail pull only reads documents and the roadmap")
         if local_cal:
             log("Calendar: came from Calendar.app; the Claude chat pull reads only Teams and Slack")
-        if "salesforce" not in jobs:
+        if crm_down:
+            _skip_down("Salesforce", crm_down)
+        elif "salesforce" not in jobs:
             phase_set("Salesforce", "skipped")
             log("Salesforce: pulled within the last week, skipped (settings salesforce_every_days)")
         from . import kb_sync   # the knowledge base and product docs, weekly (assist/kb_sync.py)
@@ -484,7 +530,10 @@ def refresh(mode):
             kb_due = kb_sync.due(c)
         finally:
             c.close()
-        if kb_due:
+        kb_down = _connector_down(next((r["source"] for r in org.section("kb", {}).get("repos") or [] if r.get("source")), ""), probe) if kb_due else None
+        if kb_down:
+            _skip_down("Knowledge base", kb_down)
+        elif kb_due:
             jobs.append("kb")
         else:
             phase_set("Knowledge base", "skipped")
@@ -495,7 +544,7 @@ def refresh(mode):
             t0 = time.time()
             phase_set(PULL_PHASE[key], "running")
             if key == "kb":   # every note read through the connector, built in code (assist/kb_sync.py)
-                results[key] = run([PY, "-m", "assist.cli", "kb-sync"], ASSIST, env, on_line=lambda line: tagged_line("kb", line))
+                results[key] = step([PY, "-m", "assist.cli", "kb-sync"], ASSIST, env, on_line=lambda line: tagged_line("kb", line), limit=LONG_STEP, name=PULL_PHASE[key])
             elif key == "chat" and local_cal:   # Teams (built in code) and Slack side by side (Sam, 17 Nov 2026: faster)
                 r = teams_slack_pull(env=env, verbose=True)
                 log(f"[teams] {r.get('teams_note', '')}")
@@ -508,7 +557,10 @@ def refresh(mode):
                 prompt = render_pull(PULL_PROMPTS["docs" if key == "mail" and local_mail else key])
                 cmd = [claude, "-p", prompt, "--model", PULL_MODEL, "--permission-mode", PULL_MODE, *PULL_SETTINGS, "--output-format", "stream-json",
                        "--verbose", "--allowedTools"] + ALLOWED + ["--disallowedTools"] + PROTECTED
-                results[key] = run(cmd, ASSIST, env, on_line=lambda line, k=key: tagged_line(k, line))
+                rc, why = _run(cmd, ASSIST, env, on_line=lambda line, k=key: tagged_line(k, line))
+                results[key] = rc == 0
+                if rc and key == "mail" and local_mail:   # the other pulls are judged below, by what they brought in
+                    fail(f"documents not read: {why}" if why else "documents not read", PULL_PHASE[key])
             phase_set(PULL_PHASE[key], "done" if results[key] else "failed")
             for x in STATE.get("phases") or []:   # the pull's own wall time (parallel phases overlap)
                 if x["name"] == PULL_PHASE[key]:
@@ -520,8 +572,7 @@ def refresh(mode):
             t.start()
         for t in threads:
             t.join()
-        ok &= all(results.values())
-        ok &= run([PY, "-m", "assist.cli", "ingest"], ASSIST, env)            # anything a pull left in the queue
+        step([PY, "-m", "assist.cli", "ingest"], ASSIST, env, name=PULL_PHASE["chat"])   # anything a pull left in the queue
         # A Salesforce run that ends normally is not a pull (6 to 17 Nov 2026: every morning's run stopped within seconds,
         # stored nothing and the phase said done; Sources showed it 32 days old). Without a complete pull, retry it once
         # now, minutes later, and mark the phase failed if there is still none.
@@ -529,9 +580,7 @@ def refresh(mode):
             log("!! Salesforce: the run stored no complete pull; retrying it once")
             pull("salesforce")
             if not salesforce_pulled(pull_started):
-                phase_set(PULL_PHASE["salesforce"], "failed")
-                ok = False
-                log("!! Salesforce not pulled: the pipeline keeps its last complete pull (see Sources)")
+                fail("not pulled; the pipeline keeps its last complete pull", PULL_PHASE["salesforce"])
         if "chat" in jobs:   # the files shared in Teams chats (assist/chat_files.py; its own short run, not fatal)
             run([PY, "-m", "assist.cli", "chat-files"], ASSIST, env)
         from . import codebase   # the code base's clones, weekly, in the background: a fetch can take minutes (assist/codebase.py)
@@ -541,9 +590,9 @@ def refresh(mode):
         from . import github_stats   # the public repository's numbers, daily, in the development copy only (assist/github_stats.py)
         if github_stats.repo() and github_stats.due():
             run([PY, "-m", "assist.cli", "github-stats", "--due"], ASSIST, env)   # not fatal: GitHub's numbers wait for the next run
-        ok &= run([PY, "-m", "assist.cli", "sync-granola"], ASSIST, env)      # the calendar file the pull just wrote
+        step([PY, "-m", "assist.cli", "sync-granola"], ASSIST, env, name="Granola meetings")   # the calendar file the pull just wrote
         # everything below is built from the database, so the sources must be fresh first: check each one, retry the gaps once
-        report = pull_report(pull_started, calendar_since=cal_started if local_cal else None)
+        report = pull_report(pull_started, calendar_since=cal_started if local_cal else None, mail_since=local_started if local_mail else None)
         missing = [s for s, r in report.items() if not r["ok"]]
         waiting = _needs_signin(missing)   # a retry cannot sign in: it would fail the same way
         if waiting:
@@ -558,7 +607,7 @@ def refresh(mode):
             finally:
                 c.close()
             teams_capture.run(claude, tm, env=env, log=log, on_result=lambda ev: llm.record_stream_result(ev, "pull-retry-teams", tm))
-            report = pull_report(pull_started, calendar_since=cal_started if local_cal else None)
+            report = pull_report(pull_started, calendar_since=cal_started if local_cal else None, mail_since=local_started if local_mail else None)
             missing = [s for s in missing if s != "teams" or not report[s]["ok"]]
             if "teams" in missing:
                 log("!! Teams still not pulled: " + str(report["teams"]["note"]))
@@ -570,9 +619,17 @@ def refresh(mode):
             run(retry, ASSIST, env, on_line=claude_line)
             run([PY, "-m", "assist.cli", "ingest"], ASSIST, env)
             run([PY, "-m", "assist.cli", "sync-granola"], ASSIST, env)
-            report = pull_report(pull_started, calendar_since=cal_started if local_cal else None)
+            report = pull_report(pull_started, calendar_since=cal_started if local_cal else None, mail_since=local_started if local_mail else None)
         STATE["pulls"] = report
         still = [s for s, r in report.items() if not r["ok"]]
+        for s in still:   # judged by what is in, after the retry: a first attempt that failed and then worked is not a failure
+            fail(f"{report[s]['name']}: " + ("the connector needs you to sign in again" if s in waiting else report[s]["note"] or "not read to the end"),
+                 PULL_PHASE["mail"] if s.startswith("outlook.") else PULL_PHASE["chat"])
+        for k in ("mail", "chat", *(["salesforce"] if "salesforce" in jobs else [])):   # and one that ended badly but whose sources are all in ends as done
+            x = next((x for x in STATE["phases"] if x["name"] == PULL_PHASE[k]), None)
+            if x and x["status"] in ("failed", "running") and not x.get("bad"):
+                x["status"] = "done"
+        STATE["missing"] = [s for s in still if s not in waiting]   # the morning run tries once more for these (assist/scheduler.py)
         if still:
             log("!! STALE: the brief, actions and meeting briefs below are built without fresh data from: " + ", ".join(still))
         purge_tool_copies(started)
@@ -580,50 +637,52 @@ def refresh(mode):
         phase("Linking")
         # a full re-link every morning: new names, aliases and attendees reach older items too (incremental linking
         # only looks at new items); Sam's verdicts are kept
-        ok &= run([PY, "-m", "assist.cli", "link", "--full"], ASSIST, env)
+        run([PY, "-m", "assist.cli", "profiles-sync"], ASSIST, env)   # profile notes from memory/people into the copy packs read (assist/profiles.py)
+        run([PY, "-m", "assist.cli", "contacts"], ASSIST, env)   # outside people as people, before the re-link reaches them (assist/contacts.py)
+        step([PY, "-m", "assist.cli", "link", "--full"], ASSIST, env)
         run([PY, "-m", "assist.cli", "eval-links"], ASSIST, env)   # link quality trend (no model)
         run([PY, "-m", "assist.cli", "company-logos"], ASSIST, env)   # logos of companies new since the last run (assist/logos.py; network, no model)
         phase("Documents")   # document cards for new or changed text (assist/doccards.py), then a folder for every new document
-        ok &= run([PY, "-m", "assist.cli", "doc-cards"], ASSIST, env)
-        ok &= run([PY, "-m", "assist.cli", "doc-file"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "doc-cards"], ASSIST, env, limit=LONG_STEP)
+        step([PY, "-m", "assist.cli", "doc-file"], ASSIST, env)
         phase("Open items")
-        ok &= run([PY, "-m", "assist.cli", "loops", "all"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "loops", "all"], ASSIST, env)
         phase("Who said what")   # each speaker's main points and where open items were said (assist/speakers.py)
-        ok &= run([PY, "-m", "assist.cli", "speakers"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "speakers"], ASSIST, env)
+        phase("Where people stand")   # positions people took on the bets and topics, quotes checked (assist/positions.py; DESIGN-DYNAMICS.md);
+        run([PY, "-m", "assist.cli", "positions"], ASSIST, env)   # tool-free; a failure keeps what was recorded and does not fail the refresh
+        run([PY, "-m", "assist.cli", "room-suggest"], ASSIST, env)   # at most two task suggestions from it, found in code (assist/room_actions.py)
         phase("Initiatives")
-        ok &= run([PY, "-m", "assist.cli", "ini-tag", "--days", "7"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "ini-tag", "--days", "7"], ASSIST, env)
         phase("Top of mind")   # the topics of the last days, filed under the initiatives (assist/topics.py); tool-free, after who said what
         run([PY, "-m", "assist.cli", "topics"], ASSIST, env)   # a failed run keeps the last set and does not fail the refresh
-        phase("Next actions")   # one next best action per initiative and topic whose material changed (assist/next_action.py), tool-free;
-        run([PY, "-m", "assist.cli", "next-actions"], ASSIST, env)   # a failure keeps the last ones and does not fail the refresh
-        phase("Tasks")   # 22 Oct 2026: Tasks replaced Actions. Steps closed by evidence, new register items and the assistant's
-        # proposals become suggestions Sam accepts or dismisses (assist/tasks.py); nothing is added to his list without him
+        # No next actions, task suggestions or recommended emails here (Sam, 23 Dec 2026: "Cut the noise"): 762 suggestions in 30
+        # days, 5 taken up. A page writes its next action when it opens; Tasks › Suggest tasks and Drafts › Suggest emails do
+        # the others when he asks.
+        phase("Tasks")   # steps closed by evidence and new promises from the register (assist/tasks.py sync), no model
         # the past tasks rebuilt from what Sam did (assist/task_history.py): only the last complete week, when it is not built
-        # yet (Mondays); the suggestions just after read it. A failed week is retried next time and does not fail the refresh.
+        # yet (Mondays). A failed week is retried next time and does not fail the refresh.
         run([PY, "-m", "assist.cli", "task-history"], ASSIST, env)
-        ok &= run([PY, "-m", "assist.cli", "tasks", "all"], ASSIST, env)
-        # new emails Sam should send (Inbox › Drafts, assist/new_mail.py; 26 Oct 2026): an email-focused pass stored as task
-        # suggestions like the ones above. One tool-free run; a failure does not fail the refresh.
-        run([PY, "-m", "assist.cli", "drafts-suggest"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "tasks", "sync"], ASSIST, env)
         # No daily brief here (12 Oct 2026): the app had no place for it, and Tasks plus meeting briefs carry the day.
         # /brief still writes one on demand (assist/briefgen.py).
         # No weekly strategy memo (Sam, 29 Oct 2026: "we don't need it"; its page is gone). assist.cli strategy still writes one.
         phase("Meeting prep")   # tool-free: the pack is built from the database, the model only writes (assist/prepgen.py)
-        ok &= run([PY, "-m", "assist.cli", "prep-write", "--upcoming", "--days", "1"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "prep-write", "--upcoming", "--days", "1"], ASSIST, env, limit=LONG_STEP)
         phase("Meeting follow-ups")   # actions from what was said in the recorded meetings of the last 3 days (assist/followup.py), tool-free
-        ok &= run([PY, "-m", "assist.cli", "followup-write", "--recent"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "followup-write", "--recent"], ASSIST, env, limit=LONG_STEP)
     if mode != "full":   # the full refresh runs these after linking
         if STATE.get("documents", True):   # the onboarding agent's import leaves the cards to the next sync (a new install's
             phase("Documents")             # hundreds of files took 25 minutes of card runs, 16 Nov 2026); shown as skipped
-            ok &= run([PY, "-m", "assist.cli", "doc-cards"], ASSIST, env)
+            step([PY, "-m", "assist.cli", "doc-cards"], ASSIST, env)
         # new mail from Apple Mail is tied to its people, companies, bets and tasks now, not at the next bundle ingest
         # (17 Nov 2026: mail sat unlinked from 09:48 to 12:39); incremental, and the end of linking walks the graph (graph memory)
         run([PY, "-m", "assist.cli", "link"], ASSIST, env)
         # deterministic, well under a second: replies Sam sent since the last run close their open items, so the
         # register, Today and the Actions list stay current through the day (extraction and review stay in the full run)
         phase("Open items")
-        ok &= run([PY, "-m", "assist.cli", "loops", "sync"], ASSIST, env)
-        ok &= run([PY, "-m", "assist.cli", "tasks", "sync"], ASSIST, env)   # steps the register or Sam's mail closed (no model)
+        step([PY, "-m", "assist.cli", "loops", "sync"], ASSIST, env)
+        step([PY, "-m", "assist.cli", "tasks", "sync"], ASSIST, env)   # steps the register or Sam's mail closed (no model)
     # mail, chat and meeting notes linked to Sam's tasks (assist/task_links.py): same thread as a task's sources at once,
     # the model's match of new items in the background
     run([PY, "-m", "assist.cli", "task-links"], ASSIST, env)
@@ -640,16 +699,11 @@ def refresh(mode):
             log("Pre-drafts: writing recommended replies for new mail waiting on you, in the background")
     except Exception as e:
         log(f"!! pre-drafts could not start: {e}")
-    try:   # and a task proposed for each, shown in the Inbox's Create task tab (assist/tasks.py preplan)
-        from . import tasks as _tasks
-        if _tasks.spawn_preplan(ASSIST):
-            log("Task proposals: proposing a task for new mail waiting on you, in the background")
-    except Exception as e:
-        log(f"!! task proposals could not start: {e}")
     try:   # search by meaning: vectors for what is new in the search index (assist/embed.py; only once fastembed is installed)
         from . import embed
         if embed.available():
             run([PY, "-m", "assist.cli", "embed-sync"], ASSIST, env)
+            run([PY, "-m", "assist.cli", "retrieve-sync"], ASSIST, env)   # the passage index (assist/retrieve.py): new and changed records only
     except Exception as e:
         log(f"!! search by meaning not updated: {e}")
     try:   # what Sam told SleePO since the last run, kept as memories (assist/remember.py), in the background
@@ -664,7 +718,39 @@ def refresh(mode):
             log("Graph memory: reading what new material changed in your bets, topics and next briefs, in the background")
     except Exception as e:
         log(f"!! graph memory refresh could not start: {e}")
-    return ok   # the last phase is closed as done or failed by the caller
+    return not STATE.get("failures")   # the last phase is closed as done or failed by the caller
+
+
+def _skip_down(name, down):
+    """Leave a pull out because its connector cannot be used; the menu says why beside the phase."""
+    why = f"{down[1]} {'needs you to sign in again' if down[2] == 'needs-auth' else 'is not answering'}"
+    phase_set(name, "skipped")
+    for x in STATE.get("phases") or []:
+        if x["name"] == name:
+            x["note"] = why
+    log(f"!! {name}: skipped, {why}; what was read before is kept")
+
+
+def _connector_down(source_id, probe=None):
+    """The connector that feeds this source when it does not answer, asked again before giving up on it; else None."""
+    if probe:
+        probe.join(60)
+    for again in (False, True):
+        if again:
+            try:
+                connections.check("refresh", ASSIST)
+            except Exception:
+                pass
+        c = con()
+        try:
+            d = connections.down(c, source_id)
+        except Exception:
+            d = None
+        finally:
+            c.close()
+        if not d:
+            return None
+    return d
 
 
 def _needs_signin(source_ids):
@@ -688,9 +774,10 @@ def _mail_running():
 PULL_SOURCES = {"outlook.inbox": "Mail (inbox)", "outlook.sent": "Mail (sent)", "teams": "Teams", "slack": "Slack", "calendar": "Calendar"}
 
 
-def pull_report(since, calendar_since=None):
+def pull_report(since, calendar_since=None, mail_since=None):
     """Per source: did this run record a complete pull, and what is the newest item now? (pulls rows the ingest wrote).
-    calendar_since: the calendar came from Calendar.app at the start of the run, before the pulls."""
+    calendar_since, mail_since: when they came from Calendar.app and Apple Mail at the start of the run, before the pulls (23 Dec
+    2026: mail was judged by the pulls alone, called missing, and a Claude run asked for it again each morning)."""
     c = con()
     try:
         out = {}
@@ -699,7 +786,7 @@ def pull_report(since, calendar_since=None):
             # A complete pull anywhere in the run wins: a later, partial retry must not hide it (16 Oct 2026)
             r = c.execute("SELECT complete, note, pulled, finished_at FROM pulls WHERE source_id=? AND started_at >= ? "
                           "AND agent NOT IN ('claude-code (prototype)', 'importer') ORDER BY complete DESC, id DESC LIMIT 1",
-                          (sid, calendar_since if sid == "calendar" and calendar_since else since)).fetchone()
+                          (sid, (calendar_since if sid == "calendar" else mail_since if sid.startswith("outlook.") else None) or since)).fetchone()
             newest = c.execute("SELECT MAX(ts) FROM items WHERE source_id=?", (sid,)).fetchone()[0]
             ok = bool(r) and bool(r["complete"])
             out[sid] = {"name": name, "ok": ok, "pulled": r["pulled"] if r else None, "newest": newest,
@@ -756,16 +843,21 @@ def purge_tool_copies(since):
 
 def worker(mode, documents=True):
     STATE.update({"running": True, "mode": mode, "documents": documents, "started": time.strftime("%Y-%m-%d %H:%M:%S"), "started_ts": time.time(), "finished": None,
-                  "ok": None, "log": "", "tools": 0, "phase_index": 0,
+                  "ok": None, "log": "", "tools": 0, "phase_index": 0, "failures": [], "missing": [], "cut": False, "asleep": 0, "pulls": None,
                   "phases": [{"name": n, "status": "pending", "started": None, "secs": None} for n in PHASES[mode]]})
-    try:
-        STATE["ok"] = refresh(mode)
-    except Exception as e:  # pragma: no cover
-        log(f"error: {e}")
-        STATE["ok"] = False
+    clock = awake.Clock()
+    with awake.hold():   # no idle sleep while it works
+        try:
+            STATE["ok"] = refresh(mode)
+        except Exception as e:  # what stopped it is kept, with the phase it was in
+            fail(f"the refresh stopped here: {type(e).__name__}: {e}")
+            STATE["ok"] = False
+            STATE["cut"] = True
+    asleep = clock.asleep()
+    STATE["asleep"] = asleep if asleep > 60 else 0
     for x in STATE["phases"]:
         if x["status"] == "running":
-            phase(x["name"], "done" if STATE["ok"] else "failed")
+            phase(x["name"], "done")   # as failed when something in it failed
     _record_history()   # failed runs too, so a bad morning is visible; estimates use successful runs only (_typical)
     STATE["running"] = False
     STATE["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -803,7 +895,7 @@ def _meta_profile():
     """The user's profile for the app (assist/profile.py): who "me" is, names, time zone, locale, sign-off (16 Nov 2026)."""
     from . import profile
     p = profile.get()
-    keep = ("full_name", "first_name", "emails", "aliases", "speaker_label", "role", "role_short", "pronouns", "timezone", "locale",
+    keep = ("full_name", "first_name", "emails", "aliases", "speaker_label", "role", "role_short", "pronouns", "timezone", "timezone_follows", "locale",
             "signoff", "spelling", "second_timezone", "second_timezone_label", "manager", "manager_pronouns", "meeting_days", "meeting_hours", "plan_file", "plan_title")
     out = {k: p[k] for k in keep}
     out["names"] = profile.names()
@@ -856,7 +948,7 @@ def _store_counts():
 def api_today():
     d = snapshot()
     return _nocache({"brief": d["brief"], "calendar_today": [e for e in d["calendar"]["events"] if e["date"] == d["built_iso"] and not e["cancelled"]],
-                     "built_iso": d["built_iso"], "sources": d["sources"], "coverage": d["coverage"],
+                     "built_iso": d["built_iso"], "sources": d["sources"],   # every page reads this one (the Meetings badge): keep it small
                      "meetings_status": {k: sum(1 for m in d["meetings"] if m["status"] == k) for k in ("analysed", "digested", "pending", "personal")}})
 
 
@@ -915,13 +1007,9 @@ def api_refresh_mail():
         after = {r[0] for r in c.execute(unread)}
     finally:
         c.close()
-    if loops.returncode == 0:   # new mail waiting on Sam gets its recommended reply, and a proposed task, in the background
-        from . import replies, tasks as _tasks
+    if loops.returncode == 0:   # new mail waiting on Sam gets its recommended reply in the background
+        from . import replies
         replies.spawn_predraft(ASSIST)
-        try:
-            _tasks.spawn_preplan(ASSIST)
-        except Exception:
-            pass
     return _nocache({"ok": True, "secs": round(time.time() - t0, 1), "new": new, "last": last, "mail_running": applemail.mail_running(),
                      "loops_ok": loops.returncode == 0, "read": len(before - after), "unread": len(after)})
 
@@ -1182,11 +1270,11 @@ def api_meetings():
 @app.get("/api/sources")
 def api_sources():
     d = snapshot()
-    counts = {k: sum(len(t["rows"]) for t in v) for k, v in d["streams"].items()}
+    counts = {}
     c = con()
     try:   # stored items are the real count (e.g. every mail envelope since 1 Jul), not the rows of the last pull summaries
         for r in c.execute("SELECT source_id, COUNT(*) AS n FROM items GROUP BY source_id"):
-            counts[r["source_id"]] = max(counts.get(r["source_id"], 0), r["n"])
+            counts[r["source_id"]] = r["n"]
         from . import gaps, source_status   # live freshness, the same definition as /api/sources/status and the Today widget
         status = source_status.systems(c)
         gap_list = gaps.listing(c)
@@ -1216,7 +1304,11 @@ def _source_pulls(c, keep=12):
 
 @app.get("/api/streams/{sid}")
 def api_stream(sid: str):
-    return _nocache(snapshot()["streams"].get(sid, []))
+    c = con()
+    try:
+        return _nocache(views.stream(c, sid))
+    finally:
+        c.close()
 
 
 class Status(BaseModel):
@@ -1493,7 +1585,10 @@ def api_agents():
 def status():
     progress, left = _progress() if STATE["running"] else (None, None)
     elapsed = round(time.time() - STATE["started_ts"]) if STATE.get("started_ts") and STATE["running"] else None
-    return JSONResponse({**STATE, "progress": progress, "eta_secs": left, "elapsed_secs": elapsed}, headers={"Cache-Control": "no-store"})
+    # the last full refresh too: the quick sync takes over STATE every half hour, and a restart empties it
+    full = (_history().get("full") or [None])[-1]
+    last = {k: full.get(k) for k in ("started", "finished", "ok", "total", "asleep", "failures", "missing")} if full else None
+    return JSONResponse({**STATE, "progress": progress, "eta_secs": left, "elapsed_secs": elapsed, "last_full": last}, headers={"Cache-Control": "no-store"})
 
 
 @app.on_event("startup")
@@ -1569,12 +1664,22 @@ REBUILDING = """<!doctype html><meta charset="utf-8"><meta name="viewport" conte
 <p>Updating the app… this page reloads by itself.</p><script>setTimeout(()=>location.reload(),1500)</script>"""
 
 
+# What the app's page may load (23 Dec 2026): its own files, Inter from Google Fonts and Office's viewer in a frame. Text the page
+# shows can come from an email (an answer, a message): without this, an image address in it was fetched from anywhere, and an
+# address can carry private text out. The Markdown component shows such an image as a link (components/ui.tsx); this is the
+# second line. An email's remote images load in their own frame, on the user's click (/api/mail/frame).
+_OFFICE = " ".join(f"https://*.{h}" for h in ("sharepoint.com", "office.com", "office.net", "officeapps.live.com", "microsoftonline.com", "live.com", "microsoft.com"))
+PAGE_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; "
+            f"frame-src 'self' {_OFFICE}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index():
     """The React app. While a build is rewriting dist/, wait for it."""
     for _ in range(20):
         try:
-            return HTMLResponse((WEB_DIST / "index.html").read_text(), headers={"Cache-Control": "no-store"})
+            return HTMLResponse((WEB_DIST / "index.html").read_text(), headers={"Cache-Control": "no-store", "Content-Security-Policy": PAGE_CSP})
         except FileNotFoundError:
             await asyncio.sleep(0.25)
     return HTMLResponse(REBUILDING, headers={"Cache-Control": "no-store"})
@@ -1593,6 +1698,21 @@ from .routes import codebase as _codebase_routes  # noqa: E402  (Knowledge › P
 app.include_router(_codebase_routes.router)
 from .routes import updates as _updates_routes  # noqa: E402  (Check for updates / Update now, assist/updates.py)
 app.include_router(_updates_routes.router)
+from .routes import outlook as _outlook_routes  # noqa: E402  (SleePO inside Outlook, assist/outlook_addin.py)
+app.include_router(_outlook_routes.router)
+from .routes import dynamics as _dynamics_routes  # noqa: E402   reading the room (assist/dynamics.py, DESIGN-DYNAMICS.md)
+app.include_router(_dynamics_routes.router)
+from .routes import usage as _usage_routes  # noqa: E402   what the user uses, kept on this Mac (assist/usage.py)
+app.include_router(_usage_routes.router)
+
+
+@app.on_event("startup")
+def _start_outlook_listener():
+    """https://localhost:8767 for the Outlook pane, once its certificate exists (`assist.cli outlook-addin setup`)."""
+    try:
+        _outlook_addin.serve_in_background(app)
+    except Exception as e:   # the app itself must start regardless
+        print("!! Outlook add-in listener:", e)
 PREP_JOBS = _meetings.PREP_JOBS   # the Agents page's view of running meeting briefs
 
 

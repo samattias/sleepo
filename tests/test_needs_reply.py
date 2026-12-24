@@ -1,6 +1,7 @@
 """What waits on Sam: only mail and messages that ask him for something (assist/replies.py asked / chat_asked), threads
 matched across Apple Mail and Microsoft 365 ids, and the register cleaned up from evidence (assist/loops.py: done actions
 as evidence, reworded duplicates). Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import unittest
 
@@ -55,6 +56,14 @@ class ChatAsked(unittest.TestCase):
     def chat(self, body, kind="group"):
         return replies.chat_asked({"body_text": body, "conversation_kind": kind})[0]
 
+    def test_an_app_waits_for_nothing(self):
+        """24 Dec 2026: a Jira notice in Slack was the one message he "owed an answer", with a button to draft it."""
+        r = {"body_text": "*@Harper mentioned you in a comment on a Question* can you check?", "conversation_kind": "dm"}
+        for who in ("Jira", "Slackbot", "bot B0EXAMPLE01", "Server Monitor", "Nico Osborne (bot)", "Jenkins"):
+            self.assertEqual(replies.chat_asked({**r, "author": who}), (False, "from an app, not a person"), who)
+        for who in ("Harper Brook", "Paul Jenkins", "Dana Talbot", None):
+            self.assertTrue(replies.chat_asked({**r, "author": who})[0], who)
+
     def test_link_question_mark_is_not_a_question(self):
         self.assertFalse(self.chat("Here is an updated version https://x.sharepoint.com/:u:/g/file.html?e=aLzibI", kind="dm"))
         self.assertTrue(self.chat("Can you look at the updated version?", kind="dm"))
@@ -96,6 +105,45 @@ class Threads(Base):
         got = {m["id"]: m for m in replies.inbox(self.con)}
         self.assertFalse(got[a]["latest"])
         self.assertTrue(got[b]["needs_reply"])
+
+    # 24 Dec 2026: someone else writing after a question took it off the list, though he answered those as often as the rest
+    def test_a_question_stays_when_someone_else_writes_after_it(self):
+        a = self.mail("inbox", "rowan.lowell@acme.example", [SAM, "gray.selby@acme.example"], "Deck review", 3, conv="d1", body="Hi Sam,\nCan you approve the scope?")
+        b = self.mail("inbox", "gray.selby@acme.example", ["rowan.lowell@acme.example"], "Re: Deck review", 2, conv="d1", name="Selby, Gray", body="Hi Rowan,\nFine from my side.")
+        got = {m["id"]: m for m in replies.inbox(self.con)}
+        self.assertEqual((got[a]["needs_reply"], got[a]["reply_why"]), (True, "addressed to you by name; Gray has written since"))
+        self.assertFalse(got[b]["needs_reply"])
+        loops.sync(self.con, log=lambda *_: None)
+        self.assertEqual(self.status(a), ("open", None))
+        self.mail("sentitems", SAM, ["rowan.lowell@acme.example"], "Re: Deck review", 1, conv="d1", body="Approved.")   # one answer settles the thread
+        self.assertFalse(any(m["needs_reply"] for m in replies.inbox(self.con)))
+
+    def test_a_question_the_thread_has_moved_on_from_waits_five_days(self):
+        """He answered those within 4.8 days at the latest: after that it is what others wrote since that counts."""
+        for n, days in (("Topic A", 4), ("Topic B", 6)):
+            q = self.mail("inbox", "rowan@acme.example", [SAM, "don@acme.example"], n, days, conv=n, name="Rowan Lowell", body="Hi Sam,\nCan you confirm the date?")
+            self.mail("inbox", "don@acme.example", [SAM, "rowan@acme.example"], f"Re: {n}", days - 1, conv=n, name="Ellis Ingram", body="Fine for me, thanks Rowan.")
+        waits = {m["subject"] for m in replies.inbox(self.con) if m["needs_reply"]}
+        self.assertEqual(waits, {"Topic A"})
+        alone = self.mail("inbox", "rowan@acme.example", [SAM], "Topic C", 9, conv="Topic C", name="Rowan Lowell", body="Hi Sam,\nCan you confirm the date?")
+        self.assertIn(alone, [m["id"] for m in replies.inbox(self.con) if m["needs_reply"]])   # last in its thread: it still waits
+
+    def test_only_the_newest_question_of_a_thread_waits(self):
+        a = self.mail("inbox", "rowan.lowell@acme.example", [SAM], "Deck review", 4, conv="d2", body="Hi Sam,\nCan you approve the scope?")
+        b = self.mail("inbox", "rowan.lowell@acme.example", [SAM], "Re: Deck review", 3, conv="d2", body="Hi Sam,\nAny view?")
+        c = self.mail("inbox", "gray.selby@acme.example", ["rowan.lowell@acme.example"], "Re: Deck review", 2, conv="d2", body="Hi Rowan,\nFine from my side.")
+        self.assertEqual([m["id"] for m in replies.inbox(self.con) if m["needs_reply"]], [b])
+        loops.mark_reply(self.con, b, False)   # no response needed: the older question does not come up in its place
+        self.assertEqual([m["id"] for m in replies.inbox(self.con) if m["needs_reply"]], [])
+        self.assertTrue(a < b < c)
+
+    def test_a_forward_to_a_colleague_does_not_answer_the_sender(self):
+        a = self.mail("inbox", "rowan.lowell@acme.example", [SAM], "Joint session", 3, conv="d3", body="Hi Sam,\nCan we meet next week?")
+        self.mail("sentitems", SAM, ["gray.selby@acme.example"], "FW: Joint session", 2, conv="d3", body="Gray, can you take this?")
+        got = {m["id"]: m for m in replies.inbox(self.con)}[a]
+        self.assertEqual((got["answered"], got["needs_reply"]), (False, True))
+        self.mail("sentitems", SAM, ["rowan.lowell@acme.example"], "Re: Joint session", 1, conv="d3", body="Yes, Tuesday.")
+        self.assertTrue({m["id"]: m for m in replies.inbox(self.con)}[a]["answered"])
 
     def test_conversation_view_holds_sams_replies_across_ids(self):
         # the Inbox's conversation: received and sent, under either id; same subject with other people is another thread

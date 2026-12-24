@@ -82,15 +82,28 @@ def _day(ts):
 
 
 def _shown(a):
-    return f"(COALESCE({a}.verdict, '') = 'confirmed' OR ({a}.verdict IS NULL AND {a}.confidence >= 0.6))"
+    from . import entities
+    return entities.shown_sql(a)   # the one display rule (entities.shown_sql)
 
 
 def _profile(name):
-    """SleePO's own notes on them (memory/people/<name>.md): the relationship line and the sections worth knowing."""
-    p = db.ASSIST / "memory" / "people" / f"{name}.md"
-    if not p.exists():
-        return ""
-    t = p.read_text()
+    """SleePO's own notes on them: the relationship line and the sections worth knowing. Read from the database copy every
+    other pack reads (kept in step with memory/people/<name>.md by assist/profiles.py), the file only when there is none."""
+    t = ""
+    try:
+        c = db.connect()
+        try:
+            r = c.execute("SELECT profile_md FROM people WHERE name=?", (name,)).fetchone()
+            t = (r["profile_md"] if r else "") or ""
+        finally:
+            c.close()
+    except Exception:
+        t = ""
+    if not t:
+        p = db.ASSIST / "memory" / "people" / f"{name}.md"
+        if not p.exists():
+            return ""
+        t = p.read_text()
     rel = re.search(r"^relationship:\s*(.+)$", t, re.M)
     keep = []
     for m in re.finditer(r"^## (.+)\n([\s\S]*?)(?=^## |\Z)", t, re.M):
@@ -117,7 +130,7 @@ def pack(con, pid):
         L += ["", prof]
 
     # open between them (the register), oldest first
-    rows = con.execute("SELECT * FROM loops WHERE person_id=? AND status IN ('open','snoozed') ORDER BY origin_at", (pid,)).fetchall()
+    rows = con.execute(f"SELECT * FROM loops WHERE person_id=? AND status IN ('open','snoozed') AND {loops.worth_raising()} ORDER BY origin_at", (pid,)).fetchall()
     if rows:
         L += ["", f"## Open between {USER.first} and {first} (open items: replies and promises {USER.first} owes, things {first} owes)"]
         for r in rows:
@@ -204,15 +217,16 @@ def prompt(p):
 
 def clean(raw, refs):
     """Keep only references the pack holds; a raise point left without one is dropped."""
+    from . import tasks
     raw = raw if isinstance(raw, dict) else {}
-    sit = re.sub(r"\[([^\]]+)\]", lambda m: m.group(0) if m.group(1) in refs else "", str(raw.get("situation") or ""))
+    sit = re.sub(r"\[([^\]]+)\]", lambda m: m.group(0) if m.group(1) in refs else "", tasks.prose(str(raw.get("situation") or ""), tasks.ADDRESS))
     sit = re.sub(r"\s+([.,;])", r"\1", re.sub(r"[ \t]{2,}", " ", sit)).replace("—", ", ").strip()
     out = []
     for x in raw.get("raise") or []:
         if not isinstance(x, dict):
             continue
         rs = [r for r in (x.get("refs") or []) if r in refs]
-        t = re.sub(r"\s*\[[^\]]*\]", "", str(x.get("text") or "")).replace("—", ", ").strip()
+        t = re.sub(r"\s*\[[^\]]*\]", "", tasks.prose(str(x.get("text") or ""), tasks.ADDRESS)).replace("—", ", ").strip()
         if t and rs:
             out.append({"text": _clip(t, 220), "refs": rs[:3]})
     return {"situation": _clip(sit, 900), "raise": out[:3]}

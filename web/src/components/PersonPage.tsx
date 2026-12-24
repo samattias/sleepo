@@ -15,13 +15,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { CalendarClock, Check, CircleDot, ExternalLink, FileText, Hash, Lock, Mail, MessageSquare, RefreshCw, Video, X, type LucideIcon } from 'lucide-react'
 import { api, type Loop, type Person, type PersonDoc, type PersonPageData, type PersonSaid, type PersonSummaryRef, type PersonTopic, type PersonUpcoming } from '@/lib/api'
+import { removed, short } from '@/lib/notice'
 import { cn, joinLabel } from '@/lib/util'
 import { isMe as isUser } from '@/lib/profile'
 import { personPill } from '@/lib/assistPills'
 import { AssistPill } from './AssistPill'
 import { PersonActivity } from './PersonActivity'
+import { PersonRoomBlock } from './Room'
 import { PersonLink } from './PersonLink'
-import { Avatar, AvatarStack, btnClass, Loading, Markdown, Segmented } from './ui'
+import { Avatar, AvatarStack, btnClass, Loading, Markdown, Segmented, Wait } from './ui'
 import { TZ, LOCALE } from '@/lib/time'
 
 export const PERSON_TABS = ['overview', 'activity', 'said', 'documents', 'profile'] as const   // 'said' is History › In their words
@@ -48,7 +50,7 @@ const more = 'text-[13px] font-medium underline decoration-accent decoration-2 u
 export function PersonView({ id, tab = 'overview', people, me, onTab }: { id: string; tab?: PersonTab; people: Person[]; me: ReactNode; onTab: (t: PersonTab) => void }) {
   const p = useQuery({ queryKey: ['person', id], queryFn: () => api.person(id) })
   const page = useQuery({ queryKey: ['person-page', id], queryFn: () => api.personPage(id) })
-  if (!p.data) return <Loading />
+  if (!p.data) return <Wait q={p} gone="SleePO has no page for this person." />
   const x = p.data, d = page.data
   const first = x.name.split(' ')[0]
   const num = Number(id.match(/\d+$/)?.[0] ?? 0)
@@ -151,6 +153,7 @@ function Overview({ d, pageId, id, name, onTab }: { d: PersonPageData; pageId: s
   return <>
     <Stand d={d} pageId={pageId} />
     <Between d={d} pageId={pageId} first={first} name={name} />
+    <PersonRoomBlock id={id} first={first} />
     {(d.topics ?? []).length > 0 && <Block title="On the table" right={<Link to="/initiatives" className={more}>Top of mind</Link>}>
       <ul className="border border-line bg-panel">{(allTopics ? d.topics : d.topics.slice(0, 3)).map((t) => <TopicRow key={t.id} t={t} first={first} />)}</ul>
       {d.topics.length > 3 && <button onClick={() => setAllTopics(!allTopics)} className="mt-1.5 text-[12.5px] text-ink2 hover:text-ink">{allTopics ? 'Show fewer' : `${d.topics.length - 3} more ${first} is part of`}</button>}
@@ -266,8 +269,9 @@ function LoopGroup({ title, ls, ...rest }: { title: string; ls: Loop[]; name: st
 function Between({ d, pageId, first, name }: { d: PersonPageData; pageId: string; first: string; name: string }) {
   const qc = useQueryClient()
   const [older, setOlder] = useState(false)
+  const reload = () => qc.invalidateQueries({ queryKey: ['person-page', pageId] })
   const set = useMutation({ mutationFn: ({ id, status }: { id: number; status: 'done' | 'dropped' }) => api.loopSet(id, status),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['person-page', pageId] }) })
+    onSuccess: (_, { id, status }) => { reload(); removed(`${status === 'done' ? 'Done' : 'Dropped'}: ${short(d.open.find((l) => l.id === id)?.title ?? '')}`, () => api.loopSet(id, 'open'), reload) } })
   const stale = d.open.filter((l) => l.suggestion === 'decide_or_drop')
   const rows = [...(older ? d.open : d.open.filter((l) => l.suggestion !== 'decide_or_drop'))].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
   const mine = rows.filter((l) => l.kind !== 'waiting'), theirs = rows.filter((l) => l.kind === 'waiting')
@@ -410,9 +414,9 @@ function Bets({ d }: { d: PersonPageData }) {
         <button onClick={() => setRoad(!road)} className="text-[13px] hover:underline">Owns {d.roadmap.length} roadmap item{d.roadmap.length > 1 ? 's' : ''}{flight.length ? ` · ${flight.length} in flight` : ''}</button>
         {road && <ul className="mt-1 border border-line bg-panel">{d.roadmap.map((r) => (
           <li key={r.id}><Link to="/roadmap" search={{ item: r.id }} className="flex items-baseline gap-2 border-b border-line2 px-2.5 py-1.5 font-normal text-ink no-underline last:border-b-0 hover:bg-panel2">
-            <span className="w-[54px] shrink-0 text-[11.5px] tabular-nums text-ink2">{r.id}</span>
+            <span className="w-[54px] shrink-0 text-[12px] tabular-nums text-ink2">{r.id}</span>
             <span className="min-w-0 flex-1 text-[13px] leading-snug">{r.name}</span>
-            {r.status === 'inflight' && <span className="shrink-0 text-[11.5px] font-medium">In flight</span>}
+            {r.status === 'inflight' && <span className="shrink-0 text-[12px] font-medium">In flight</span>}
           </Link></li>))}</ul>}
       </div>}
     </SideBlock>
@@ -429,7 +433,7 @@ function SaidRow({ s, first, compact }: { s: PersonSaid; first: string; compact?
         <span className="shrink-0 text-[12px] text-ink2">{day(s.ts)}{s.share != null ? ` · ${Math.round(s.share * 100)}% of the talk` : ''}</span></div>
       {(s.points ?? []).length > 0 ? <ul className="mt-1 space-y-0.5 pl-[21px]">{(compact ? s.points!.slice(0, 3) : s.points!).map((p, i) => (
         <li key={i} className="flex gap-2 text-[13px] leading-snug">
-          <a href={`#/meetings/m-${s.meeting_id}?t=${p.t}`} className="shrink-0 pt-px text-[11.5px] font-normal tabular-nums text-ink2" title="Open this moment in the transcript">{p.clock}</a><span>{p.text}</span></li>))}</ul>
+          <a href={`#/meetings/m-${s.meeting_id}?t=${p.t}`} className="shrink-0 pt-px text-[12px] font-normal tabular-nums text-ink2" title="Open this moment in the transcript">{p.clock}</a><span>{p.text}</span></li>))}</ul>
         : <div className="mt-0.5 pl-[21px] text-[12px] text-ink2">{first} spoke; main points not written yet (the next refresh does it).</div>}
     </div>)
   const I = s.kind === 'email' ? Mail : MessageSquare

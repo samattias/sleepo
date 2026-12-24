@@ -3,6 +3,7 @@ A quick call just before a meeting is a call of its own, also before the meeting
 minutes with Gray became the 16:00 UX review); a recording started early and still running in the meeting is that meeting;
 a 1:1 started early is matched when the other person was heard; a note with no transcript keeps the start rule.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -79,6 +80,20 @@ class MeetingMatch(unittest.TestCase):
         self.assertEqual(matched([note("r", "15:01", "15:44")], [cft, rowan]), {"r": ("rowan", False)})   # no evidence: the one he organised
         everyone = note("e", "15:01", "15:44", heard=("Cove Thorne", "Zane Keller", "Isla Jensen", "Finley Kirby"))
         self.assertEqual(matched([everyone], [rowan, cft]), {"e": ("cft", False)})
+
+    def test_a_call_started_well_into_a_meeting_with_nobody_invited_is_its_own(self):
+        # 15 Dec 2026: an ad hoc 1:1 from 16:30 to 16:55, half an hour into a 16:00 to 16:45 meeting of eight he had not
+        # answered; only the colleague he called was heard
+        cft = event("cft", "16:00", "16:45", ("cove.thorne@acme.example", "Rowan.lowell@acme.example", "gray.selby@acme.example"), response="none")
+        self.assertEqual(matched([note("call", "16:30", "16:55", heard=("Pat Example",))], [cft]), {})
+        # joining late: someone invited is heard, in any name order
+        self.assertEqual(matched([note("late", "16:20", "16:45", heard=("Pat Example", "Selby, Gray"))], [cft]), {"late": ("cft", False)})
+        # on time, or nobody named (a room recording, a typed note), or a name in another script: the start rule stands
+        self.assertEqual(matched([note("on", "16:02", "16:45", heard=("Pat Example",))], [cft]), {"on": ("cft", False)})
+        self.assertEqual(matched([note("room", "16:30", "16:45")], [cft]), {"room": ("cft", False)})
+        self.assertEqual(matched([note("typed", "16:30")], [cft]), {"typed": ("cft", False)})
+        self.assertEqual(matched([note("jp", "16:30", "16:45", heard=("山田 太郎",))], [cft]), {"jp": ("cft", False)})
+        self.assertEqual(matched([note("rm", "16:30", "16:45", heard=("PARIS Room 4",))], [cft]), {"rm": ("cft", False)})
 
     def test_a_journey_is_not_the_meeting_it_leads_to(self):
         # 4 Nov 2026, Lisbon: recorded in person from 07:59 to 09:04 for the 08:15 contoso meeting; the itinerary's "Move to

@@ -2,6 +2,7 @@
 Sam unlinking sticks (no pass links it again), an unsure model match is a suggestion, closed tasks are not offered, and
 for_task gives one row per thread, newest first.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import sqlite3
 import unittest

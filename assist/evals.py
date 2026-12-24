@@ -62,7 +62,7 @@ def cases(con, n):
                         (m["conversation_id"], m["received_at"])).fetchone()
         if not r:
             continue
-        real = replies._own_text(r["body_text"])
+        real = replies.own_words(r["body_text"])
         if len(_words(real)) < 8:
             continue
         out.append((m, r, real))
@@ -77,14 +77,10 @@ def eval_replies(con, n=5, judge=True, log=print):
     for m, r, real in cases(con, n):
         replies.CUTOFF, replies.EXCLUDE_ITEMS = m["received_at"], {r["item_id"]}
         try:
-            pr, _ = replies.prompt(con, m["item_id"], "", "reply")
-            ok, out, err = replies._run(pr, db.ASSIST)
-            draft = ""
-            if ok:
-                try:
-                    draft = (llm.parse_json(out, "object") or {}).get("body", "")
-                except ValueError:
-                    draft = out
+            pr, _ = replies.prompt(con, m["item_id"], "", "reply", research=True)
+            # as the app writes it: looking things up on the way, with only what existed before the email
+            ok, data, err = replies.research_run(pr, m["item_id"], until=m["received_at"], exclude={r["item_id"]})
+            draft = data.get("body") or ""
         finally:
             replies.CUTOFF, replies.EXCLUDE_ITEMS = None, set()
         met = {"subject": (m["subject"] or "")[:80], "from": m["from_name"], "ok": bool(ok and draft), "error": None if ok else err[-200:],
@@ -359,6 +355,24 @@ def eval_links(con, log=print, record=True):
     for k in con.execute("SELECT i.kind, COUNT(*) AS n, " + ", ".join(f"SUM({on(t)}) AS {t}" for t in ("person", "org", "initiative"))
                          + " FROM items i WHERE i.noise=0 AND (i.kind != 'doc' OR i.source_id IN ('sharepoint', 'local')) GROUP BY i.kind"):
         out["coverage"][k["kind"]] = {"items": k["n"], **{t: round((k[t] or 0) / k["n"], 3) for t in ("person", "org", "initiative")}}
+    # per who made the link and how sure it was (review of 14 Dec 2026, DESIGN-MEMORY-REVIEW.md 4.5): every source's links
+    # share one display threshold, though "0.6" means a different thing from the rules, the model and the bet words.
+    # A source's suggested threshold is the lowest band measured right at least 80% of the time over 10 or more checks.
+    from . import entities as E
+    cells = {}
+    for r in con.execute("SELECT m.entity_type, COALESCE(m.source, 'entities') AS source, m.confidence, m.verdict FROM mentions m "
+                         "WHERE m.ref_type='item' AND m.verdict IN ('confirmed','rejected') AND COALESCE(m.source,'') != 'sam'"):
+        b = E.band(r["confidence"])
+        if b:
+            c = cells.setdefault((r["entity_type"], r["source"], b), [0, 0])
+            c[0 if r["verdict"] == "confirmed" else 1] += 1
+    out["bands"] = {f"{t}|{E.SOURCES.get(src, src)}|{b}": {"reviewed": ok + bad, "precision": round(ok / (ok + bad), 3)}
+                    for (t, src, b), (ok, bad) in sorted(cells.items())}
+    out["thresholds"] = {}
+    for t, src in sorted({(t, src) for t, src, _ in cells}):
+        good = [lo for lo, hi, name in E.BANDS if sum(cells.get((t, src, name), [0, 0])) >= 10
+                and cells[(t, src, name)][0] / sum(cells[(t, src, name)]) >= 0.8]
+        out["thresholds"][f"{t}|{E.SOURCES.get(src, src)}"] = min(good) if good else None
     if record:
         con.execute("INSERT INTO evals (run, kind, target, metrics, created_at) VALUES (?,?,?,?,?)",
                     ("links-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"), "links", None, json.dumps(out), db.now()))

@@ -15,7 +15,7 @@ import { fmtDate, signed, usd } from './pipeline-closed'
 type Basis = 'recorded' | 'adjusted'
 type Tab = 'year' | 'next'
 const pc = (x: number | null | undefined, d = 1) => (x == null ? '—' : `${(x * 100).toFixed(d)}%`)
-const REGION_LABEL: Record<string, string> = { NAM: 'North America', EMEA: 'EMEA', Other: 'Japan, LatAm' }
+const regionName = (d: RetData, r: string) => d.region_labels?.[r] ?? r   // the company's own words for its regions (its org pack)
 const SOURCE_LABEL = { segment: 'own', region: 'region', all: 'all' }
 
 // Stacked from the base: kept (grey), downsell (light hot), churn (hot); uplift (volt) sits on top. A 2px panel gap
@@ -84,7 +84,7 @@ function ThisYear({ d, basis }: { d: RetData; basis: Basis }) {
               <tr key={l} className={cn(strong && 'font-semibold', l.startsWith('Today') && '[&>td]:border-t [&>td]:border-line')}>
                 <td>{l}</td><td className={cn('text-right', !strong && v < 0 && 'text-hot')}>{strong ? usd(v) : signed(v)}</td></tr>))}
           </tbody></table>
-          {c.expansion_taken_back > 0 && <div className="mt-1 text-[11.5px] text-ink3">Expansion excludes {usd(c.expansion_taken_back)} of old contract value carried into re-papered deals.</div>}
+          {c.expansion_taken_back > 0 && <div className="mt-1 text-[12px] text-ink3">Expansion excludes {usd(c.expansion_taken_back)} of old contract value carried into re-papered deals.</div>}
         </Card>
       </div>
       <Muted className="mb-5">Full year projected = to date, plus the {fyRest.n} renewals still due this year ({usd(fyRest.prior)}, overdue included) at this year's rates for their segment ({pc(fyRest.grr)} gross), plus expansion at this year's pace.</Muted>
@@ -101,9 +101,9 @@ function ThisYear({ d, basis }: { d: RetData; basis: Basis }) {
           const rmax = Math.max(1, ...rows.map((x) => x.prior + x.uplift))
           return (
             <Card key={r.key} className="px-4 py-3">
-              <div className="flex items-baseline gap-2"><span className="text-[15px] font-semibold">{REGION_LABEL[r.key] ?? r.key}</span>
+              <div className="flex items-baseline gap-2"><span className="text-[15px] font-semibold">{regionName(d, r.key)}</span>
                 <span className="ml-auto text-[12.5px] tabular-nums text-ink2">{pc(r.grr)} gross · {pc(r.nrr)} net</span></div>
-              <QuarterBars rows={rows.map((x) => ({ label: x.quarter, full: `${REGION_LABEL[r.key] ?? r.key} · ${toDate(x.quarter)}`, agg: x }))} max={rmax} />
+              <QuarterBars rows={rows.map((x) => ({ label: x.quarter, full: `${regionName(d, r.key)} · ${toDate(x.quarter)}`, agg: x }))} max={rmax} />
             </Card>)
         })}
       </div>
@@ -129,7 +129,7 @@ function ThisYear({ d, basis }: { d: RetData; basis: Basis }) {
               <tbody className={tbody}>{[...a.by_quarter].reverse().flatMap((x) => [
                 <tr key={x.key} className="font-semibold"><td className="whitespace-nowrap">{toDate(x.key)}</td><td>All</td><td className="text-right">{usd(x.prior)}</td><td className="text-right">{usd(x.churn)}</td><td className="text-right">{usd(x.downsell)}</td><td className="text-right">{pc(x.grr)}</td><td className="text-right">{pc(x.nrr)}</td></tr>,
                 ...a.by_region_quarter.filter((y) => y.quarter === x.key).map((y) => (
-                  <tr key={x.key + y.region}><td /><td className="whitespace-nowrap pl-5">{REGION_LABEL[y.region] ?? y.region}</td><td className="text-right">{usd(y.prior)}</td><td className="text-right">{usd(y.churn)}</td><td className="text-right">{usd(y.downsell)}</td><td className="text-right">{pc(y.grr)}</td><td className="text-right">{pc(y.nrr)}</td></tr>))])}
+                  <tr key={x.key + y.region}><td /><td className="whitespace-nowrap pl-5">{regionName(d, y.region)}</td><td className="text-right">{usd(y.prior)}</td><td className="text-right">{usd(y.churn)}</td><td className="text-right">{usd(y.downsell)}</td><td className="text-right">{pc(y.grr)}</td><td className="text-right">{pc(y.nrr)}</td></tr>))])}
               </tbody>
             </table>
           </Card>
@@ -150,15 +150,15 @@ function QuarterBars({ rows, max }: { rows: { label: string; full: string; agg: 
         {rows.map(({ label, full, agg: x }) => (
           <div key={label} className="flex h-full flex-1 flex-col items-center justify-end"
             title={`${full}: ${usd(x.prior)} up for renewal in ${x.n} renewals\nKept ${usd(x.kept)} · downsell ${usd(x.downsell)} · churn ${usd(x.churn)} (${x.lost} lost)\nUplift ${usd(x.uplift)} · renewed ${usd(x.renewed)}\nGross ${pc(x.grr)} · net ${pc(x.nrr)}`}>
-            <span className="mb-1 text-[11.5px] font-semibold tabular-nums">{pc(x.grr, 0)}</span>
+            <span className="mb-1 text-[12px] font-semibold tabular-nums">{pc(x.grr, 0)}</span>
             <span className="flex w-full max-w-10 flex-col-reverse gap-[2px]">
               {([[KEPT, x.kept], [DOWN, x.downsell], [CHURN, x.churn], [UP, x.uplift]] as [string, number][]).filter(([, v]) => v > 0).map(([cls, v]) => (
                 <span key={cls} className={cls} style={{ height: `${h(v)}px` }} />))}
             </span>
           </div>))}
       </div>
-      <div className="mt-1 flex gap-2">{rows.map((r) => <span key={r.label} className="flex-1 text-center text-[11.5px] text-ink3">{r.label.slice(0, 2)}</span>)}</div>
-      <div className="mt-1 text-[11.5px] text-ink3">Figure above each bar: gross renewal rate</div>
+      <div className="mt-1 flex gap-2">{rows.map((r) => <span key={r.label} className="flex-1 text-center text-[12px] text-ink3">{r.label.slice(0, 2)}</span>)}</div>
+      <div className="mt-1 text-[12px] text-ink3">Figure above each bar: gross renewal rate</div>
     </>)
 }
 
@@ -195,10 +195,10 @@ function ClosedList({ d, basis }: { d: RetData; basis: Basis }) {
     <>
       <Section>Churn and downsell · {d.year}</Section>
       <FilterBar search={search} onSearch={setSearch} placeholder="Search account…"
-        tokens={region ? [{ label: REGION_LABEL[region] ?? region, onRemove: () => setRegion('') }] : []}
+        tokens={region ? [{ label: regionName(d, region), onRemove: () => setRegion('') }] : []}
         right={<Segmented value={show} onChange={setShow} options={[['lost', `Lost · ${scoped.filter((r) => r.outcome === 'lost').length}`], ['down', `Downsold · ${scoped.filter((r) => r.outcome === 'won' && r.change_usd < 0).length}`], ['all', `All closed · ${scoped.length}`]]} />}>
         <FilterRow label="Region"><Opt on={!region} onClick={() => setRegion('')}>All</Opt>
-          {['NAM', 'EMEA', 'Other'].filter((g) => d.closed.some((r) => r.region === g)).map((g) => <Opt key={g} on={region === g} onClick={() => setRegion(region === g ? '' : g)}>{REGION_LABEL[g]}</Opt>)}</FilterRow>
+          {Object.keys(d.base_now.by_region).filter((g) => d.closed.some((r) => r.region === g)).map((g) => <Opt key={g} on={region === g} onClick={() => setRegion(region === g ? '' : g)}>{regionName(d, g)}</Opt>)}</FilterRow>
       </FilterBar>
       {list.length === 0 ? <Empty>Nothing here.</Empty> : (
         <Card className="mb-5 overflow-x-auto px-3 py-1">
@@ -285,7 +285,7 @@ function NextYear({ d, basis }: { d: RetData; basis: Basis }) {
                 const risk = x.prior - x.expected_kept, h = (v: number) => (v > 0 ? Math.max(2, (v / qmax) * 112) : 0)
                 return (
                   <div key={x.quarter} className="flex h-full flex-1 flex-col items-center justify-end" title={`${x.quarter}: ${usd(x.prior)} due in ${x.n} renewals\nExpected kept ${usd(x.expected_kept)} · at risk ${usd(risk)}`}>
-                    <span className="mb-1 text-[11.5px] font-semibold tabular-nums">{usd(x.prior)}</span>
+                    <span className="mb-1 text-[12px] font-semibold tabular-nums">{usd(x.prior)}</span>
                     <span className="flex w-full max-w-12 flex-col-reverse gap-[2px]">
                       <span className={KEPT} style={{ height: `${h(x.expected_kept)}px` }} />
                       {risk > 0 && <span className={DOWN} style={{ height: `${h(risk)}px` }} />}
@@ -293,7 +293,7 @@ function NextYear({ d, basis }: { d: RetData; basis: Basis }) {
                   </div>)
               })}
             </div>
-            <div className="mt-1 flex gap-3">{n.by_quarter.map((x) => <span key={x.quarter} className="flex-1 text-center text-[11.5px] text-ink3">{x.quarter.slice(0, 2)} · {x.n}</span>)}</div>
+            <div className="mt-1 flex gap-3">{n.by_quarter.map((x) => <span key={x.quarter} className="flex-1 text-center text-[12px] text-ink3">{x.quarter.slice(0, 2)} · {x.n}</span>)}</div>
           </Card>
         </div>
       </div>
@@ -306,7 +306,7 @@ function NextYear({ d, basis }: { d: RetData; basis: Basis }) {
           <tbody className={tbody}>
             {n.segments.map((s, i) => (
               <tr key={s.region + s.band}>
-                <td className="whitespace-nowrap">{i === 0 || n.segments[i - 1].region !== s.region ? (REGION_LABEL[s.region] ?? s.region) : ''}</td>
+                <td className="whitespace-nowrap">{i === 0 || n.segments[i - 1].region !== s.region ? regionName(d, s.region) : ''}</td>
                 <td className="whitespace-nowrap">{s.band}</td><td className="text-right">{s.n}</td><td className="text-right">{usd(s.prior)}</td>
                 <td className="text-right"><span className="inline-flex items-center justify-end gap-2"><span aria-hidden className="hidden h-1.5 w-10 bg-panel2 sm:block"><span className="block h-full bg-accent" style={{ width: `${s.share * 100}%` }} /></span>{pc(s.share, 0)}</span></td>
                 <td className="text-right">{pc(s.grr)}</td><td className="text-right max-xl:hidden">{pc(s.nrr)}</td>
@@ -323,10 +323,10 @@ function NextYear({ d, basis }: { d: RetData; basis: Basis }) {
       <Muted className="mb-5 mt-1.5">A segment needs {d.min_n} or more closed renewals this year for its own rate; otherwise its region's rate applies, then the rate across all renewals. Rate from shows which, and how many renewals it rests on.</Muted>
 
       <Section>Largest renewals</Section>
-      <FilterBar tokens={region ? [{ label: REGION_LABEL[region] ?? region, onRemove: () => setRegion('') }] : []}
+      <FilterBar tokens={region ? [{ label: regionName(d, region), onRemove: () => setRegion('') }] : []}
         right={<Segmented value={scope} onChange={setScope} options={[['next', `${ny} · ${d.upcoming.filter((r) => r.close_date.startsWith(String(ny))).length}`], ['rest', `Rest of ${d.year} · ${d.upcoming.filter((r) => r.close_date <= `${d.year}-12-31`).length}`]]} />}>
         <FilterRow label="Region"><Opt on={!region} onClick={() => setRegion('')}>All</Opt>
-          {['NAM', 'EMEA', 'Other'].filter((g) => d.upcoming.some((r) => r.region === g)).map((g) => <Opt key={g} on={region === g} onClick={() => setRegion(region === g ? '' : g)}>{REGION_LABEL[g]}</Opt>)}</FilterRow>
+          {Object.keys(d.base_now.by_region).filter((g) => d.upcoming.some((r) => r.region === g)).map((g) => <Opt key={g} on={region === g} onClick={() => setRegion(region === g ? '' : g)}>{regionName(d, g)}</Opt>)}</FilterRow>
       </FilterBar>
       {pool.length === 0 ? <Empty>No renewals due.</Empty> : (
         <Card className="mb-5 overflow-x-auto px-3 py-1">
@@ -373,7 +373,7 @@ function Method({ d }: { d: RetData }) {
       <ul className="mt-2 list-disc space-y-1.5 pl-5 text-ink2">
         <li><b className="text-ink">Prior ARR</b> is the contract a renewal replaces: ACV minus Salesforce's net forecast for a won or open renewal, and the negative net forecast for a lost one. Values are approximate US dollars. Renewals worth under $100 ($1 and €1 placeholders) are left out.</li>
         <li><b className="text-ink">Gross renewal rate</b> = prior ARR less churn and downsell, over prior ARR; never above 100%. <b className="text-ink">Net renewal rate</b> = renewed value over prior ARR, uplifts included. <b className="text-ink">Logo retention</b>: a customer is lost when every renewal it had this year was lost and it has no other contract or won deal.</li>
-        <li><b className="text-ink">Company GRR and NRR</b> use all Salesforce-tracked ARR: today it is the contract value of every open renewal ({usd(d.base_now.arr)} over {d.base_now.contracts} contracts at {d.base_now.accounts} customers), bridged back to 1 January through this year's new logos, expansion, uplift, downsell and churn. regional partner and white-label ARR has no Salesforce renewal, so this base is below finance's ARR.</li>
+        <li><b className="text-ink">Company GRR and NRR</b> use all Salesforce-tracked ARR: today it is the contract value of every open renewal ({usd(d.base_now.arr)} over {d.base_now.contracts} contracts at {d.base_now.accounts} customers), bridged back to 1 January through this year's new logos, expansion, uplift, downsell and churn.{d.base_note && ` ${d.base_note}`}</li>
         <li><b className="text-ink">Next year</b>: each open renewal due next year sits in a segment (region × prior ARR band). Its segment's rate from this year's closed renewals applies, and segments count by their share of the book. Expansion is assumed to run at this year's pace; new logos are not in the base.</li>
         <li><b className="text-ink">Likely re-papers</b> ({d.notes.repapers}): a lost renewal where the same account won a deal worth at least half as much within {d.repaper_days} days. This is an inference from dates and values; Salesforce records no reason.</li>
         <li><b className="text-ink">Limits</b>: closed deals are pulled from {fmtDate(d.since)}, so there is no year-on-year comparison yet. {d.notes.loss_reasons} of {lost} lost renewals carry a loss or churn reason. Quarters here are by Salesforce close date; finance's ARR Bridge (QBRs, board pack) books churn by contract date and includes ARR adjustments, so quarter figures will not match it line for line.</li>

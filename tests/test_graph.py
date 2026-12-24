@@ -4,6 +4,7 @@ a task that names no one but Sam takes the people on its sources; a thing no per
 gap. Since 29 Oct 2026 it follows the app: tasks (with their steps) instead of open items, companies with what they are to
 Acme and the Acme people who deal with them, the top-of-mind topics, and the day-to-day areas.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -32,7 +33,7 @@ class Graph(unittest.TestCase):
         topics.ensure_schema(c)
         c.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('outlook.inbox','outlook','i'), ('granola','granola','g')")
         c.executemany("INSERT INTO orgs(id, name, kind, relation) VALUES (?,?,?,?)", [(1, "Acme", "internal", None), (2, "Contoso", "partner", None),
-                                                                              (3, "Northwind Traders", "account", "customer"), (4, "Acme Ltd", "account", "customer")])
+                                                                              (3, "Blue Harbour Logistics", "account", "customer"), (4, "Acme Ltd", "account", "customer")])
         c.executemany("INSERT INTO people(id, name, is_me, manager_id, org_id, affiliation) VALUES (?,?,?,?,?,?)",
                       [(1, "Sam Doe", 1, None, 1, "employee"), (2, "Gray Selby", 0, None, 1, "employee"), (3, "Rowan Lowell", 0, 1, 1, "employee"),
                        (4, "Marlow Harlow", 0, None, 1, "employee"), (5, "Reese Prescott", 0, None, 2, "partner")])
@@ -75,19 +76,19 @@ class Graph(unittest.TestCase):
                   (json.dumps(["Gray Selby", "Marlow Harlow"]),))   # a spelling without the hyphen still resolves
         # tasks: a step with Rowan; one naming no one, taking the people on its source email; one with no one and no source (a gap);
         # a suggestion still waiting on Sam, and one too old to show
-        self.task(1, "Design partnership terms agreed for NWT", initiative=1)
-        self.task(2, "Send NWT the pilot dates", parent=1, owner=3)
+        self.task(1, "Design partnership terms agreed for BHL", initiative=1)
+        self.task(2, "Send BHL the pilot dates", parent=1, owner=3)
         self.task(3, "Answer the pricing question", status="suggested", sources=[mails[0]])
         self.task(4, "Renew the design tool licences", area="admin")
         self.task(5, "An old suggestion", status="suggested", sources=[mails[0]], created=graph.SUGGESTED_DAYS + 3)
-        # companies: Marlow deals with NWT (two of its emails); Acme only ever reaches Sam (a gap); the meeting names NWT
+        # companies: Marlow deals with BHL (two of its emails); Acme only ever reaches Sam (a gap); the meeting names BHL
         for d in (6, 7):
             self.item(d, [(4, "from"), (1, "to")], orgs=[3])
         for d in (6, 7):
             self.item(d, [(1, "to")], orgs=[4])
         c.execute("INSERT INTO mentions(ref_type, ref_id, entity_type, entity_id, confidence) VALUES ('item',?,'org',3,1.0)", (note,))
         c.execute("INSERT INTO topics(run_at, title, summary, ask, initiative_id, area, importance, raised_by, people_json, sources_json, rank, status) "
-                  "VALUES (?, 'NWT co-design pilot', 'NWT wants a paid POC.', NULL, NULL, 'team', 'high', 'Gray Selby', ?, ?, 1, 'current')",
+                  "VALUES (?, 'BHL co-design pilot', 'BHL wants a paid POC.', NULL, NULL, 'team', 'high', 'Gray Selby', ?, ?, 1, 'current')",
                   (ago(0), json.dumps(["Rowan Lowell", "Gray Selby"]), json.dumps([{"kind": "meeting", "app": "#/meetings/m-1"}])))
         g = graph.build(self.snap, c)
         nodes = {n["id"]: n for n in g["nodes"]}
@@ -116,7 +117,7 @@ class Graph(unittest.TestCase):
         # tasks: a step's owner counts for its task; filed under its bet; the company its words name
         self.assertIn(("p-3", "task-1", "owes"), edges)
         self.assertIn(("task-1", "i-1", "about"), edges)
-        self.assertIn(("task-1", "o-3", "involves"), edges)                     # "NWT": the initials of Northwind Traders
+        self.assertIn(("task-1", "o-3", "involves"), edges)                     # "BHL": the initials of Blue Harbour Logistics
         self.assertEqual(nodes["p-3"]["tasks"], 2)                              # the step's task, and the one from the email she is on
         self.assertEqual((nodes["task-3"]["status"], nodes["task-3"]["href"]), ("suggested", "/tasks?open=3"))
         self.assertIn(("p-2", "task-3", "involved"), edges)                     # from its source email
@@ -133,11 +134,25 @@ class Graph(unittest.TestCase):
         self.assertFalse([k for k in nodes if k.startswith(("d-", "l-"))])      # decisions retired (26 Oct), open items not shown (29 Oct)
 
     def test_company_names_in_text(self):
-        nwt, ntt, sps = graph._namer("Northwind Traders"), graph._namer("Contoso"), graph._namer("Company 766")
-        self.assertTrue(nwt("NWT co-design partnership") and not nwt("the wider world of technology"))
-        self.assertTrue(ntt("contoso LIVE keynote deck") and not ntt("CONTOSO Japan budget"))   # CTS and DATA name several companies
-        self.assertTrue(sps("Lucerne pilot via LPS") and not sps("sps"))
-        self.assertTrue(graph._namer("Company 845")("Adatum deal") and not graph._namer("Company 845")("bank holiday"))
+        bhl, gdh, qps = graph._namer("Blue Harbour Logistics"), graph._namer("Global Data Harbourline"), graph._namer("Quill Planning Systems Co., Ltd.")
+        self.assertTrue(bhl("BHL co-design partnership") and not bhl("a harbinger of logistic trouble"))
+        self.assertTrue(gdh("Harbourline keynote deck") and not gdh("the global data budget"))   # words that name several companies
+        self.assertTrue(qps("a pilot via QPS") and not qps("qps"))
+        self.assertTrue(graph._namer("The Quill Bank")("Quill Bank deal") and not graph._namer("The Quill Bank")("bank holiday"))
+
+    def test_name_only_in_another_script(self):
+        """16 Dec 2026: a contact named only in Japanese script got the alias " " (its plain-letter spelling), and the graph
+        failed on it ("could not load graph"). The graph copes with one; the alias pass never adds one and removes any there."""
+        c = self.con
+        c.execute("INSERT INTO people(id, name, org_id, affiliation) VALUES (6, '山田 太郎', 2, 'partner')")
+        c.executemany("INSERT INTO people_aliases VALUES (?,?)", [(" ", 6), ("山田 太郎", 6)])
+        self.snap["people"].append(snap_person(6, "山田 太郎", affiliation="partner", org="Contoso"))
+        self.assertTrue(graph.build(self.snap, c)["nodes"])   # raised IndexError before
+        entities.sync_aliases(c, log=lambda *a: None)
+        aliases = {a for (a,) in c.execute("SELECT alias FROM people_aliases WHERE person_id=6")}
+        self.assertEqual(aliases, {"山田 太郎"})
+        graph.build(self.snap, c)
+
 
 if __name__ == "__main__":
     unittest.main()

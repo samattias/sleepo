@@ -1,6 +1,7 @@
 """Mail that Apple Mail has read, or moved out of its Inbox (Outlook moves a meeting request to Deleted Items once the
 calendar has it), stops counting as unread in SleePO (assist/applemail.py read_elsewhere; Sam, 26 Oct 2026).
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import sqlite3
 import tempfile
 import unittest

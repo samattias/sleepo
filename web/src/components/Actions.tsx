@@ -2,6 +2,7 @@
 // - create / edit / draft  → open the prompt in the Claude desktop app (Cowork or chat), document attached for edits
 // - email / teams / slack  → copy the (edited) text to paste into Outlook, Teams or Slack. No Microsoft 365 or Slack
 //                             integration: nothing is drafted or sent from here.
+import { copyEmail } from '../lib/outlook'
 import { useState } from 'react'
 import { Check, ClipboardCopy, ExternalLink, FilePen, FilePlus2, Mail, MessageSquare, Hash, RefreshCw, Sparkles } from 'lucide-react'
 import { ClaudeMark } from './ClaudeMark'
@@ -95,7 +96,7 @@ export function QuickActions({ actions, label, targetId }: { actions: Action[]; 
       const step = targetId ? actions.indexOf(a) : -1
       if ((a.type === 'create' || a.type === 'edit' || a.type === 'draft') && step >= 0 && targetId) await api.todoAct(targetId, step)   // an Actions item: opens with its context pack
       else if (a.type === 'create' || a.type === 'edit' || a.type === 'draft') await api.claudeOpen({ prompt: a.prompt ?? '', app: a.app === 'cowork' ? 'cowork' : a.type === 'draft' ? 'chat' : 'cowork', doc: a.doc, label })
-      else { const t = a.type === 'email' ? a.body ?? '' : a.message ?? ''; await navigator.clipboard.writeText(a.type === 'email' && !a.reply_to ? `Subject: ${a.subject ?? ''}\n\n${t}` : t)
+      else { const t = a.type === 'email' ? a.body ?? '' : a.message ?? ''; await (a.type === 'email' ? copyEmail(t, a.reply_to ? undefined : a.subject ?? '') : navigator.clipboard.writeText(t))
         api.feedback({ target_type: 'action', target_id: (targetId ?? `${label} · ${a.label}`).slice(0, 200), copied: true, edit_ratio: 0 }) }
       setHit(i); setTimeout(() => setHit(-1), 1800)
     } catch { /* clipboard blocked: the Actions page has the full editor */ }
@@ -167,20 +168,20 @@ export function ActionRow({ a, label, compact, step, targetId, soft, onUsed }: {
         setState('done'); setMsg(a.doc ? 'Opened in Claude with the document attached; outputs go to “SleePO Workspace”.' : 'Opened in Claude.')
         return
       }
-      await navigator.clipboard.writeText(a.type === 'email' && !a.reply_to ? `Subject: ${a.subject ?? ''}\n\n${text}` : text)
+      await (a.type === 'email' ? copyEmail(text, a.reply_to ? undefined : a.subject ?? '') : navigator.clipboard.writeText(text))
       api.feedback({ target_type: 'action', target_id: (targetId ?? `${label} · ${a.label}`).slice(0, 200), copied: true, edit_ratio: editRatio(a.type === 'email' ? a.body ?? '' : a.message ?? '', text) })
       onUsed?.(`${a.type === 'email' ? 'email' : a.type === 'teams' ? 'Teams message' : 'Slack message'} copied`)
       setState('copied'); setMsg(`Copied. Paste it into ${a.type === 'email' ? 'Outlook' : a.type === 'teams' ? 'Teams' : 'Slack'}${countFills(text) ? ` and fill in the ${countFills(text)} highlighted placeholder${countFills(text) > 1 ? 's' : ''}` : ''}.`)
     } catch (e) { setState('error'); setMsg(String(e instanceof Error ? e.message : e)) }
   }
-  const copy = async () => { try { await navigator.clipboard.writeText(a.type === 'email' ? `Subject: ${a.subject ?? ''}\n\n${text}` : text); setState('copied') } catch { setState('error'); setMsg('Clipboard not available') } }
+  const copy = async () => { try { await (a.type === 'email' ? copyEmail(text, a.subject ?? '') : navigator.clipboard.writeText(text)); setState('copied') } catch { setState('error'); setMsg('Clipboard not available') } }
   const primaryLabel = isClaude ? 'Open in Claude' : 'Copy'
 
   const P = soft ? softPrimary : compact ? cn(primary, 'px-2.5 py-1 text-[12.5px]') : primary
   const S = soft ? softSecondary : compact ? cn(secondary, 'px-2 py-1 text-[12.5px]') : secondary
   return (
     <div className={compact ? 'relative py-2.5 pl-7' : 'border-b border-line2 px-4 py-3 last:border-0'}>
-      {compact && <span aria-hidden className="absolute left-0 top-[11px] inline-flex size-5 items-center justify-center rounded-full border border-line bg-panel text-[11px] tabular-nums text-ink2">{step}</span>}
+      {compact && <span aria-hidden className="absolute left-0 top-[11px] inline-flex size-5 items-center justify-center rounded-full border border-line bg-panel text-[12px] tabular-nums text-ink2">{step}</span>}
       <div className={cn('flex flex-wrap items-start', compact ? 'gap-2.5' : 'gap-3')}>
         <Icon size={compact ? 15 : 18} className="mt-0.5 shrink-0 text-ink2" />
         <div className="min-w-0 flex-1">
@@ -204,7 +205,7 @@ export function ActionRow({ a, label, compact, step, targetId, soft, onUsed }: {
           {a.type === 'email' && <div className="mb-2 grid grid-cols-[60px_1fr] gap-x-2 gap-y-1 text-[12.5px]"><span className="text-ink2">To</span><span>{asList(a.to).join(', ') || (a.reply_to ? 'reply to the sender' : '—')}</span>{asList(a.cc).length > 0 && <><span className="text-ink2">Cc</span><span>{asList(a.cc).join(', ')}</span></>}<span className="text-ink2">Subject</span><span>{a.subject || (a.reply_to ? 'Re: (thread subject)' : '—')}</span></div>}
           <FillEditor value={text} onChange={setText} rows={Math.min(16, Math.max(5, text.split('\n').length + 1))} />
           {countFills(text) > 0 && <div className="mt-1 text-[12px] font-medium text-hot">{countFills(text)} highlighted placeholder{countFills(text) > 1 ? 's' : ''} to fill in before you send.</div>}
-          <div className="mt-1 text-[11.5px] text-ink2">Your edits are what gets copied.</div>
+          <div className="mt-1 text-[12px] text-ink2">Your edits are what gets copied.</div>
         </div>
       )}
     </div>

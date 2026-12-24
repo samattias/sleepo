@@ -1,14 +1,15 @@
 // Tasks: Sam's plan of work (assist/tasks.py, 22 Oct 2026; replaced Actions and Open items). Initiative → task → step → action:
 // a task is an outcome with a "done when", its steps each have an owner (someone else's step is a wait on them), and actions
 // (an email, a message, a document Claude builds, a think-through) get a step done. Nothing here is sent. The list holds only
-// what Sam made or accepted: the register and the assistant only suggest, and an unaccepted suggestion expires after 30 days.
+// what Sam made or accepted: the register and the assistant only suggest, and an unaccepted suggestion goes after a week (a promise after 30 days).
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlarmClock, ArrowUpRight, CalendarDays, Check, ChevronDown, ChevronRight, CornerDownRight, EyeOff, FilePlus2, FileSpreadsheet, FileText, Mail, MessageSquare, Pencil, Pin, Plus, Presentation, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
 import { api, type ActionSource, type DocItem, type TaskDoc, type TaskNode, type TasksData } from '@/lib/api'
+import { removed, short } from '@/lib/notice'
 import { cn, usePersisted } from '@/lib/util'
-import { btnClass, Empty, inputClass, Loading, Tag } from '@/components/ui'
+import { btnClass, Empty, inputClass, Tag, Wait } from '@/components/ui'
 import { TaskHistory } from '@/components/TaskHistory'
 import { ActionRow, asList, type Action } from '@/components/Actions'
 import { ClaudeStep } from '@/components/ActionSteps'
@@ -17,7 +18,7 @@ import { openDoc } from '@/components/DocChip'
 import { Segmented } from '@/components/FilterBar'
 import { FiledUnder, filingLabel, type Filing } from '@/components/TaskCreator'
 import { usePageTitle, useSearchSync } from '@/lib/nav'
-import { TZ, LOCALE } from '@/lib/time'
+import { TZ, LOCALE, dayKey } from '@/lib/time'
 import { signoff } from '@/lib/profile'
 import { AssistPill } from '@/components/AssistPill'
 import { taskPill } from '@/lib/assistPills'
@@ -26,14 +27,17 @@ import { PersonLink } from '@/components/PersonLink'
 type View = 'next' | 'initiative' | 'waiting' | 'suggested' | 'done' | 'history'
 const KIND: Record<string, string> = { do: 'Do', reply: 'Reply', chase: 'Chase', decide: 'Decide', create: 'Create', prep: 'Prepare' }
 const PRIO: Record<string, string> = { now: 'Now', today: 'Today', this_week: 'This week', later: 'Later' }
-const ORIGIN: Record<string, string> = { register: 'from what was said or promised', assistant: 'suggested by SleePO', mail: 'from an email', meeting: 'from a meeting', sam: '' }
+const ORIGIN: Record<string, string> = { register: 'from what was said or promised', mail: 'from an email', meeting: 'from a meeting' }
+const from = (s: TaskNode) => ORIGIN[s.origin ?? ''] ?? 'by SleePO'
+// Bring a card into view: one taller than the window from its top, so its title shows
+const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: el.offsetHeight > window.innerHeight * 0.7 ? 'start' : 'center' })
 const primary = btnClass('primary', 'md')       // pill buttons (Sam, 23 Oct 2026: as in the Inbox and Meetings); cards stay square
 const secondary = btnClass('outline', 'md', 'font-normal')
 const icon = btnClass('ghost', 'icon')
 const input = cn(inputClass, 'py-1.5 text-[13.5px]')   // fields and dropdowns rounded like the buttons (UI review, 30 Oct 2026)
 const fmtDay = (d?: string | null) => { try { return d ? new Intl.DateTimeFormat(LOCALE, { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(d.length === 10 ? d + 'T12:00:00Z' : d)) : '' } catch { return d ?? '' } }
 const fmtWhen = (d?: string | null) => { try { return d ? new Intl.DateTimeFormat(LOCALE, { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(d)) : '' } catch { return '' } }
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => dayKey(Date.now())   // the user's day, not UTC's
 const overdue = (d?: string | null) => !!d && d < today()
 
 function snoozeTimes() {
@@ -82,7 +86,7 @@ export function Tasks({ open }: { open?: number } = {}) {
     else if (t && (t.status === 'done' || t.status === 'dropped')) setView('done')
     else if (t && view === 'suggested') setView('next')
   }, [d?.tasks.length, arrival])   // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return <Loading />
+  if (!d) return <Wait q={q} />
   const live = d.tasks.filter((t) => t.status === 'open' || t.status === 'snoozed')
   const nextList = live.filter((t) => t.status === 'open' && !t.waiting)
   const waiting = live.filter((t) => t.waiting || t.subtasks.some((s) => s.status === 'open' && s.owner && !s.handoff))
@@ -94,14 +98,13 @@ export function Tasks({ open }: { open?: number } = {}) {
     <div className="max-w-[1000px]">
       <div className="mb-1 flex flex-wrap items-center gap-3">
         <h1 className="text-[28px] font-semibold leading-tight tracking-[-0.02em]">Tasks</h1>
-        <span className="text-[13px] text-ink2">{live.length} open · {waiting.length} waiting on others{d.suggestions.length ? ` · ${d.suggestions.length} suggested` : ''}</span>
+        <span className="text-[13px] text-ink2">{live.length} open{waiting.length ? ` · ${waiting.length} waiting on others` : ''}</span>
         <div className="ml-auto flex items-center gap-2">
           <button onClick={() => suggest.mutate()} disabled={running} title="SleePO reads your mail, meetings and messages and suggests tasks and steps; nothing is added until you accept" className={secondary}>
             {running ? <RefreshCw size={14} className="animate-spin" aria-hidden /> : <Sparkles size={14} aria-hidden />}{running ? 'Suggesting…' : 'Suggest tasks'}</button>
           <button onClick={() => setAdding(!adding)} className={primary}><Plus size={14} aria-hidden />New task</button>
         </div>
       </div>
-      <p className="mb-3 max-w-[760px] text-[13px] text-ink2">Initiatives hold tasks; a task is an outcome with steps; each step has an owner and the actions that get it done. Only what you add or accept is here.</p>
       {running && <div className="mb-4 border-l-2 border-accent bg-panel px-3 py-2 text-[13px]">Reading what came in… usually 1–3 minutes. Suggestions land under Suggested.</div>}
       {d.job?.ok === false && !running && d.job.error && <div className="mb-4 border-l-2 border-hot bg-panel px-3 py-2 text-[13px]">The last suggestion run failed: {d.job.error}</div>}
       {adding && <NewTask data={d} onDone={() => setAdding(false)} />}
@@ -112,18 +115,16 @@ export function Tasks({ open }: { open?: number } = {}) {
       </div>
 
       {view === 'next' && (nextList.length ? <div className="flex flex-col gap-3">{nextList.map((t) => <TaskCard key={t.id} t={t} data={d} focus={t.id === focusTop} openId={arrival} />)}</div>
-        : <>
-          <Empty>{live.length ? 'Everything open is waiting on someone else.' : 'No tasks yet. Add one, make one from an email (Inbox › Create task) or a meeting, or accept a suggestion.'}</Empty>
-          {d.suggestions.length > 0 && <section className="mt-4">
-            <h2 className="mb-2 text-[15px] font-semibold">Suggested <span className="font-normal text-ink2">· {d.suggestions.length} to accept or dismiss</span></h2>
-            <div className="flex flex-col gap-3">{d.suggestions.map((s) => <Suggestion key={s.id} s={s} data={d} focus={s.id === arrival} />)}</div>
-          </section>}
-        </>)}
+        : <div className="flex flex-col items-start gap-3 py-4 text-[14px] text-ink2">
+          {live.length ? 'Everything open is waiting on someone else.' : d.suggestions.length ? 'Nothing on your list yet.' : 'No open tasks. Add one here, from an email or a meeting, or ask SleePO to add one.'}
+          {d.suggestions.length > 0 && <button onClick={() => setView('suggested')} className={secondary}><Sparkles size={14} aria-hidden />
+            {d.suggestions.length === 1 ? 'See the one suggestion' : `See the ${d.suggestions.length} suggestions`}</button>}
+        </div>)}
       {view === 'initiative' && <ByInitiative data={d} tasks={live} focusTop={focusTop} openId={arrival} />}
       {view === 'waiting' && (waiting.length ? <div className="flex flex-col gap-3">{waiting.map((t) => <TaskCard key={t.id} t={t} data={d} focus={t.id === focusTop} openId={arrival} waitingView />)}</div>
         : <Empty>Nobody owes you a step.</Empty>)}
       {view === 'suggested' && (d.suggestions.length ? <div className="flex flex-col gap-3">{d.suggestions.map((s) => <Suggestion key={s.id} s={s} data={d} focus={s.id === arrival} />)}</div>
-        : <Empty>No suggestions waiting. New promises, waits and decisions from your mail and meetings land here, and SleePO's own suggestions after each morning refresh.</Empty>)}
+        : <Empty>No suggestions waiting. What you promised and what others owe you lands here from your mail and meetings. For SleePO's own ideas, press Suggest tasks.</Empty>)}
       {view === 'done' && (done.length ? <div className="flex flex-col gap-3">{done.map((t) => <TaskCard key={t.id} t={t} data={d} focus={t.id === focusTop} openId={arrival} />)}</div>
         : <Empty>Nothing closed this week.</Empty>)}
       {view === 'history' && <TaskHistory data={d} />}
@@ -157,7 +158,7 @@ function ByInitiative({ data, tasks, focusTop, openId }: { data: TasksData; task
 export function InitiativeTasks({ initiativeId }: { initiativeId: number }) {
   const q = useQuery({ queryKey: ['tasks'], queryFn: api.tasks })
   const [adding, setAdding] = useState(false)
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const list = q.data.tasks.filter((t) => t.initiative_id === initiativeId && (t.status === 'open' || t.status === 'snoozed'))
   return (
     <div>
@@ -227,7 +228,7 @@ function TaskCard({ t, data, focus, openId, waitingView }: { t: TaskNode; data: 
   const [edit, setEdit] = useState(false)
   const [undo, setUndo] = useState<{ id: number; title: string } | null>(null)   // a step just deleted, for a few seconds
   const ref = useRef<HTMLElement>(null)
-  useEffect(() => { if (focus) { setOpen(true); ref.current?.scrollIntoView({ block: 'center' }) } }, [focus])
+  useEffect(() => { if (focus) { setOpen(true); reveal(ref.current) } }, [focus])
   useEffect(() => { if (!undo) return; const x = setTimeout(() => setUndo(null), 8000); return () => clearTimeout(x) }, [undo])
   const closed = t.status === 'done' || t.status === 'dropped'
   const steps = t.subtasks.filter((s) => !['suggested', 'dismissed', 'expired', 'deleted'].includes(s.status))
@@ -237,9 +238,9 @@ function TaskCard({ t, data, focus, openId, waitingView }: { t: TaskNode; data: 
   const shownSteps = waitingView && !open ? others : steps
   const del = async (s: TaskNode) => { await m.patch(s.id, { status: 'deleted' }); setUndo({ id: s.id, title: s.title }) }
   return (
-    <article ref={ref} className={cn('border border-line bg-panel', closed && 'opacity-60', focus && 'border-ink shadow-[4px_4px_0_0_var(--accent)]')}>
+    <article ref={ref} className={cn('scroll-mt-20 border border-line bg-panel', closed && 'opacity-60', focus && 'border-ink shadow-[4px_4px_0_0_var(--accent)]')}>
       <div className="flex items-start gap-3 px-4 py-3">
-        <Circle done={closed} onClick={() => m.patch(t.id, { status: closed ? 'open' : 'done' })} title={closed ? 'Reopen the task' : 'Close the task (its open steps close with it)'} />
+        <Circle done={closed} onClick={() => (closed ? m.patch(t.id, { status: 'open' }) : leave(m, t, 'Closed', { status: 'done' }))} title={closed ? 'Reopen the task' : 'Close the task (its open steps close with it)'} />
         <div className="min-w-0 flex-1">
           {edit ? <TaskEdit t={t} data={data} onDone={() => setEdit(false)} /> : <>
             <button onClick={() => setOpen(!open)} className="flex w-full items-start gap-1.5 text-left" aria-expanded={open}>
@@ -266,14 +267,14 @@ function TaskCard({ t, data, focus, openId, waitingView }: { t: TaskNode; data: 
         </div>
         {!edit && <div className="flex shrink-0 items-center gap-1">
           <button onClick={() => { setEdit(true); setOpen(true) }} title="Edit the task" aria-label="Edit the task" className={icon}><Pencil size={14} aria-hidden /></button>
-          {!closed && <Snooze onPick={(at) => m.patch(t.id, { status: 'snoozed', snooze_until: at })} />}
-          {!closed ? <button onClick={() => m.patch(t.id, { status: 'dropped' })} title="Drop: not worth doing" aria-label="Drop" className={icon}><X size={14} aria-hidden /></button>
+          {!closed && <Snooze onPick={(at) => leave(m, t, `Snoozed until ${fmtWhen(at)}`, { status: 'snoozed', snooze_until: at })} />}
+          {!closed ? <button onClick={() => leave(m, t, 'Dropped', { status: 'dropped' })} title="Drop: not worth doing" aria-label="Drop" className={icon}><X size={14} aria-hidden /></button>
             : <button onClick={() => m.patch(t.id, { status: 'open' })} title="Reopen" aria-label="Reopen" className={icon}><RotateCcw size={14} aria-hidden /></button>}
         </div>}
       </div>
       {t.all_done && !closed && <div className="flex flex-wrap items-center gap-2 border-t border-line2 bg-panel2 px-4 py-2 text-[13px]">
         All steps are done{t.done_when ? <> · is it “{t.done_when}”?</> : '.'}
-        <button onClick={() => m.patch(t.id, { status: 'done' })} className={cn(primary, 'ml-auto px-2.5 py-1 text-[12.5px]')}><Check size={13} aria-hidden />Close the task</button>
+        <button onClick={() => leave(m, t, 'Closed', { status: 'done' })} className={cn(primary, 'ml-auto px-2.5 py-1 text-[12.5px]')}><Check size={13} aria-hidden />Close the task</button>
       </div>}
       {(open || (waitingView && others.length > 0)) && <div className="border-t border-line2 px-4 pb-3 pt-2">
         {/* the assistant pill (Sam, 16 Nov 2026): ask about the task or get its next step done, with the task's chip */}
@@ -284,7 +285,7 @@ function TaskCard({ t, data, focus, openId, waitingView }: { t: TaskNode; data: 
         {undo && <div role="status" className="my-1 flex items-center gap-2 bg-panel2 px-3 py-1.5 text-[13px]">
           <Trash2 size={13} className="text-ink3" aria-hidden />Deleted “{undo.title}”
           <button onClick={async () => { await m.patch(undo.id, { status: 'open' }); setUndo(null) }} className="ml-auto font-medium underline decoration-accent decoration-2 underline-offset-2">Undo</button></div>}
-        {open && ghosts.map((s) => <GhostStep key={s.id} s={s} />)}
+        {open && ghosts.map((s, i) => <GhostStep key={s.id} s={s} why={s.why !== ghosts[i - 1]?.why} />)}
         {open && !closed && <AddStep taskId={t.id} />}
         {open && <TaskLinkedItems t={t} />}
         {open && <TaskDocuments t={t} />}
@@ -298,10 +299,7 @@ function TaskEdit({ t, data, onDone }: { t: TaskNode; data: TasksData; onDone: (
   const m = useTaskMutations()
   const [f, setF] = useState({ title: t.title, done_when: t.done_when ?? '', initiative_id: t.initiative_id, area: t.area, due: t.due ?? '', priority: t.priority ?? '', owner: t.owner ?? '' })
   const save = async () => { await m.patch(t.id, { ...f, due: f.due || null, priority: f.priority || null, owner: f.owner || null }); onDone() }
-  const remove = async () => {
-    if (!window.confirm(`Delete “${t.title}” and its steps? Use Drop instead if it is simply not worth doing.`)) return
-    await m.patch(t.id, { status: 'deleted' }); onDone()
-  }
+  const remove = () => { onDone(); leave(m, t, 'Deleted', { status: 'deleted' }) }
   return (
     <div className="grid gap-2" onKeyDown={(e) => { if (e.key === 'Escape') onDone() }}>
       <input autoFocus value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') save() }} aria-label="Task" className={cn(input, 'font-semibold')} />
@@ -317,7 +315,7 @@ function TaskEdit({ t, data, onDone }: { t: TaskNode; data: TasksData; onDone: (
       <div className="flex items-center gap-2">
         <button onClick={save} className={cn(primary, 'px-2.5 py-1 text-[12.5px]')}><Check size={13} aria-hidden />Save</button>
         <button onClick={onDone} className={cn(secondary, 'px-2.5 py-1 text-[12.5px]')}>Cancel</button>
-        <button onClick={remove} className="ml-auto inline-flex items-center gap-1 text-[12.5px] text-ink2 hover:text-hot"><Trash2 size={13} aria-hidden />Delete task</button>
+        <button onClick={remove} title="With its steps. Drop it instead if it is simply not worth doing" className="ml-auto inline-flex items-center gap-1 text-[12.5px] text-ink2 hover:text-hot"><Trash2 size={13} aria-hidden />Delete task</button>
       </div>
     </div>
   )
@@ -379,18 +377,29 @@ function Step({ s, task, data, focus, onDelete }: { s: TaskNode; task: TaskNode;
   )
 }
 
-// A step SleePO suggests on a task Sam has: accept or dismiss
-function GhostStep({ s }: { s: TaskNode }) {
+// A task leaves the list, with its way back: Undo gives back its steps, each as it was (tasks.set_status)
+const leave = (m: ReturnType<typeof useTaskMutations>, t: TaskNode, verb: string, to: Record<string, unknown>) => {
+  const back = async () => { await m.patch(t.id, { status: 'open' }); if (t.status === 'snoozed') await m.patch(t.id, { status: 'snoozed', snooze_until: t.snooze_until }) }
+  void m.patch(t.id, to).then(() => removed(`${verb}: ${short(t.title)}`, back))
+}
+
+// A suggestion taken off the list, with its way back
+const dismiss = (m: ReturnType<typeof useTaskMutations>, s: { id: number; title: string }, verb = 'Dismissed') => {
+  void m.patch(s.id, { status: 'dismissed' }).then(() => removed(`${verb}: ${short(s.title)}`, () => m.patch(s.id, { status: 'suggested' })))
+}
+
+// A step SleePO suggests on a task Sam has: accept or dismiss. Steps suggested together share one reason, said on the first
+function GhostStep({ s, why }: { s: TaskNode; why: boolean }) {
   const m = useTaskMutations()
   return (
     <div className="flex items-start gap-2.5 border-b border-dashed border-line py-2 last:border-0">
       <Sparkles size={15} className="mt-0.5 shrink-0 text-ink3" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="text-[14px] leading-snug">{s.title}</div>
-        <div className="mt-0.5 text-[12px] text-ink2">Suggested {ORIGIN[s.origin ?? ''] ?? ''}{s.owner ? ` · ${s.owner}` : ''}{s.due ? ` · due ${fmtDay(s.due)}` : ''}{s.why ? ` · ${s.why}` : ''}</div>
+        <div className="mt-0.5 text-[12px] text-ink2">Suggested {from(s)}{s.owner ? ` · ${s.owner}` : ''}{s.due ? ` · due ${fmtDay(s.due)}` : ''}{why && s.why ? ` · ${s.why}` : ''}</div>
       </div>
       <button onClick={() => m.patch(s.id, { status: 'open' })} className={cn(primary, 'px-2 py-1 text-[12.5px]')}><Check size={13} aria-hidden />Add</button>
-      <button onClick={() => m.patch(s.id, { status: 'dismissed' })} title="Dismiss" aria-label="Dismiss" className={icon}><X size={14} aria-hidden /></button>
+      <button onClick={() => dismiss(m, s)} title="Dismiss" aria-label="Dismiss" className={icon}><X size={14} aria-hidden /></button>
     </div>
   )
 }
@@ -425,17 +434,31 @@ export function StepActions({ node, label }: { node: TaskNode; label: string }) 
   const m = useTaskMutations()
   const src = useQuery({ queryKey: ['taskSources', node.id], queryFn: () => api.taskSources(node.id), staleTime: 60_000, enabled: node.actions.length > 0 })
   const used = (step: number) => (what: string) => { api.taskLog(node.id, step, what).then(() => qc.invalidateQueries({ queryKey: ['tasks'] })) }
-  const latest = useRef(node.actions)   // edits to two drafts in a row must not overwrite each other
-  latest.current = node.actions
-  const saveAt = (i: number) => (a: Action) => { const next = latest.current.map((x, j) => (j === i ? a : x)); latest.current = next; m.patch(node.id, { actions: next }) }
-  const removeAt = (i: number) => m.patch(node.id, { actions: latest.current.filter((_, j) => j !== i) })
-  const addAction = (k: string) => m.patch(node.id, { actions: [...latest.current, BLANK[k](node.title, node.owner)] })
+  // Each action keeps its own key while the step is open: an editor belongs to its email, not to its place in the list (23 Dec
+  // 2026: removing one email gave its text to the next). An editor whose email was removed saves nothing.
+  const rows = useRef<{ key: number; a: Action }[]>([]), seen = useRef<Action[] | null>(null), nextKey = useRef(0)
+  const [, redraw] = useState(0)
+  if (seen.current !== node.actions) {   // the list as the server now has it
+    seen.current = node.actions
+    rows.current = node.actions.map((a, i) => ({ key: rows.current[i]?.key ?? nextKey.current++, a }))
+  }
+  const put = (next: { key: number; a: Action }[]) => { rows.current = next; redraw((x) => x + 1); return m.patch(node.id, { actions: next.map((r) => r.a) }) }
+  const saveAt = (key: number) => (a: Action) => { if (rows.current.some((r) => r.key === key)) void put(rows.current.map((r) => (r.key === key ? { key, a } : r))) }
+  const removeAt = (key: number) => {
+    const was = rows.current, gone = was.find((r) => r.key === key)
+    if (!gone) return
+    void put(was.filter((r) => r.key !== key)).then(() => removed(`Removed: ${short(gone.a.label)}`, () => {   // back where it was, whatever changed beside it since
+      const at = Math.min(was.indexOf(gone), rows.current.length)
+      return put([...rows.current.slice(0, at), gone, ...rows.current.slice(at)])
+    }))
+  }
+  const addAction = (k: string) => m.patch(node.id, { actions: [...rows.current.map((r) => r.a), BLANK[k](node.title, node.owner)] })
   const ready = node.actions.length === 0 || !!src.data || src.isError
   return (
     <div>
       {!ready && <div className="text-[12px] text-ink3">Loading what this is about…</div>}
-      {ready && node.actions.map((a, i) => <ActionStep key={`${node.id}-${i}-${a.type}`} a={a} i={i} node={node} label={label} sources={src.data ?? []}
-        onUsed={used(i)} onSave={saveAt(i)} onRemove={() => removeAt(i)} />)}
+      {ready && rows.current.map(({ key, a }, i) => <ActionStep key={`${node.id}-${key}-${a.type}`} a={a} i={i} node={node} label={label} sources={src.data ?? []}
+        onUsed={used(i)} onSave={saveAt(key)} onRemove={() => removeAt(key)} />)}
       {node.log.length > 0 && <div className="mt-1 text-[12px] text-ink2">{node.log.slice(-3).map((l, i) => <div key={i}>{fmtWhen(l.at)} · {l.what}{l.label ? `: ${l.label}` : ''}</div>)}</div>}
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-ink2">
         <span>Add an action:</span>
@@ -558,16 +581,18 @@ function DocRow({ x, d, older, onPin, onHide }: { x: TaskDoc; d?: DocItem; older
   )
 }
 
+// Where it came from: the first source as a link one can read and open, the rest on request ("From 2 sources" said nothing).
+// The register's own entry (L…) is how SleePO keeps track of a promise, not something to read: shown only when it is all there is
 function Sources({ sources }: { sources: TaskNode['sources'] }) {
   const [show, setShow] = useState(false)
+  const read = sources.filter((s) => !/^L\d/.test(s.ref))
+  const list = read.length ? read : sources
   return (
-    <div className="mt-2 text-[12px] text-ink3">
-      <button onClick={() => setShow(!show)} aria-expanded={show} className="inline-flex items-center gap-1 hover:text-ink">
-        {show ? <ChevronDown size={12} aria-hidden /> : <ChevronRight size={12} aria-hidden />}From {sources.length} source{sources.length > 1 ? 's' : ''}
-      </button>
-      {show && <div className="mt-1.5 flex flex-wrap gap-1.5">
-        {sources.map((s) => <a key={s.ref} href={s.url} target={s.url.startsWith('http') ? '_blank' : undefined} rel="noopener" className="max-w-[320px] truncate rounded-full border border-line px-2 py-0.5 font-normal text-ink2 no-underline hover:border-ink">{s.label}</a>)}
-      </div>}
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-ink2">
+      <span>From</span>
+      {(show ? list : list.slice(0, 1)).map((s) => <a key={s.ref} href={s.url} target={s.url.startsWith('http') ? '_blank' : undefined} rel="noopener" title={s.label}
+        className="max-w-[420px] truncate rounded-full border border-line px-2 py-0.5 font-normal text-ink2 no-underline hover:border-ink hover:text-ink">{s.label}</a>)}
+      {list.length > 1 && <button onClick={() => setShow(!show)} aria-expanded={show} className="rounded-full px-1.5 py-0.5 hover:bg-panel2 hover:text-ink">{show ? 'Show less' : `${list.length - 1} more`}</button>}
     </div>
   )
 }
@@ -596,17 +621,17 @@ function Suggestion({ s, data, focus }: { s: TaskNode; data: TasksData; focus?: 
   const [filed, setFiled] = useState<Filing>({ initiative_id: s.initiative_id, area: s.area })
   const [move, setMove] = useState(false)
   const ref = useRef<HTMLElement>(null)
-  useEffect(() => { if (focus) ref.current?.scrollIntoView({ block: 'center' }) }, [focus])
+  useEffect(() => { if (focus) reveal(ref.current) }, [focus])
   const steps = s.subtasks.filter((x) => x.status === 'suggested')
   const isStep = !!s.parent_id
   const accept = async () => { if (!isStep && (filed.initiative_id !== s.initiative_id || filed.area !== s.area)) await m.patch(s.id, filed); await m.patch(s.id, { status: 'open' }) }
-  const days = Math.max(0, 30 - Math.floor((Date.now() - new Date(s.created_at).getTime()) / 86_400_000))
+  const days = Math.max(0, (s.origin === 'register' ? 30 : 7) - Math.floor((Date.now() - new Date(s.created_at).getTime()) / 86_400_000))
   return (
-    <article ref={ref} className={cn('border border-dashed border-line bg-panel', focus && 'border-ink shadow-[4px_4px_0_0_var(--accent)]')}>
+    <article ref={ref} className={cn('scroll-mt-20 border border-dashed border-line bg-panel', focus && 'border-ink shadow-[4px_4px_0_0_var(--accent)]')}>
       <div className="flex items-start gap-3 px-4 py-3">
         <Sparkles size={18} className="mt-0.5 shrink-0 text-ink3" aria-hidden />
         <div className="min-w-0 flex-1">
-          <div className="text-[12px] text-ink2">{isStep ? <>A step for <span className="font-medium text-ink">{s.parent_title}</span></> : 'A new task'} · {ORIGIN[s.origin ?? ''] || 'suggested'} · expires in {days} day{days === 1 ? '' : 's'}</div>
+          <div className="text-[12px] text-ink2">{isStep ? <>A step for <span className="font-medium text-ink">{s.parent_title}</span></> : 'A new task'} · {ORIGIN[s.origin ?? ''] ?? 'suggested by SleePO'} · expires in {days} day{days === 1 ? '' : 's'}</div>
           <div className="mt-0.5 text-[15px] font-semibold leading-snug">{s.title}</div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-ink2">
             {[s.owner && `${s.owner} does it`, s.due && `due ${fmtDay(s.due)}`, s.done_when && `done when ${s.done_when}`].filter(Boolean).join(' · ')}
@@ -615,7 +640,7 @@ function Suggestion({ s, data, focus }: { s: TaskNode; data: TasksData; focus?: 
           {steps.length > 0 && <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-[13.5px]">
             {steps.map((x) => <li key={x.id} className="group">
               <span>{x.title}</span>{x.owner && <span className="text-ink2"> · {x.owner}</span>}{x.actions.length > 0 && <span className="text-ink2"> · {x.actions.length} action{x.actions.length > 1 ? 's' : ''} ready</span>}
-              <button onClick={() => m.patch(x.id, { status: 'dismissed' })} title="Leave this step out" aria-label={`Leave out ${x.title}`} className="ml-1.5 align-middle text-ink3 opacity-0 hover:text-ink group-hover:opacity-100 focus:opacity-100"><X size={12} aria-hidden /></button>
+              <button onClick={() => dismiss(m, x, 'Left out')} title="Leave this step out" aria-label={`Leave out ${x.title}`} className="ml-1.5 align-middle text-ink3 opacity-0 hover:text-ink group-hover:opacity-100 focus:opacity-100"><X size={12} aria-hidden /></button>
             </li>)}
           </ol>}
           {s.sources.length > 0 && <Sources sources={s.sources} />}
@@ -623,7 +648,7 @@ function Suggestion({ s, data, focus }: { s: TaskNode; data: TasksData; focus?: 
             {!isStep && <FiledUnder value={filed} onChange={setFiled} initiatives={data.initiatives} areas={data.areas} className={cn(input, 'py-1 text-[13px]')} />}
             <button onClick={accept} className={cn(primary, 'px-2.5 py-1 text-[12.5px]')}><Check size={13} aria-hidden />{isStep ? 'Add the step' : 'Add to my tasks'}</button>
             {!steps.length && <button onClick={() => setMove(!move)} className={cn(secondary, 'px-2.5 py-1 text-[12.5px]')}>{isStep ? 'Put it elsewhere' : 'Make it a step of…'}</button>}
-            <button onClick={() => m.patch(s.id, { status: 'dismissed' })} className={cn(secondary, 'px-2.5 py-1 text-[12.5px]')}><X size={13} aria-hidden />Dismiss</button>
+            <button onClick={() => dismiss(m, s)} className={cn(secondary, 'px-2.5 py-1 text-[12.5px]')}><X size={13} aria-hidden />Dismiss</button>
           </div>
           {move && <MoveTo id={s.id} exclude={s.parent_id ?? undefined} data={data} allowTask={isStep} onDone={() => { setMove(false) }} />}
         </div>
@@ -648,11 +673,13 @@ function ProposedStep({ s }: { s: TaskNode }) {
   const [doing, setDoing] = useState(false)
   const [busy, setBusy] = useState(false)
   const act = async (body: Record<string, unknown>[]) => { setBusy(true); try { for (const b of body) await api.taskPatch(s.id, b) } finally { setBusy(false); qc.invalidateQueries({ queryKey: ['tasks'] }) } }
-  const suggested = s.status === 'suggested'
+  const lapsed = s.status === 'expired'   // unanswered for a week, or one of too many: off Tasks and Actions, still offered here
+  const suggested = s.status === 'suggested' || lapsed
   const done = s.status === 'done' || s.status === 'dropped'
   const src = s.sources[0]
   const said = src?.label.includes(' · ') ? src.label.split(' · ').slice(1).join(' · ') : ''
-  const newTask = s.parent_status === 'suggested'
+  const newTask = s.parent_status === 'suggested' || s.parent_status === 'expired'
+  const own = newTask && (lapsed || /^(Follow up|Prepare): /.test(s.parent_title ?? ''))   // this meeting's own task: every card would repeat its title
   return (
     <article className={cn('rounded-xl border bg-panel px-3.5 py-2.5', suggested ? 'border-dashed border-ink3/60' : 'border-line', done && 'opacity-60')}>
       <div className="flex items-start gap-2.5">
@@ -663,19 +690,20 @@ function ProposedStep({ s }: { s: TaskNode }) {
           <div className={cn('text-[14px] font-medium leading-snug', done && 'line-through')}>{s.title}</div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-ink2">
             {said && src && <a href={src.url} title="Open the transcript at that moment" className="font-medium">{said}</a>}
-            {s.parent_title && (suggested
+            {s.parent_title && !(suggested && own) && (suggested
               ? <span>{newTask ? <>new task: <span className="text-ink">{s.parent_title}</span></> : <>step of <span className="text-ink">{s.parent_title}</span></>}</span>
               : <Link to="/tasks" search={{ open: s.id }} className="inline-flex items-center gap-0.5">in Tasks: {s.parent_title}<ArrowUpRight size={11} aria-hidden /></Link>)}
             {s.due && <span>due {fmtDay(s.due)}</span>}
+            {lapsed && <span>no longer on Actions</span>}
           </div>
           {s.why && <p className="mt-1 text-[12.5px] leading-snug text-ink2">{s.why}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-1">
-            {suggested && <button disabled={busy} onClick={() => act([{ status: 'open' }])} className={pillOn} title={newTask ? 'Add it to Tasks, as the first step of this new task' : 'Add it as a step of this task'}>
+            {suggested && <button disabled={busy} onClick={() => act([{ status: 'open' }])} className={pillOn} title={newTask ? (lapsed ? 'Add it to Tasks' : `Add it to Tasks, as a step of a new task: ${s.parent_title}`) : 'Add it as a step of this task'}>
               <Check size={13} aria-hidden />{newTask ? 'Add to Tasks' : 'Add to the task'}</button>}
             {suggested && <button disabled={busy} onClick={() => act([{ parent_id: null }, { status: 'open' }])} className={pill} title="Make it a task of its own">Own task</button>}
             {s.actions.length > 0 && <button onClick={() => setDoing(!doing)} aria-expanded={doing} className={pill}>
               <ChevronDown size={13} aria-hidden className={cn('transition-transform', !doing && '-rotate-90')} />Do it · {s.actions.length} action{s.actions.length > 1 ? 's' : ''}</button>}
-            {suggested && <button disabled={busy} onClick={() => act([{ status: 'dismissed' }])} title="Not worth doing: dismiss it" aria-label="Dismiss" className="ml-auto rounded-full p-1.5 text-ink3 hover:bg-panel2 hover:text-ink"><X size={14} aria-hidden /></button>}
+            {suggested && <button disabled={busy} onClick={async () => { await act([{ status: 'dismissed' }]); removed(`Dismissed: ${short(s.title)}`, () => act([{ status: 'suggested' }])) }} title="Not worth doing: dismiss it" aria-label="Dismiss" className="ml-auto rounded-full p-1.5 text-ink3 hover:bg-panel2 hover:text-ink"><X size={14} aria-hidden /></button>}
           </div>
           {doing && <div className="mt-2"><StepActions node={s} label={s.parent_title ? `${s.parent_title}: ${s.title}` : s.title} /></div>}
         </div>

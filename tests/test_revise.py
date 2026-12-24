@@ -2,6 +2,7 @@
 in the prompt with the rules, Sam's own wording is found and kept, an empty or style request that changed nothing is caught
 and run once more, and the reply writer uses it.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import unittest
 from unittest import mock

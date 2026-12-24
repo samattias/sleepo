@@ -2,6 +2,7 @@
 nearest its start, the transcript is read from Granola at most once per MIN_GAP, the state writes nothing to the database,
 and the question goes to the model with the transcript marked as data.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

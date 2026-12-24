@@ -57,6 +57,15 @@ def when(s):
     return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
 
 
+def me(name):
+    """True when a speaker label is the user (the profile's names); False when the profile cannot be read."""
+    try:
+        from assist import profile
+        return profile.is_me(name)
+    except Exception:
+        return False
+
+
 def name_of(email):
     local = (email or "").split("@")[0]
     parts = [p for p in re.split(r"[._\-]+", local) if p]
@@ -72,7 +81,8 @@ def note_of(n):
         return None
     ends = [t for t in (when(x.get("end_time") or x.get("start_time")) for x in (n.get("transcript") or []) if isinstance(x, dict)) if t]
     heard = {" ".join(((x.get("speaker") or {}).get("name") or "").lower().split()) for x in (n.get("transcript") or []) if isinstance(x, dict)}
-    return {"id": n["id"], "title": n.get("title") or "Untitled", "_s": start, "_e": max(ends) if ends else None, "heard": heard - {""},
+    heard = {h for h in heard if h and not me(h)}
+    return {"id": n["id"], "title": n.get("title") or "Untitled", "_s": start, "_e": max(ends) if ends else None, "heard": heard,
             "attendees": [a.get("name") for a in (n.get("attendees") or []) if a.get("name")]}
 
 
@@ -90,12 +100,32 @@ def inside(n, e):
     return max(0.0, (min(n["_e"], e["_e"]) - max(n["_s"], e["_s"])).total_seconds())
 
 
+def words(s):
+    return {w for w in re.findall(r"[a-z]+", s) if len(w) > 2}
+
+
+def elsewhere(n, e):
+    """True when the recording heard people by name and none of them is invited to the event: a call of its own held while
+    the event ran. A speaker counts as invited on a first or last name in common, since call display names order and shorten
+    names their own way ("Selby, Gray"). Only when every label is a name in Latin letters: a room ("PARIS Room 4") or a
+    name in another script cannot be compared with the invitees' addresses, so it never rules an event out. 15 Dec 2026: an
+    ad hoc 1:1 from 16:30, half an hour into an eight-person meeting he had not answered, was put in that meeting."""
+    others = [words(name_of(a).lower()) for a in (e.get("attendees") or []) if a and "sam.doe" not in a.lower()]
+    heard = n["heard"]
+    if not others or not heard or not all(re.fullmatch(r"[a-z][a-z .,'|\-]*", h) for h in heard):
+        return False
+    return not any(words(h) & o for h in heard for o in others)
+
+
 def fits(n, e):
     """A recording that started before the event is that event only if it was still running INTO it (or at its end, for a
     shorter event), or half of it falls within it, or everyone else invited was heard in it (a 1:1 started early). A quick
     call just before a meeting is a call of its own: 26 Oct 2026, ten minutes with Gray, 15:41 to 15:51, became the 16:00 UX
     review (Lane, Rowan and Gray) while the review's own recording was not in yet. A note with no transcript has no known
-    end and keeps the start rule."""
+    end and keeps the start rule. A recording that started INTO the event or later, in which only people not invited were
+    heard, is not that event either (`elsewhere`): joining late, someone invited is heard."""
+    if n["_s"] >= e["_s"] + INTO and elsewhere(n, e):
+        return False
     if n["_s"] >= e["_s"] or not n["_e"]:
         return True
     length = (n["_e"] - n["_s"]).total_seconds()

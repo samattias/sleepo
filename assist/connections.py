@@ -65,6 +65,10 @@ def watched():
     if crm.get("connector"):
         rows.append({"key": _norm(crm["connector"]), "name": crm["connector"].replace("_", " "), "kind": "connector",
                      "feeds": f"the {crm.get('system') or 'CRM'} pipeline", "sources": ["salesforce"]})
+    kb = org.section("kb", {}) or {}
+    if kb.get("connector"):   # 23 Dec 2026: it had needed a sign-in for days and only the refresh's log said so
+        rows.append({"key": _norm(kb["connector"]), "name": kb["connector"].replace("_", " "), "kind": "connector",
+                     "feeds": "the knowledge base and product docs", "sources": [r["source"] for r in kb.get("repos") or [] if r.get("source")]})
     rows += [
         {"key": "apple-mail", "name": "Apple Mail", "kind": "local", "feeds": "your mail", "sources": ["outlook.inbox", "outlook.sent"]},
         {"key": "calendar-app", "name": "Calendar.app", "kind": "local", "feeds": "your calendar", "sources": ["calendar"]},
@@ -380,6 +384,17 @@ def needs_signin(con, source_ids):
     blocked = {sid for k, it in load(con)["items"].items() if it.get("status") == "needs-auth" and k in known
                and known[k]["kind"] == "connector" for sid in known[k]["sources"]}
     return [s for s in source_ids if s in blocked]
+
+
+def down(con, source_id):
+    """(connector key, name, status) when the connector that feeds this source does not answer or needs a sign-in, else None.
+    A pull through it can only fail."""
+    known = _by_key()
+    for k, it in load(con)["items"].items():
+        w = known.get(k)
+        if w and w["kind"] == "connector" and source_id in w["sources"] and it.get("status") in ("failed", "needs-auth"):
+            return k, w["name"], it["status"]
+    return None
 
 
 _URL = re.compile(r"https://[^\s'\"<>]+")

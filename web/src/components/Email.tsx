@@ -52,7 +52,7 @@ function Label({ name, line }: { name: string; line: string }) {
   return <span className="flex items-center gap-2 px-2.5 py-2">
     <FileIcon name={name} size={16} className="shrink-0" />
     <span className="min-w-0"><span className="block truncate text-[12.5px] font-medium" title={name}>{name}</span>
-      <span className="block truncate text-[11.5px] text-ink2">{line}</span></span></span>
+      <span className="block truncate text-[12px] text-ink2">{line}</span></span></span>
 }
 
 export function AttachmentCard({ mail, a }: { mail: number; a: MailAttachment }) {
@@ -139,6 +139,8 @@ function linkify(d: Document) {
   d.querySelectorAll('a[href]').forEach((a) => { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer') })
 }
 
+const hash = (s: string) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h }
+
 // One email's HTML (or one message cut from it, with the page's <style> blocks in css). Images that do not load (blocked,
 // missing) are hidden rather than shown broken, and the frame follows its content's height as it loads and reflows.
 export function EmailFrame({ mailId, html, css = '', remote, attachments = [], className }: {
@@ -159,6 +161,12 @@ export function EmailFrame({ mailId, html, css = '', remote, attachments = [], c
   const onLoad = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
     const d = e.currentTarget.contentDocument
     if (!d?.body) return
+    // The app's page allows no outside images, and a srcDoc frame inherits that: with Show images on, the email is put into
+    // an empty page of its own whose policy allows them (still no scripts: the sandbox and that policy both forbid them).
+    if (remote) {
+      d.documentElement.innerHTML = doc
+      d.querySelectorAll('img').forEach((img) => { img.onerror = () => { img.style.display = 'none' } })
+    }
     d.querySelectorAll('img').forEach((img) => { if (img.complete && !img.naturalWidth) img.style.display = 'none' })
     linkify(d)
     const fit = () => { const n = Math.min(40000, Math.max(24, Math.ceil(d.documentElement.scrollHeight))); setH((o) => (Math.abs(o - n) > 1 ? n : o)) }
@@ -167,5 +175,5 @@ export function EmailFrame({ mailId, html, css = '', remote, attachments = [], c
     ro.current = new ResizeObserver(fit)
     ro.current.observe(d.body)
   }
-  return <iframe title="Email" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin" srcDoc={doc} onLoad={onLoad} className={cn('block w-full border-0', className)} style={{ height: h }} />
+  return <iframe title="Email" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin" key={remote ? `remote-${hash(doc)}` : 'plain'} {...(remote ? { src: '/api/mail/frame' } : { srcDoc: doc })} onLoad={onLoad} className={cn('block w-full border-0', className)} style={{ height: h }} />
 }

@@ -1,11 +1,16 @@
+import { installKeys } from '@/lib/a11y'
+import { startUsage } from '@/lib/usage'
+import { failed } from '@/lib/notice'
+import { refused } from '@/lib/plain'
+import { watchTyping } from '@/lib/holding'
 import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createHashHistory, createRootRoute, createRoute, createRouter, Outlet, redirect, RouterProvider, useNavigate, useRouterState } from '@tanstack/react-router'
 import './index.css'
 import { api, type Meta } from '@/lib/api'
 import { setProfile } from '@/lib/profile'
-import { configure } from '@/lib/time'
+import { configure, followMac } from '@/lib/time'
 import { Layout } from '@/components/Layout'
 import { ActionsPage } from '@/views/actions'
 import { InitiativePage, InitiativesPage } from '@/views/initiatives'
@@ -24,6 +29,7 @@ import { LinksPage } from '@/views/links'
 import { Sources, SourcePage } from '@/views/system'
 import { SearchPage } from '@/views/search'
 import { Explore } from '@/views/explore'
+import { KnowledgeSummaryPage } from '@/views/knowledge-summary'
 import { PERSON_TABS, type PersonTab } from '@/components/PersonPage'
 import { Documents } from '@/views/documents'
 import { Inbox } from '@/views/inbox'
@@ -39,7 +45,14 @@ import { Retention } from '@/views/retention'
 
 try { const t = localStorage.getItem('assist-theme'); if (t) document.documentElement.dataset.theme = t } catch { /* ignore */ }
 
-const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false } } })
+// A save that fails says so, whichever button it was (lib/notice.ts); one that shows its own error has meta: { quiet: true }.
+// A refusal (404, 409…) is not asked again; a server that is away (a restart) is, three times.
+const qc = new QueryClient({
+  mutationCache: new MutationCache({ onError: (e, _v, _c, m) => { if (!m.meta?.quiet) failed(e) } }),
+  defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: (n, e) => n < 3 && !refused(e) } },
+})
+// the same for what a click started without a mutation: nothing caught it, so nothing on the page says it failed
+window.addEventListener('unhandledrejection', (e) => { if (e.reason instanceof Error) failed(e.reason) })
 
 // First-run setup (/welcome, views/setup.tsx) is a page of its own, without the sidebar; it opens by itself while SleePO does
 // not know who the user is and setup was never finished or skipped (a new install, or the demo copy: assist/demo.py).
@@ -103,6 +116,8 @@ const roadmapRoute = createRoute({ getParentRoute: () => rootRoute, path: '/road
   component: function RoadmapRoute() { const { item } = roadmapRoute.useSearch(); return <Roadmap item={item} /> } })
 const loopsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/loops', validateSearch: openSearch, component: function LoopsRoute() { const { open } = loopsRoute.useSearch(); return <Loops open={open} /> } })
 const messagesRoute = createRoute({ getParentRoute: () => rootRoute, path: '/messages', validateSearch: (s: Record<string, unknown>): { open?: number; review?: number } => ({ ...openSearch(s), review: Number(s.review) || undefined }), component: function MessagesRoute() { const { open, review } = messagesRoute.useSearch(); return <Messages open={open} review={review} /> } })
+// Knowledge › Summary: everything SleePO holds, counted; the Knowledge tile's home (16 Dec 2026)
+const knowledgeRoute = createRoute({ getParentRoute: () => rootRoute, path: '/knowledge', component: KnowledgeSummaryPage })
 // Explore = graph + library. The old /graph and /library addresses redirect so existing links keep working.
 const exploreRoute = createRoute({ getParentRoute: () => rootRoute, path: '/explore', beforeLoad: () => { throw redirect({ to: '/explore/graph', search: { focus: undefined } }) } })
 const exploreGraphRoute = createRoute({ getParentRoute: () => rootRoute, path: '/explore/graph', validateSearch: (s: Record<string, unknown>) => ({ focus: s.focus ? String(s.focus) : undefined }),
@@ -120,11 +135,14 @@ const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/set
 const accountRoute = createRoute({ getParentRoute: () => rootRoute, path: '/account', component: AccountPage })   // the account menu, top right
 const welcomeRoute = createRoute({ getParentRoute: () => rootRoute, path: '/welcome', validateSearch: (s: Record<string, unknown>): { step?: Step } => ({ step: STEPS.includes(s.step as Step) ? s.step as Step : undefined }),
   component: function WelcomeRoute() { const { step } = welcomeRoute.useSearch(); return <SetupPage step={step} /> } })   // first-run setup
-const routeTree = rootRoute.addChildren([settingsRoute, accountRoute, welcomeRoute, assistantRoute, tasksRoute, actionTypesRoute, memoryRoute, strategyRoute, roadmapRoute, codeRoute, agentsRoute, loopsRoute, pipelineRoute, retentionRoute, soulSleepoRoute, soulCpoRoute, todoRoute, inboxRoute, repliesRoute, soulRoute, transcriptRoute, prepRoute, documentsRoute, exploreRoute, exploreGraphRoute, exploreLibraryRoute, exploreDocRoute, mailRoute, messagesRoute, graphRoute, todayRoute, commitmentsRoute, decisionsRoute, initiativesRoute, initiativeRoute, topicRoute, meRoute, companyRoute, calendarRoute, meetingsRoute, liveRoute,
+const routeTree = rootRoute.addChildren([settingsRoute, accountRoute, welcomeRoute, assistantRoute, tasksRoute, actionTypesRoute, memoryRoute, strategyRoute, roadmapRoute, codeRoute, agentsRoute, loopsRoute, pipelineRoute, retentionRoute, soulSleepoRoute, soulCpoRoute, todoRoute, inboxRoute, repliesRoute, soulRoute, transcriptRoute, prepRoute, documentsRoute, knowledgeRoute, exploreRoute, exploreGraphRoute, exploreLibraryRoute, exploreDocRoute, mailRoute, messagesRoute, graphRoute, todayRoute, commitmentsRoute, decisionsRoute, initiativesRoute, initiativeRoute, topicRoute, meRoute, companyRoute, calendarRoute, meetingsRoute, liveRoute,
   peopleRoute, companiesRoute, oneCompanyRoute, linksRoute, personRoute, libraryRoute, docRoute, sourcesRoute, sourceRoute, searchRoute])
 const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: 'intent' })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }
 
+installKeys()
+watchTyping()
+startUsage((fn) => router.subscribe('onResolved', fn))
 const render = () => createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={qc}>
@@ -138,4 +156,5 @@ api.meta().then((m) => {
   setProfile(m.profile, m.org)
   configure(m.profile?.timezone, m.profile?.locale)
   qc.setQueryData(['meta'], m)
+  if (m.profile?.timezone_follows) followMac(() => { void qc.invalidateQueries() })
 }).catch(() => { /* the server is down: render anyway, the pages say so */ }).finally(render)

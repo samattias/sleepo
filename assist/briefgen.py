@@ -17,12 +17,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import db
+from .promptkit import untrusted
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
 from . import profile
 
 try:
     from zoneinfo import ZoneInfo
-    TZ = profile.zone()
+    TZ = profile.HERE
 except Exception:  # pragma: no cover
     TZ = timezone.utc
 
@@ -87,8 +88,8 @@ def _clip(t, n):
 
 
 def _read(rel, n):
-    p = db.ASSIST / rel
-    return _clip(p.read_text(), n) if p.exists() else ""
+    from . import soul
+    return _clip(soul.read(rel), n)
 
 
 def _ago(iso):
@@ -315,7 +316,7 @@ def generate(con, log=print, run_model=None):
     con.commit()   # no write transaction while the model runs
     from .todo import _run_model
     try:
-        out = (run_model or _run_model)(INSTRUCTIONS + "\n\n# CONTEXT\n" + text, db.ASSIST, timeout=600)
+        out = (run_model or _run_model)(INSTRUCTIONS + "\n\n# CONTEXT\n" + untrusted("context", text), db.ASSIST, timeout=600)   # fenced (review of 14 Dec 2026, 4.7)
     except Exception as e:
         db.finish_run(con, run, output_json={"error": str(e)[-400:]})
         con.commit()

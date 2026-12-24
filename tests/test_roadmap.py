@@ -2,6 +2,7 @@
 reads the sheet again and loads it only when it differs (30 Oct 2026). An unchanged sheet writes nothing; a sheet that comes
 back much shorter is a cut-off read and is refused; a change the search date does not show yet is dated when it was seen.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile

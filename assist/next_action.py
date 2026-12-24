@@ -213,15 +213,18 @@ def clean(con, raw, refs, md):
     if kind not in KINDS + ("none",):
         return None
 
-    def strip(t, n):
-        t = re.sub(r"\[([^\]]+)\]", lambda m: m.group(0) if m.group(1) in refs else "", str(t or ""))
+    from . import tasks
+
+    def strip(t, n):   # an address it copied from the material goes first, whole (24 Dec 2026: "(#/meetings/m-7?t=430)" was left of one)
+        t = tasks.prose(str(t or ""), tasks.ADDRESS)
+        t = re.sub(r"\[([^\]]+)\]", lambda m: m.group(0) if m.group(1) in refs else "", t)
         return _clip(re.sub(r"\s+([.,;])", r"\1", t).replace(" — ", ", ").replace("—", ", "), n)
     why = strip(raw.get("why"), 500)
     if kind == "none":
         return {"kind": "none", "title": "", "why": re.sub(r"\s*\[[^\]]*\]", "", why).strip(), "to": [], "brief": "", "refs": {}, "item_id": None, "app": None}
     cited = [r for r in [*(raw.get("refs") or []), *REF.findall(why)] if isinstance(r, str) and r in refs]
     cited = list(dict.fromkeys(cited))
-    title = re.sub(r"\s*\[[^\]]*\]", "", str(raw.get("title") or "")).replace("—", ", ").strip().rstrip(".")
+    title = re.sub(r"\s*\[[^\]]*\]", "", tasks.prose(str(raw.get("title") or ""), tasks.ADDRESS)).replace("—", ", ").strip().rstrip(".")
     if not title or not cited:
         return None
     low = md.lower()

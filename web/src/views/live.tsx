@@ -97,7 +97,7 @@ function Transcript({ d }: { d: LiveState }) {
               const first = i === 0 || d.turns[i - 1].who !== t.who
               return (
                 <div key={i} className={cn('flex flex-col', mine ? 'items-end' : 'items-start', first && i > 0 && 'mt-2')}>
-                  {first && <span className="mb-0.5 px-1 text-[11.5px] font-medium text-ink2">{mine ? 'You' : t.who === 'Others' ? 'The call' : t.who || 'Unknown'}</span>}
+                  {first && <span className="mb-0.5 px-1 text-[12px] font-medium text-ink2">{mine ? 'You' : t.who === 'Others' ? 'The call' : t.who || 'Unknown'}</span>}
                   <div className={cn('max-w-[85%] whitespace-pre-wrap rounded-2xl px-3 py-1.5 text-[13.5px] leading-relaxed', mine ? 'msg-mine' : 'bg-panel2')}>{t.text}</div>
                 </div>)
             })}
@@ -147,7 +147,7 @@ function Ask({ d }: { d: LiveState }) {
             className="rounded-full border border-line px-2.5 py-0.5 text-[12px] text-ink2 hover:border-ink hover:text-ink disabled:opacity-50">{s}</button>)}
         </div>
         <div data-dictate className="flex items-end gap-2 rounded-2xl border border-line bg-bg px-3 py-2 focus-within:border-ink">
-          <textarea ref={input} rows={1} value={text} onChange={(e) => setText(e.target.value)} disabled={!d.note}
+          <textarea ref={input} aria-label="Ask about the call" rows={1} value={text} onChange={(e) => setText(e.target.value)} disabled={!d.note}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(text) } }}
             placeholder={d.note ? 'Ask about the call so far…' : 'Waiting for a Granola note…'}
             className="max-h-32 min-h-[22px] flex-1 resize-none bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink3" />

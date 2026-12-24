@@ -1,6 +1,7 @@
 """Filling a draft's blanks by asking Sam (assist/fill_in.py): blanks are found as the editor highlights them, the model's
 questions are kept only when well formed and tied to real blanks, and the fill prompt keeps the draft and skipped blanks.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import unittest
 
 from assist import fill_in

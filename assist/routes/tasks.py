@@ -156,23 +156,26 @@ def api_task_linked(tid: int):
 
 @router.get("/api/replies/{item_id}/working")
 def api_replies_working(item_id: int):
-    """The reply Sam is working on for this email (assist/reply_working.py): loaded ahead of the recommended reply."""
-    from .. import reply_working
+    """The reply Sam is working on for this email (assist/reply_working.py): loaded ahead of the recommended reply.
+    response: how the email is being answered (mode, recipients), also when only the recommended reply says."""
+    from .. import reply_working, research
     c = con()
     try:
-        return _nocache({"working": reply_working.get(c, item_id)})
+        return _nocache({"working": reply_working.get(c, item_id), "response": reply_working.response(c, item_id),
+                         "found": research.found(c, f"reply:{item_id}")})
     finally:
         c.close()
 
 
 @router.put("/api/replies/{item_id}/working", dependencies=[Depends(json_only)])
 async def api_replies_working_put(item_id: int, request: Request):
-    """Keep the composer's text for this email: {body, mode, source: chat | edit}. An empty body clears it."""
+    """Keep the composer's text for this email: {body, mode, source: chat | edit, recipients}. An empty body clears it."""
     from .. import reply_working
     b = await request.json()
     c = con()
     try:
-        reply_working.put(c, item_id, str(b.get("body") or ""), b.get("mode"), b.get("source") or "edit")
+        reply_working.put(c, item_id, str(b.get("body") or ""), b.get("mode"), b.get("source") or "edit",
+                          b["recipients"] if isinstance(b.get("recipients"), list) else None)
         return {"ok": True}
     finally:
         c.close()

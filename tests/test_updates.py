@@ -3,6 +3,7 @@ daily check against GitHub (faked here), and the update itself on throwaway git 
 release's tag, refreshes the user's untouched templates and keeps the ones they edited, and stops, putting the code back,
 when something goes wrong. Nothing here touches the live jobs/ folder, the database or the network.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import subprocess
 import tempfile
 import time

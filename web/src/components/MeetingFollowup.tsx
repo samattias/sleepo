@@ -21,7 +21,7 @@ export function MeetingFollowup({ meetingId, label, Section }: { meetingId: stri
   Section: ComponentType<{ title: string; meta?: ReactNode; right?: ReactNode; children: ReactNode }> }) {
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ['followup', meetingId], queryFn: () => api.followup(meetingId), refetchInterval: (s) => (s.state.data?.job?.running ? 4000 : false) })
-  const run = useMutation({ mutationFn: (notes: string) => api.followupRun(meetingId, notes),
+  const run = useMutation({ meta: { quiet: true }, mutationFn: (notes: string) => api.followupRun(meetingId, notes),
     onSettled: () => { qc.invalidateQueries({ queryKey: ['followup', meetingId] }); qc.invalidateQueries({ queryKey: ['followups'] }) } })
   const d = q.data
   // the follow-ups are proposed steps in Tasks (assist/tasks.py propose_from_meeting; Sam, 22 Oct 2026), not a list of their own

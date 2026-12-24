@@ -245,7 +245,6 @@ def sync(con, days=RETENTION_DAYS, log=print, run_model=None):
 def purge(con, days=RETENTION_DAYS):
     cut = _iso(_now() - timedelta(days=days))
     ids = [r[0] for r in con.execute("SELECT id FROM items WHERE source_id='claude' AND ts < ?", (cut,))]
-    for i in ids:
-        con.execute("DELETE FROM mentions WHERE ref_type='item' AND ref_id=?", (i,))
-        con.execute("DELETE FROM items WHERE id=?", (i,))
+    from . import lineage
+    lineage.forget_items(con, ids)   # with everything derived from them (assist/lineage.py)
     return len(ids)

@@ -10,14 +10,14 @@ from pathlib import Path
 
 from . import initiatives as initiatives_mod
 from . import profile
-from . import db
+from . import db, org, source_status
 
 ASSIST = db.ASSIST
 GRANOLA = ASSIST.parent / "Granola Export"
 sys.path.insert(0, str(db.APP / "scripts"))
 import build_ui as legacy  # noqa: E402  (brief parser, timezone helper)
 
-TZ = legacy.TZ
+TZ = profile.HERE   # the user's zone as it is now
 SYSTEM_STREAMS = {"granola": ["granola"], "outlook": ["outlook.inbox", "outlook.sent"], "calendar": ["calendar"], "teams": ["teams"],
                   "slack": ["slack"], "acme-kb": ["acme-kb"], "public-docs": ["public-docs"], "jira": ["jira"], "sharepoint": ["sharepoint"], "salesforce": ["salesforce"]}
 STREAM_LABEL = {"local": "Files", "granola": "Meeting notes", "outlook.inbox": "Inbox", "outlook.sent": "Sent", "calendar": "Events", "teams": "Messages",
@@ -45,8 +45,12 @@ def logos():
     folder = db.APP / "assets" / "logos"
     for f in sorted(folder.glob("*")) if folder.exists() else []:
         if f.suffix.lower() in (".svg", ".png") and f.stat().st_size > 200:
-            mime = "image/svg+xml" if f.suffix.lower() == ".svg" else "image/png"
-            out.setdefault(f.stem, "data:%s;base64,%s" % (mime, base64.b64encode(f.read_bytes()).decode()))
+            data, svg = f.read_bytes(), f.suffix.lower() == ".svg"
+            if (b"<svg" in data[:2000]) if svg else data.startswith(b"\x89PNG"):   # a saved error page is no logo: every page would carry it (24 Dec 2026)
+                out.setdefault(f.stem, "data:%s;base64,%s" % ("image/svg+xml" if svg else "image/png", base64.b64encode(data).decode()))
+    own = re.sub(r"\W+", "", (org.name() or "").lower())   # the user's own company's, when its file is there
+    if own in out:
+        out["company"] = out[own]
     return out
 
 
@@ -57,7 +61,9 @@ def initiatives_for(con, ref_type, ref_id):
 
 
 HOST_LABEL = [("granola", "Granola"), ("teams.microsoft", "Teams"), ("outlook", "mail"), ("office", "mail"), ("slack", "Slack"),
-              ("sharepoint", "SharePoint"), ("atlassian", "Jira"), ("acmecloud", "KB")]
+              ("sharepoint", "SharePoint"), ("atlassian", "Jira")]
+if (org.section("kb", {}) or {}).get("site"):   # the knowledge base's own site (the org pack): any host of its domain
+    HOST_LABEL.append((".".join(org.section("kb")["site"].lower().split(".")[-2:]), "KB"))
 
 
 JOIN_RX = re.compile(r"https://(?:teams\.microsoft\.com/(?:l/meetup-join|meet)/|[\w.-]*zoom\.us/j/|meet\.google\.com/)[^\s<>\"')\]]+")
@@ -111,7 +117,7 @@ def bootstrap(con):
     built = now.strftime("%a %d %b %Y, %H:%M %Z")
     built_iso = now.strftime("%Y-%m-%d")
     ini_rows = list(con.execute("SELECT * FROM initiatives WHERE COALESCE(active, 1)=1 ORDER BY weight DESC, name"))  # folded ones have active=0
-    ini_names = [r["name"] for r in ini_rows if r["match_regex"]]
+    ini_names = [r["name"] for r in ini_rows]
 
     # ---- commitments -> tasks
     tasks = []
@@ -166,7 +172,7 @@ def bootstrap(con):
         _st = local(r["starts_at"]); _en = local(r["ends_at"]) if r["ends_at"] else None
         if not _en and _st and heard.get(r["id"]):
             _en = _st + timedelta(seconds=heard[r["id"]])
-        meetings.append({"id": mid, "start": _st.strftime("%Y-%m-%dT%H:%M") if _st else "", "end": _en.strftime("%Y-%m-%dT%H:%M") if _en else "",
+        meetings.append({"id": mid, "start": _st.isoformat(timespec="minutes") if _st else "", "end": _en.isoformat(timespec="minutes") if _en else "",
                          "event_item_id": r["event_item_id"], "match": r["match_quality"] or "", "date": fmt(r["starts_at"], "%Y-%m-%d"), "when": when, "title": r["title"], "with": names, "segments": r["segments"] or 0,
                          "status": r["status"], "granola": r["granola"] or "", "transcript": local_t, "calendar": r["cal_subject"] or "",
                          "organizer": r["organizer"] or "", "outlook": r["outlook"] or "", "initiatives": ini if r["status"] != "personal" else []})
@@ -213,7 +219,9 @@ def bootstrap(con):
             lines = [l.strip()[2:] for l in recent.group(1).splitlines() if l.strip().startswith("- ")]
             last = legacy.clean(lines[0])[:160] if lines else ""
         orgname = con.execute("SELECT name FROM orgs WHERE id=?", (r["org_id"],)).fetchone() if r["org_id"] else None
-        status = "me" if r["is_me"] else ("active" if r["org_source"] else ("external" if r["relationship"] and re.search(r"partner|CTS|contoso|Margie|investor|external", r["relationship"] or "", re.I) else "not on org chart"))
+        # outside the company (people made from mail had read as "active", like colleagues), on the org chart, or neither
+        status = ("me" if r["is_me"] else "external" if (r["affiliation"] or "unclassified") not in ("employee", "former employee", "unclassified")
+                  else "active" if r["org_source"] else "not on org chart")
         pid = f"p-{r['id']}"
         people.append({"id": pid, "name": r["name"], "title": r["title"] or r["role"] or "", "role": r["role"] or "", "department": r["department"] or "",
                        "location": r["location"] or "", "manager": names.get(r["manager_id"], ""), "reports": reports.get(r["id"], 0),
@@ -304,6 +312,13 @@ def bootstrap(con):
         st, en = local(r["ts"]), local(p.get("end", r["ts"]))
         if not st or not en:
             continue
+        # the exact moment, with its offset, so the page cannot read it in another zone; an all-day event is its dates only
+        all_day = bool(p.get("isAllDay")) or ((en - st).total_seconds() >= 86400 and st.strftime("%H:%M") == "00:00")
+        if all_day:
+            d0, d1 = (profile.all_day_date(x.astimezone(timezone.utc)) if p.get("isAllDay") else x.date() for x in (st, en))
+            day, start, end = d0, f"{d0}T00:00", f"{d1}T00:00"
+        else:
+            day, start, end = st.date(), st.isoformat(timespec="minutes"), en.isoformat(timespec="minutes")
         att = [legacy.name_of(a) if hasattr(legacy, "name_of") else a for a in (p.get("attendees") or []) if a and not db.ME_ADDRESS.search(a)]
         att = [re.sub(r"@.*$", "", a).replace(".", " ").title() if "@" in a else a for a in att]
         past = en.astimezone(timezone.utc) < nowutc
@@ -317,11 +332,11 @@ def bootstrap(con):
                 missed_starts.add(slot)
         is_unrec = past and bool(att) and r["id"] not in recorded and not r["noise"] and not skip
         unrec += is_unrec
-        events.append({"id": p.get("id", r["external_id"]), "subject": r["subject"] or "(no subject)", "date": st.strftime("%Y-%m-%d"), "day": st.strftime("%a %d %b"),
+        events.append({"id": p.get("id", r["external_id"]), "subject": r["subject"] or "(no subject)", "date": day.isoformat(), "day": day.strftime("%a %d %b"),
                        "time": st.strftime("%H:%M") + "–" + en.strftime("%H:%M"), "minutes": int((en - st).total_seconds() // 60),
                        "organizer": re.sub(r"@.*$", "", p.get("organizer") or "").replace(".", " ").title(), "attendees": att, "cancelled": bool(r["noise"]),
                        "mine": bool(p.get("isOrganizer")), "webLink": r["url"] or "", "location": r["thread"] or "", "recorded": r["id"] in recorded, "meeting_id": recorded.get(r["id"], ""),
-                       "start": st.strftime("%Y-%m-%dT%H:%M"), "end": en.strftime("%Y-%m-%dT%H:%M"), "join_url": join_url(p), "all_day": (en - st).total_seconds() >= 86400 and st.strftime("%H:%M") == "00:00",
+                       "start": start, "end": end, "join_url": join_url(p), "all_day": all_day,
                        "unrecorded": is_unrec, "skip": skip, "showAs": p.get("showAs", ""), "reply": reply(p),
                        "agenda": _agenda(p)})   # the invite's own text, without the Teams join block and dial-in details
     cal_pull = con.execute("SELECT MAX(finished_at) FROM pulls WHERE source_id='calendar'").fetchone()[0] or ""
@@ -331,39 +346,21 @@ def bootstrap(con):
                 "stats": {"notes": notes_total, "events": len(events), "matched": matched, "unmatched_notes": notes_total - matched,
                           "unrecorded_meetings_with_attendees": unrec, "unrecorded_skipped": skipped, "tolerance_minutes": 12}}
 
-    # ---- sources, coverage rows (one per pull window), streams (items per pull)
+    # ---- sources. A row per past pull and every item of every pull were built here too (10,100 queries and 2.7 of this view's 3
+    # seconds after each database change, 23 Dec 2026): nothing read the first, and stream() builds the second when asked.
     src_rows = list(con.execute("SELECT * FROM sources ORDER BY sort, id"))
-    systems, cov_rows, streams = {}, [], {}
+    systems = {}
     for s in src_rows:
         sysid = s["system"]
         if sysid not in systems:
             systems[sysid] = {"id": sysid, "name": s["name"].split(" · ")[0], "vendor": s["vendor"], "color": s["color"], "mono": s["mono"], "logo": s["logo"],
-                              "kind": s["kind"], "how": s["how"], "auth": s["auth"], "connect": s["connect"], "keys": [sysid], "streams": []}
+                              "kind": s["kind"], "how": s["how"], "auth": s["auth"], "keys": [sysid], "streams": [], **source_status.about(sysid)}
         count = con.execute("SELECT COUNT(*) FROM items WHERE source_id=?", (s["id"],)).fetchone()[0]
         source_key = "meetings" if s["id"] == "granola" else ("calendar" if s["id"] == "calendar" else f"snap:{s['id']}")
         systems[sysid]["streams"].append({"id": s["id"], "name": STREAM_LABEL.get(s["id"], s["name"]), "source": source_key if count or s["id"] in ("granola", "calendar") else "none"})
-        pulls = list(con.execute("SELECT * FROM pulls WHERE source_id=? ORDER BY finished_at DESC, id DESC", (s["id"],)))
-        for p in pulls:
-            cov_rows.append({"key": sysid, "source": p["note"] or f"{s['name']} ({(p['window_from'] or '')[:10]} – {(p['window_to'] or '')[:10]})",
-                             "available": p["available"] if p["available"] is not None else "", "digested": p["pulled"] if p["pulled"] is not None else "",
-                             "analysed": p["pulled"] if p["pulled"] is not None else "", "health": s["health"] or "ok",
-                             "last_seen": (p["window_to"] or p["finished_at"] or "")[:10], "note": s["note"] or ""})
-        if s["id"] not in ("granola", "calendar"):
-            tables = []
-            for p in pulls:
-                rows = list(con.execute("SELECT * FROM items WHERE source_id=? AND pull_id=? ORDER BY ts DESC", (s["id"], p["id"])))
-                if not rows:
-                    continue
-                tables.append({"file": "", "doc": "", "title": p["note"] or s["name"], "mtime": (p["finished_at"] or "")[:16].replace("T", " "),
-                               "heading": f"{len(rows)} items", "headers": ["When", "From", "Subject", "Gist", "Where", "Noise"],
-                               "rows": [{"c": [fmt(r["ts"], "%d %b %Y" if s["id"] == "acme-kb" else "%d %b %H:%M"), r["from_name"] or "", r["subject"] or "",
-                                               ((r["text"] or "").split("\n", 1)[0][:200] if s["id"] == "acme-kb" else (r["text"] or "")), r["thread"] or "", "noise" if r["noise"] else ""],
-                                         "l": ([{"label": "open", "url": r["url"]}] if r["url"] else [])} for r in rows]})
-            if tables:
-                streams[s["id"]] = tables
     from . import gaps as gap_notes   # the gaps a pull reported in the last few days (assist/gaps.py)
     gaps = gap_notes.current(con)
-    coverage = {"sources": cov_rows, "gaps": gaps, "updated": built,
+    coverage = {"gaps": gaps, "updated": built,
                 "freshness_rule": "ok = last seen within 2 days of the build; stale = older; broken = the source cannot be read; capped = read, but a search limit was hit"}
     pulls_list = [{"id": d["id"], "title": d["title"], "mtime": d["mtime"], "words": d["words"]} for d in docs if d["section"] in ("Pulls", "Analyses")]
     last_run = con.execute("SELECT agent, finished_at, output_json FROM runs ORDER BY id DESC LIMIT 5").fetchall()
@@ -372,4 +369,25 @@ def bootstrap(con):
             "log": "\n".join(f"{r['finished_at'] or ''}  {r['agent']}  {r['output_json'] or ''}" for r in last_run)}
     return {"built": built, "built_iso": built_iso, "brief": brief, "tasks": tasks, "meetings": meetings, "people": people,
             "projects": projects, "coverage": coverage, "pulls": pulls_list, "sync": sync, "docs": docs, "initiatives": ini_names,
-            "calendar": calendar, "logos": logos(), "sources": list(systems.values()), "streams": streams, "db": str(db.db_path())}
+            "calendar": calendar, "logos": logos(), "sources": list(systems.values()), "db": str(db.db_path())}
+
+
+def stream(con, sid):
+    """One source's items, a table per pull, newest pull first: the source's page (System > Sources). Built when that page asks."""
+    s = con.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+    if not s or sid in ("granola", "calendar"):   # their items are the meetings and the calendar
+        return []
+    kb, by_pull = sid == "acme-kb", {}
+    for r in con.execute("SELECT pull_id, ts, from_name, subject, text, thread, noise, url FROM items WHERE source_id=? AND pull_id IS NOT NULL ORDER BY ts DESC", (sid,)):
+        by_pull.setdefault(r["pull_id"], []).append(r)
+    out = []
+    for p in con.execute("SELECT id, note, finished_at FROM pulls WHERE source_id=? ORDER BY finished_at DESC, id DESC", (sid,)):
+        rows = by_pull.get(p["id"])
+        if not rows:
+            continue
+        out.append({"file": "", "doc": "", "title": p["note"] or s["name"], "mtime": (p["finished_at"] or "")[:16].replace("T", " "),
+                    "heading": f"{len(rows)} items", "headers": ["When", "From", "Subject", "Gist", "Where", "Noise"],
+                    "rows": [{"c": [fmt(r["ts"], "%d %b %Y" if kb else "%d %b %H:%M"), r["from_name"] or "", r["subject"] or "",
+                                    ((r["text"] or "").split("\n", 1)[0][:200] if kb else (r["text"] or "")), r["thread"] or "", "noise" if r["noise"] else ""],
+                              "l": ([{"label": "open", "url": r["url"]}] if r["url"] else [])} for r in rows]})
+    return out

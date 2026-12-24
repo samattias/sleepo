@@ -1,34 +1,40 @@
 // The Inbox's message list: rows, thread rows, the Needs response button and Refresh mail.
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, CornerUpLeft, ListChecks, ListPlus, Forward, Paperclip, PenLine, Plus, RefreshCw, ReplyAll, X } from 'lucide-react'
 import { api, type Person } from '@/lib/api'
-import { cn, time } from '@/lib/util'
+import { EscalationTag, useEscalation } from '@/components/Room'
+import { useDayWindow } from '@/lib/dayWindow'
+import { cn, dayKey, dayLabel, time } from '@/lib/util'
 import { Avatar } from '@/components/ui'
 import { ago as agoOf, LOCALE } from '@/lib/time'
-import { type Entry, TZ, shortWhen } from './model'
+import { type Entry, type Who, TZ, shortWhen } from './model'
 
 // onNeeds: received mail Sam has not answered can be added to Needs response or removed from it, from a button that shows on
 // hover in place of the time (the open email has the same button, and the e key)
 // One row of the list (compact, Sam 22 Oct 2026: unread is bold, no dot). thread: the row heads a conversation of several
-// emails; the chevron on the left opens the rest under it, like Outlook.
-type ThreadInfo = { count: number; open: boolean; unread: boolean; onToggle: () => void }
-export function Row({ m, on, p, flagNeeds, onClick, onNeeds, thread }: { m: Entry; on: boolean; p?: Person; flagNeeds: boolean; onClick: () => void; onNeeds?: () => void; thread?: ThreadInfo }) {
+// emails; the chevron on the left opens the rest under it, like Outlook. Drawn again only when something on it changed (memo),
+// so what it is given must keep its identity: the handlers take the email instead of being made per row.
+type RowProps = { m: Entry; on: boolean; p?: Person; flagNeeds: boolean; onPick: (id: number) => void; onNeeds?: (m: Entry) => void
+  count: number; open: boolean; threadUnread: boolean; onToggle: (id: number) => void }   // count: the emails in its conversation, itself included
+const Row = memo(function Row({ m, on, p, flagNeeds, onPick, onNeeds, count, open, threadUnread, onToggle }: RowProps) {
+  const thread = count > 1
   const name = m.sent ? (m.to.length ? `To ${m.to.slice(0, 2).join(', ')}${m.to.length > 2 ? ` +${m.to.length - 2}` : ''}` : 'No recipients') : m.from_name || m.from_address || '(unknown sender)'
-  const bold = m.unread || !!thread?.unread
+  const bold = m.unread || threadUnread
+  const esc = useEscalation(m.id)   // someone added a manager or widened the thread (assist/dynamics.py, DESIGN-DYNAMICS.md)
   return (
     <div className="group relative">
-    {thread && <button onClick={thread.onToggle} aria-expanded={thread.open} aria-label={`${thread.open ? 'Hide' : 'Show'} the ${thread.count} emails in this conversation`}
-      title={`${thread.count} emails in this conversation`}
+    {thread && <button onClick={() => onToggle(m.id)} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} the ${count} emails in this conversation`}
+      title={`${count} emails in this conversation`}
       className="absolute left-1 top-[11px] z-[1] grid size-5 place-items-center rounded text-ink2 transition-colors hover:bg-line hover:text-ink">
-      <ChevronRight size={14} aria-hidden className={cn('transition-transform duration-200 motion-reduce:transition-none', thread.open && 'rotate-90')} /></button>}
-    <button id={`mail-${m.id}`} onClick={onClick} aria-current={on ? 'true' : undefined}
+      <ChevronRight size={14} aria-hidden className={cn('transition-transform duration-200 motion-reduce:transition-none', open && 'rotate-90')} /></button>}
+    <button id={`mail-${m.id}`} onClick={() => onPick(m.id)} aria-current={on ? 'true' : undefined}
       className={cn('flex w-full gap-2.5 border-b border-l-2 border-b-line2 py-1.5 pl-6 pr-4 text-left', on ? 'border-l-accent bg-accentbg' : 'border-l-transparent hover:bg-panel2', m.noise && !on && 'opacity-60')}>
       <Avatar p={p ?? { name: (m.sent ? m.to[0] : m.from_name || m.from_address) || '?', avatar: '' }} size={28} className="mt-0.5" />
       <span className="min-w-0 flex-1 leading-[18px]">
         <span className="flex items-center gap-1.5">
           <span className={cn('truncate text-[13.5px]', bold ? 'font-bold' : 'font-medium')}>{name}</span>
-          {thread && <span title={`${thread.count} emails in this conversation`} className="shrink-0 rounded-full bg-panel2 px-1.5 text-[11px] font-semibold tabular-nums leading-[16px] text-ink2">{thread.count}</span>}
+          {thread && <span title={`${count} emails in this conversation`} className="shrink-0 rounded-full bg-panel2 px-1.5 text-[12px] font-semibold tabular-nums leading-[16px] text-ink2">{count}</span>}
           {m.importance === 'high' && <span title="High importance" className="shrink-0 text-[13px] font-bold text-hot">!</span>}
           {m.has_attachments && <Paperclip size={12} aria-label="has attachments" className="shrink-0 text-ink3" />}
           {m.task && <ListChecks size={12} role="img" aria-label={`Part of the task ${m.task.title}`} className="shrink-0 text-ink2"><title>{`Task: ${m.task.title}`}</title></ListChecks>}
@@ -39,22 +45,23 @@ export function Row({ m, on, p, flagNeeds, onClick, onNeeds, thread }: { m: Entr
         <span className={cn('block truncate text-[13px]', bold && 'font-semibold')}>{m.subject}</span>
         <span className="flex items-center gap-1.5 text-[12.5px] text-ink3">
           {m.answered && <span className="inline-flex shrink-0 items-center gap-0.5 text-ink2"><CornerUpLeft size={12} aria-hidden />Replied</span>}
-          {flagNeeds && m.needs && <span title={m.why} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-hot/40 bg-hot/10 px-1.5 text-[11.5px] font-medium leading-[18px] text-hot"><span aria-hidden className="size-1.5 rounded-full bg-hot" />Needs response{m.response === 'forward' ? ' · forward' : m.response === 'replyall' ? ' · reply all' : ''}</span>}
-          {!flagNeeds && m.needs && m.response && m.response !== 'reply' && <span title={m.why} className="inline-flex shrink-0 items-center gap-1 text-[11.5px] font-semibold text-ink">
+          {esc && <EscalationTag e={esc} />}
+          {flagNeeds && m.needs && <span title={m.why} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-hot/40 bg-hot/10 px-1.5 text-[12px] font-medium leading-[18px] text-hot"><span aria-hidden className="size-1.5 rounded-full bg-hot" />Needs response{m.response === 'forward' ? ' · forward' : m.response === 'replyall' ? ' · reply all' : ''}</span>}
+          {!flagNeeds && m.needs && m.response && m.response !== 'reply' && <span title={m.why} className="inline-flex shrink-0 items-center gap-1 text-[12px] font-semibold text-ink">
             {m.response === 'forward' ? <Forward size={11} aria-hidden /> : <ReplyAll size={11} aria-hidden />}{m.response === 'forward' ? 'Forward' : 'Reply all'}</span>}
           <span className="truncate">{m.preview}</span>
         </span>
       </span>
     </button>
-    {onNeeds && <NeedsButton needs={m.needs} onClick={onNeeds} className="invisible absolute right-3 top-1.5 bg-panel group-hover:visible" />}
+    {onNeeds && <NeedsButton needs={m.needs} onClick={() => onNeeds(m)} className="invisible absolute right-3 top-1.5 bg-panel group-hover:visible" />}
     </div>
   )
-}
+})
 
 // Another email of an open conversation, under its head row: who, a line of it, when. Bold when unread.
-export function ThreadRow({ m, on, onClick }: { m: Entry; on: boolean; onClick: () => void }) {
+const ThreadRow = memo(function ThreadRow({ m, on, onPick }: { m: Entry; on: boolean; onPick: (id: number) => void }) {
   return (
-    <button id={`mail-${m.id}`} onClick={onClick} aria-current={on ? 'true' : undefined}
+    <button id={`mail-${m.id}`} onClick={() => onPick(m.id)} aria-current={on ? 'true' : undefined}
       className={cn('flex w-full items-baseline gap-2 border-b border-l-2 border-b-line2 py-1 pl-[62px] pr-4 text-left text-[12.5px]', on ? 'border-l-accent bg-accentbg' : 'border-l-transparent bg-panel2/40 hover:bg-panel2')}>
       <span className={cn('max-w-[40%] shrink-0 truncate', m.unread ? 'font-bold text-ink' : 'font-medium text-ink')}>{m.sent ? 'You' : m.from_name || m.from_address}</span>
       <span className={cn('min-w-0 flex-1 truncate', m.unread ? 'font-semibold text-ink' : 'text-ink3')}>{m.preview || m.subject}</span>
@@ -62,7 +69,47 @@ export function ThreadRow({ m, on, onClick }: { m: Entry; on: boolean; onClick: 
       <span className="shrink-0 tabular-nums text-ink3">{shortWhen(m.ts)}</span>
     </button>
   )
-}
+})
+
+// The rows themselves, a day at a time, only those near the screen (lib/dayWindow.ts). Its own component, so typing a search or
+// opening an email does not draw it again when its rows are the same. reveal() scrolls to an email that may not be drawn yet.
+export type ListHandle = { reveal: (id: number, block: ScrollLogicalPosition) => void }
+export const MailRows = memo(function MailRows({ ref, heads, rest, expanded, sel, who, flagNeeds, onPick, onNeeds, onToggle, footer, children }: { ref: Ref<ListHandle>
+  heads: Entry[]; rest: (h: Entry) => Entry[]; expanded: (h: Entry) => boolean; sel: number | null; who: Who; flagNeeds: boolean
+  onPick: (id: number) => void; onNeeds: (m: Entry) => void; onToggle: (id: number) => void; footer?: ReactNode; children?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const groups = useMemo(() => {
+    const g: { day: string; items: Entry[]; count: number }[] = []
+    for (const m of heads) { const d = dayKey(m.ts); if (g.at(-1)?.day !== d) g.push({ day: d, items: [], count: 0 }); g.at(-1)!.items.push(m); g.at(-1)!.count++ }
+    return g
+  }, [heads])
+  const w = useDayWindow(box, groups)
+  const { reach } = w
+  const dayOf = useCallback((id: number) => groups.find((g) => g.items.some((h) => h.id === id || rest(h).some((x) => x.id === id)))?.day, [groups, rest])
+  useImperativeHandle(ref, () => ({ reveal: (id, block) => {
+    const day = dayOf(id)
+    if (day) reach(day, () => document.getElementById(`mail-${id}`)?.scrollIntoView({ block }))
+  } }), [dayOf, reach])
+  const today = dayKey(new Date().toISOString())
+  return (
+    <div ref={box} className="absolute inset-0 overflow-auto">
+      {children}
+      {groups.map((g) => (
+        <div key={g.day} {...w.box(g.day, g.count)}>
+          <div className="sticky top-0 z-[2] border-b border-line2 bg-panel px-4 py-1 text-[12px] font-semibold text-ink">{dayLabel(g.day, today)}</div>{/* above the rows' thread chevrons (z-[1]), which scrolled over it */}
+          {w.live.has(g.day) && g.items.map((m) => { const more = rest(m), open = expanded(m); return <div key={m.id}>
+            <Row m={m} on={m.id === sel} p={who(m.sent ? m.to[0] ?? '' : m.from_name)} flagNeeds={flagNeeds} onPick={onPick}
+              onNeeds={!m.sent && !m.answered ? onNeeds : undefined} count={more.length + 1} open={open} threadUnread={more.some((x) => x.unread)} onToggle={onToggle} />
+            {more.length > 0 && <div className={cn('grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none', open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
+              <div className="min-h-0 overflow-hidden">{open && more.map((x) => <ThreadRow key={x.id} m={x} on={x.id === sel} onPick={onPick} />)}</div>
+            </div>}
+          </div> })}
+        </div>
+      ))}
+      {footer}
+    </div>
+  )
+})
 
 export function NeedsButton({ needs, onClick, className }: { needs: boolean; onClick: () => void; className?: string }) {
   return (
@@ -119,7 +166,7 @@ export function MailRefresh() {
         {busy ? 'Reading Apple Mail…' : note && !note.bad ? note.text : last ? ago(last) : ''}</span>
       <button onClick={() => run()} disabled={busy} title="Fetch new mail (inbox and sent) from Apple Mail on this Mac. Takes a few seconds; nothing else is refreshed."
         className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 @max-[360px]/list:ml-auto text-[12.5px] font-medium text-ink transition-colors hover:bg-panel2 active:bg-line disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink">
-        <RefreshCw size={13} aria-hidden className={cn(busy && 'animate-spin')} /><span className="@max-[330px]/list:sr-only">Refresh</span></button>
+        <RefreshCw size={13} aria-hidden className={cn(busy && 'animate-spin')} /><span className="@max-[330px]/list:sr-only">Check mail</span></button>
       {note?.bad && <div role="alert" className="basis-full border-l-2 border-hot pl-2 text-[12px] text-ink">{note.text}</div>}
     </>
   )

@@ -166,50 +166,12 @@ def save_org_pack(con, data):
     org._cache.clear()
 
 
-def _slug(name, taken):
-    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "bet"
-    s, n = base, 2
-    while s in taken:
-        s, n = f"{base}-{n}", n + 1
-    taken.add(s)
-    return s
-
-
 def save_initiatives(con, rows):
-    """The user's bets: written to the seed (memory/context/initiatives.json) and stored through an ingest bundle, as the
-    canonical list is everywhere else. Bets left out of the list are kept (a later edit on the Initiatives page decides)."""
-    from . import ingest
-    taken = {r["slug"] for r in con.execute("SELECT slug FROM initiatives")}
-    have = {r["name"].lower(): r["slug"] for r in con.execute("SELECT slug, name FROM initiatives")}
-    defs = []
-    for r in rows[:12]:
-        name = re.sub(r"\s+", " ", str(r.get("name") or "")).strip()[:80]
-        if not name:
-            continue
-        slug = have.get(name.lower()) or _slug(name, taken)
-        try:
-            weight = min(max(int(r["weight"] if r.get("weight") is not None else 3), 1), 5)
-        except (TypeError, ValueError):
-            weight = 3
-        defs.append({"slug": slug, "name": name, "weight": weight, "goal": str(r.get("goal") or "").strip()[:240] or None,
-                     "owner": None, "v2mom": None, "key_people": [], "themes": [], "regex": None, "files": []})
-    if not defs:
-        return []
-    seed = db.ASSIST / "memory" / "context" / "initiatives.json"
-    try:
-        d = json.loads(seed.read_text())
-    except (OSError, ValueError):
-        d = {}
-    known = {x.get("slug"): x for x in d.get("initiatives") or []}
-    known.update({x["slug"]: x for x in defs})
-    d["initiatives"] = list(known.values())
-    d.setdefault("folds", [])
-    seed.parent.mkdir(parents=True, exist_ok=True)
-    seed.write_text(json.dumps(d, indent=2, ensure_ascii=False) + "\n")
-    ingest.ingest_bundle(con, {"agent": "assist:onboarding", "prompt_version": "onboarding-2026-11",
-                               "initiatives": [{k: v for k, v in x.items() if k != "files"} for x in defs]})
-    con.commit()
-    return _initiatives(con)
+    """The user's bets, as setup's review confirmed them (assist/bets.py: a bet there already changes only what is given, so
+    setting up again never empties one). Bets left out of the list are kept: they are taken off on the Initiatives page."""
+    from . import bets
+    keep = [{k: v for k, v in r.items() if k in ("name", "goal", "weight") and v not in (None, "")} for r in rows[:12] if isinstance(r, dict)]
+    return _initiatives(con) if bets.save(con, keep) else []
 
 
 def open_settings(what):

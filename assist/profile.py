@@ -19,6 +19,7 @@ import re
 import sqlite3
 import threading
 import time
+from datetime import timedelta, tzinfo
 
 DEFAULTS = {
     "full_name": "",       # "Sam Doe"
@@ -73,6 +74,12 @@ def system_timezone():
     return p[i + len("zoneinfo/"):] if i >= 0 else "UTC"
 
 
+# mail services anyone can have an address at: never a company's domain
+PUBLIC_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
+               "yahoo.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "gmx.de", "gmx.net", "web.de", "orange.fr", "free.fr",
+               "btinternet.com", "hey.com"}
+
+
 def _lower_list(v):
     return [str(x).strip().lower() for x in (v or []) if str(x).strip()]
 
@@ -82,11 +89,12 @@ def complete(p):
     out = dict(DEFAULTS)
     out.update({k: v for k, v in (p or {}).items() if v not in (None, "")})
     out["full_name"] = (out["full_name"] or "").strip()
-    out["emails"] = sorted(set(_lower_list(out["emails"])))
+    out["emails"] = list(dict.fromkeys(_lower_list(out["emails"])))   # in the user's order: the first is their work address
     out["aliases"] = sorted(set(_lower_list(out["aliases"])))
     out["first_name"] = (out["first_name"] or (out["full_name"].split()[0] if out["full_name"] else "")).strip()
     out["speaker_label"] = out["speaker_label"] or out["full_name"]
     out["role_short"] = out["role_short"] or out["role"]
+    out["timezone_follows"] = not out["timezone"]   # no zone picked: the Mac's, travel included (the page asks which it is)
     out["timezone"] = out["timezone"] or system_timezone()
     out["signoff"] = out["signoff"] or (f"-{out['first_name']}" if out["first_name"] else "")
     out["spelling"] = out["spelling"] or ("American" if out["locale"] in AMERICAN else "British")
@@ -113,7 +121,8 @@ def from_db(con):
     except sqlite3.Error:
         mgr = None
     if me:
-        derived = {"full_name": me[1], "role": me[2], "emails": [a for a in aliases if "@" in a],
+        derived = {"full_name": me[1], "role": me[2],
+                   "emails": sorted((a for a in aliases if "@" in a), key=lambda a: (a.split("@")[-1].lower() in PUBLIC_MAIL, a)),   # work before private
                    "aliases": [a for a in aliases if "@" not in a], "manager": mgr[0] if mgr else "", "manager_title": mgr[1] if mgr else ""}
         for k, v in derived.items():
             if v and not out.get(k):
@@ -190,6 +199,36 @@ def zone(con=None):
         return ZoneInfo(get(con)["timezone"])
     except Exception:
         return ZoneInfo("UTC")
+
+
+class _Here(tzinfo):
+    """The user's time zone as it is now, not as it was when the server started: a module can keep it (`TZ = profile.HERE`)
+    and still follow the Mac when the user travels (22 Dec 2026: meetings showed an hour off in France, because the calendar
+    page's times came from a fixed London zone)."""
+    def utcoffset(self, dt):
+        return dt.replace(tzinfo=zone()).utcoffset() if dt is not None else None
+
+    def dst(self, dt):
+        return dt.replace(tzinfo=zone()).dst() if dt is not None else None
+
+    def tzname(self, dt):
+        return dt.replace(tzinfo=zone()).tzname() if dt is not None else None
+
+    def fromutc(self, dt):
+        z = zone()
+        return z.fromutc(dt.replace(tzinfo=z)).replace(tzinfo=self)
+
+    def __repr__(self):
+        return f"profile.HERE({zone().key})"
+
+
+HERE = _Here()
+
+
+def all_day_date(utc):
+    """The calendar date of an all-day event's start or end. It is stored as midnight where the Mac was when the calendar
+    was read (00:00Z in London, 23:00Z the day before in Paris, 15:00Z the day before in Lisbon): the nearest midnight."""
+    return (utc.replace(tzinfo=None) + timedelta(hours=12)).date()
 
 
 def meeting_window(con=None):

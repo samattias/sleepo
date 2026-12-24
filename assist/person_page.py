@@ -25,7 +25,8 @@ def _iso(dt):
 
 
 def _shown(a):
-    return f"(COALESCE({a}.verdict, '') = 'confirmed' OR ({a}.verdict IS NULL AND {a}.confidence >= 0.6))"
+    from . import entities
+    return entities.shown_sql(a)   # the one display rule (entities.shown_sql)
 
 
 def _clean(s, n=320):
@@ -44,6 +45,21 @@ def _in(xs):
     return ",".join("?" * len(xs))
 
 
+def email_of(con, pid):
+    """The address they write from most; partners often also have a guest address at the company they never use."""
+    addrs = [a for (a,) in con.execute("SELECT alias FROM people_aliases WHERE person_id=? AND alias LIKE '%@%'", (pid,))]
+    if not addrs:
+        return ""
+    used = {a: n for a, n in con.execute(f"SELECT LOWER(from_address), COUNT(*) FROM mail_messages WHERE LOWER(from_address) IN ({_in(addrs)}) "
+                                          f"GROUP BY 1", [a.lower() for a in addrs])}
+    return max(addrs, key=lambda a: (used.get(a.lower(), 0), org.is_primary_address(a)))
+
+
+def teams_chat(email):
+    """The link that opens a colleague's Teams chat, or "" for anyone outside the company."""
+    return f"https://teams.microsoft.com/l/chat/0/0?users={email}" if email and org.is_primary_address(email) else ""
+
+
 def build(con, pid):
     p = con.execute("SELECT * FROM people WHERE id=?", (pid,)).fetchone()
     if not p:
@@ -54,13 +70,8 @@ def build(con, pid):
     out = {"id": pid, "name": name}
 
     # ---- how to reach them
-    addrs = [a for (a,) in con.execute("SELECT alias FROM people_aliases WHERE person_id=? AND alias LIKE '%@%'", (pid,))]
-    used = {a: n for a, n in con.execute(f"SELECT LOWER(from_address), COUNT(*) FROM mail_messages WHERE LOWER(from_address) IN ({_in(addrs) or 'NULL'}) "
-                                          f"GROUP BY 1", addrs)} if addrs else {}
-    # the address they write from most; partners often also have an Acme guest address they never use
-    email = max(addrs, key=lambda a: (used.get(a.lower(), 0), org.is_primary_address(a))) if addrs else ""
-    out["email"] = email
-    out["teams"] = f"https://teams.microsoft.com/l/chat/0/0?users={email}" if org.is_primary_address(email) else ""
+    email = out["email"] = email_of(con, pid)
+    out["teams"] = teams_chat(email)
 
     out["upcoming"] = upcoming(con, pid, now)
 

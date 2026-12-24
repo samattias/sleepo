@@ -6,11 +6,14 @@
 // is an email, a register item or a task step, and each button acts on that thing through its own route, so the Inbox, Drafts,
 // Tasks and Messages show the same change. A document page: the page scrolls. Each section shows its first rows, the rest on
 // request; long-overdue suggestions sink below current ones (the server's ranking).
+// Since 23 Dec 2026 (Sam: "Cut the noise"; it listed 96 things) it opens on at most five rows that matter now, or on nothing
+// when nothing does; the two columns are behind Show everything.
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CalendarDays, Check, Handshake, Inbox as InboxIcon, Lightbulb, ListChecks, MessagesSquare, Plus, Send, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { api, type ActionItem, type ActionsData, type Person } from '@/lib/api'
 import { cn } from '@/lib/util'
+import { useSearchSync } from '@/lib/nav'
 import { Avatar, btnClass } from '@/components/ui'
 import { OutlookLogo } from '@/components/OutlookLogo'
 import { AssistPill } from '@/components/AssistPill'
@@ -40,6 +43,8 @@ export function ActionsPage() {
   const qc = useQueryClient()
   const [hidden, setHidden] = useState<string[]>([])   // rows acted on, gone at once (the refetch confirms it)
   const [gone, setGone] = useState<Gone>(null)
+  const [all, setAll] = useState(() => new URLSearchParams(location.hash.split('?')[1] ?? '').has('all'))   // in the address: Back returns to it, a new visit opens short
+  useSearchSync('all', all ? 1 : null)
   useEffect(() => { if (!gone) return; const t = setTimeout(() => setGone(null), 8000); return () => clearTimeout(t) }, [gone])
   const refresh = (...keys: string[]) => { for (const k of ['actions', ...keys]) qc.invalidateQueries({ queryKey: [k] }) }
   // run an action on a row: hide it, say what happened, offer Undo when there is one
@@ -57,7 +62,8 @@ export function ActionsPage() {
   const person = (id: number | null) => (id == null ? undefined : people.data?.find((p) => p.id === personId(id)))
   const today = new Date().toLocaleDateString(LOCALE, { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' })
   const d = q.data
-  const n = (side: keyof Omit<ActionsData, 'counts'>) => (d ? Object.values(d[side]).flat().filter((r) => !hidden.includes(r.key)).length : 0)
+  const top = (d?.top ?? []).filter((r) => !hidden.includes(r.key))
+  const n = (side: 'reactive' | 'proactive') => (d ? Object.values(d[side]).flat().filter((r) => !hidden.includes(r.key)).length : 0)
 
   return (
     <div>
@@ -73,7 +79,14 @@ export function ActionsPage() {
             : <button onClick={() => setGone(null)} aria-label="Dismiss" className="ml-auto shrink-0 text-ink hover:opacity-70"><X size={13} aria-hidden /></button>}
         </div>)}
       {q.error && <div role="alert" className="mb-3 border border-l-2 border-line border-l-hot bg-panel px-3 py-2 text-[13px]">Actions could not load: {msg(q.error)}</div>}
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      {!all && <section aria-label="What matters now" className="max-w-[860px]">
+        {!d ? !q.error && <p className="text-[13px] text-ink2">Loading…</p>
+          : top.length ? <ul className="border border-line bg-panel">{top.map((r) => <Row key={r.key} r={r} who={person(r.person_id)} act={act} />)}</ul>
+          : <p className="border border-line bg-panel px-4 py-5 text-[14px]">Nothing needs you right now.</p>}
+      </section>}
+      {d && <button onClick={() => setAll(!all)} aria-expanded={all} className={btnClass('ghost', 'sm', cn('text-ink2 hover:text-ink', all ? 'mb-3' : 'mt-3'))}>
+        {all ? 'Show only what matters now' : 'Show everything'}</button>}
+      {all && <div className="grid items-start gap-6 lg:grid-cols-2">
         <Column title="Reactive" note="People waiting on you" count={n('reactive')} loading={!d}>
           {REACTIVE.map((s) => <Block key={s.id} s={s} rows={(d?.reactive[s.id as keyof ActionsData['reactive']] ?? []).filter((r) => !hidden.includes(r.key))}
             loading={!d} render={(r) => <Row key={r.key} r={r} who={person(r.person_id)} act={act} />} />)}
@@ -82,7 +95,7 @@ export function ActionsPage() {
           {PROACTIVE.map((s) => <Block key={s.id} s={s} rows={(d?.proactive[s.id as keyof ActionsData['proactive']] ?? []).filter((r) => !hidden.includes(r.key))}
             loading={!d} render={(r) => <Row key={r.key} r={r} who={person(r.person_id)} act={act} />} />)}
         </Column>
-      </div>
+      </div>}
     </div>
   )
 }
@@ -140,7 +153,7 @@ function Mark({ r, who }: { r: ActionItem; who?: Person }) {
   const logo = r.app && r.app !== 'outlook' ? meta.data?.logos?.[r.app] : undefined
   if (r.kind === 'email' || r.kind === 'message') {
     return (
-      <span className="relative mt-0.5 shrink-0">
+      <span className="relative mt-0.5 shrink-0 self-start">
         <Avatar p={who ?? { name: r.who || '?', avatar: '' }} size={28} />
         <span className="absolute -bottom-1 -right-1 grid size-[15px] place-items-center rounded-full bg-panel ring-1 ring-line">
           {r.app === 'outlook' ? <OutlookLogo size={10} /> : logo ? <img src={logo} alt="" width={10} height={10} className="object-contain" /> : null}</span>
@@ -207,7 +220,7 @@ function Row({ r, who, act }: { r: ActionItem; who?: Person; act: Act }) {
       secondary.push(<button key="remove" onClick={() => act(r, `Removed “${r.title}”`, () => api.draftsExclude(step, idx), () => api.draftsExclude(step, idx, true), ['drafts', 'tasks'])}
         title="Not worth sending: remove it" aria-label={`Remove ${r.title}`} className={btnClass('ghost', 'icon', 'size-6 text-ink2 hover:text-ink')}><X size={14} aria-hidden /></button>)
     } else if (r.suggested) {
-      secondary.push(<button key="dismiss" onClick={() => act(r, `Dismissed: ${r.title}`, () => api.taskPatch(step, { status: 'dismissed' }), undefined, ['tasks', 'drafts'])}
+      secondary.push(<button key="dismiss" onClick={() => act(r, `Dismissed: ${r.title}`, () => api.taskPatch(step, { status: 'dismissed' }), () => api.taskPatch(step, { status: 'suggested' }), ['tasks', 'drafts'])}
         title="Not worth doing: dismiss it" aria-label={`Dismiss ${r.title}`} className={btnClass('ghost', 'icon', 'size-6 text-ink2 hover:text-ink')}><X size={14} aria-hidden /></button>)
     }
   }
@@ -227,7 +240,7 @@ function Row({ r, who, act }: { r: ActionItem; who?: Person; act: Act }) {
           </a>
           {r.said && <a href={r.said.url.replace(/^#?/, '#')} className="mt-0.5 block truncate text-[12px] text-ink2 underline decoration-line underline-offset-2 hover:text-ink">{r.said.label}</a>}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {r.tags.map((t) => <span key={t} className={cn('rounded-full px-1.5 py-px text-[11px]', READY_TAG.test(t) ? 'bg-accentbg text-ink' : HOT_TAG.test(t) && r.hot ? 'bg-panel2 font-medium text-hot' : 'bg-panel2 text-ink2')}>{t}</span>)}
+            {r.tags.map((t) => <span key={t} className={cn('rounded-full px-1.5 py-px text-[12px]', READY_TAG.test(t) ? 'bg-accentbg text-ink' : HOT_TAG.test(t) && r.hot ? 'bg-panel2 font-medium text-hot' : 'bg-panel2 text-ink2')}>{t}</span>)}
             <span className="ml-auto flex items-center gap-1">{secondary}{main}</span>
           </div>
         </div>

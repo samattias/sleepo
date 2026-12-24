@@ -39,7 +39,7 @@ from .retention import RETENTION_DAYS
 
 try:
     from zoneinfo import ZoneInfo
-    TZ = profile.zone()
+    TZ = profile.HERE
 except Exception:  # pragma: no cover
     TZ = timezone.utc
 
@@ -127,6 +127,30 @@ def _same(a, b):
     """Two topic titles name the same subject: most of the shorter one's words are in the other."""
     wa, wb = _words(a), _words(b)
     return bool(wa and wb) and len(wa & wb) / min(len(wa), len(wb)) >= 0.6
+
+
+def _src_keys(sources):
+    out = set()
+    for x in sources or []:
+        if isinstance(x, dict) and x.get("kind") and x.get("id") is not None:
+            out.add((x["kind"], str(x["id"])))
+    return out
+
+
+def _continues(prev, t):
+    """A topic from the last run continues as t: the same subject by title, or by what it cites (two or more of the same
+    sources, and at least 40% of the smaller set). Titles alone missed rewordings, so most topics came back under a new id
+    and their pins, tasks and graph-memory links were lost (1,639 of 1,727 topic links pointed at deleted topics on
+    14 Dec 2026: DESIGN-MEMORY-REVIEW.md 4.3)."""
+    if _same(prev["title"], t["title"]):
+        return True
+    try:
+        a = _src_keys(json.loads(prev["sources_json"] or "[]"))
+    except (TypeError, ValueError):
+        a = set()
+    b = _src_keys(t.get("sources"))
+    shared = len(a & b)
+    return bool(a and b) and shared >= 2 and shared / min(len(a), len(b)) >= 0.4
 
 
 # ------------------------------------------------------------------------------------------------ the pack
@@ -418,6 +442,13 @@ def dismissed(con):
     return con.execute("SELECT * FROM topics WHERE status='dismissed' AND updated_at >= ? ORDER BY updated_at DESC", (since,)).fetchall()
 
 
+def _forget_topic(con, tid):
+    """What pointed at a topic that is gone: graph-memory links and reviews (they were left behind as orphans)."""
+    for t in ("graph_touches", "graph_changes"):
+        if db.has_table(con, t):
+            con.execute(f"DELETE FROM {t} WHERE entity_type='topic' AND entity_id=?", (tid,))
+
+
 def store(con, topics, now=None):
     """Replace the current set. A topic Sam set aside stays out unless it came up after. One that continues from the previous
     set (same subject) keeps its row (its id, its pin, its task), so its page and links stay; it is not new. A pinned topic
@@ -434,7 +465,8 @@ def store(con, topics, now=None):
         d = next((g for g in gone if _same(g["title"], t["title"])), None)
         if d and (t["last_ts"] or "") <= (d["updated_at"] or ""):
             continue
-        p = next((p for p in prev if p["id"] not in used and _same(p["title"], t["title"])), None)
+        p = next((p for p in prev if p["id"] not in used and _same(p["title"], t["title"])), None) \
+            or next((p for p in prev if p["id"] not in used and _continues(p, t)), None)
         if p:
             used.add(p["id"])
         t["is_new"] = int(bool(prev) and not p)
@@ -447,6 +479,10 @@ def store(con, topics, now=None):
         if p["id"] in used or (p["pinned_at"] and max(p["pinned_at"], p["last_ts"] or "") >= keep_pins):
             continue
         con.execute("DELETE FROM topics WHERE id=?", (p["id"],))
+        _forget_topic(con, p["id"])
+    for (old,) in con.execute("SELECT id FROM topics WHERE status='dismissed' AND updated_at < ?",
+                              (_iso(datetime.now(timezone.utc) - timedelta(days=DISMISSED_DAYS)),)).fetchall():
+        _forget_topic(con, old)
     con.execute("DELETE FROM topics WHERE status='dismissed' AND updated_at < ?", (_iso(datetime.now(timezone.utc) - timedelta(days=DISMISSED_DAYS)),))
     cols = ("run_at, title, summary, ask, initiative_id, area, importance, private, raised_by, people_json, sources_json, meetings, mails, chats, "
             "asks, days, first_ts, last_ts, score, rank, is_new, task_id, updated_at")
@@ -534,8 +570,8 @@ def stale(con, st=None):
     """Why a new run is worth it: no run yet, or meetings came in since a run over STALE_HOURS old (mail: MAIL_STALE_HOURS)."""
     st = st if st is not None else _state()
     at = _dt(st.get("run_at"))
-    if not at:
-        return "no topics yet" if not db.has_table(con, "topics") or not con.execute("SELECT 1 FROM topics LIMIT 1").fetchone() else None
+    if not at:   # nothing read yet (a new install): nothing to find topics in
+        return "no topics yet" if any(_marks(con).values()) and (not db.has_table(con, "topics") or not con.execute("SELECT 1 FROM topics LIMIT 1").fetchone()) else None
     if (datetime.now(timezone.utc) - at).total_seconds() < STALE_HOURS * 3600:
         return None
     seen, now = st.get("marks") or {}, _marks(con)

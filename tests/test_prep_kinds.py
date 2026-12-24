@@ -1,11 +1,26 @@
 """Meeting briefs take the shape of the meeting (assist/prep.py classify, prepgen.SHAPES; Sam, 28 Oct 2026): a 1:1 with
 someone in his team is their update, what they owe, his asks and follow-ups; the ELT is his update; a large session is a few
 lines; trip logistics get no brief. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from assist import db, prep, prepgen
+
+
+class DocIds(unittest.TestCase):
+    """24 Dec 2026: two meetings of the same name on one day shared a brief, and the second overwrote the first."""
+    def test_a_second_meeting_of_that_name_gets_its_own_brief(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = db.connect(Path(d) / "t.db")
+            db.migrate(con)
+            first = prepgen._doc_id(con, "ev-1", "2026-12-28T09:00", "1:1")
+            con.execute("INSERT INTO documents(id, section, title, path, body_md, meta) VALUES (?, 'Prep', 't', 'p', '', ?)", (first, json.dumps({"event_id": "ev-1"})))
+            self.assertEqual(prepgen._doc_id(con, "ev-1", "2026-12-28T09:00", "1:1"), first)   # rewritten in place
+            self.assertEqual(prepgen._doc_id(con, "ev-2", "2026-12-28T15:30", "1:1"), first + "-1530")
+            con.close()
 
 
 class Classify(unittest.TestCase):
@@ -25,7 +40,7 @@ class Classify(unittest.TestCase):
     def test_outside_people_large_sessions_and_socials(self):
         self.assertEqual(prep.classify("Lumen Foods pricing", ["internal", "external", "external"], "internal"), "external")
         self.assertEqual(prep.classify("Visit: Ito-sama", ["internal", "manager"], "internal"), "external")   # only Acme on the invite
-        self.assertEqual(prep.classify("Meeting with Suzuki-san", ["internal", "internal"], "internal"), "external")
+        self.assertEqual(prep.classify("Meeting with Warrick-san", ["internal", "internal"], "internal"), "external")
         self.assertEqual(prep.classify("Assistant & AI Tools Training", ["internal"] * 40, "internal"), "large")
         self.assertEqual(prep.classify("Dinner @ RIVERSIDE", ["internal", "manager"], "internal"), "social")
 

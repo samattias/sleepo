@@ -2,6 +2,7 @@
 GitHub's 14-day traffic kept per day across snapshots, check-in downloads turned into copies in use a day by version, the
 weeks the Account page shows, and never in an installed copy. GitHub is faked; nothing touches the live jobs/ folder.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import sqlite3
 import tempfile

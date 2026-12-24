@@ -1,6 +1,7 @@
 """Revenue retention from Salesforce renewals (assist/renewals.py): prior ARR from ACV and net forecast, gross and net
 renewal rates, logos, likely re-papers, the company bridge and next year's outlook weighted by segment share.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

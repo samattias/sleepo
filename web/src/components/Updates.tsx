@@ -65,7 +65,7 @@ export function UpdateMenuSection({ item }: { item: string }) {
       <button role="menuitem" className={item} disabled={check.isPending || !!d?.running} onClick={() => check.mutate()}>
         {check.isPending ? <Loader2 size={15} className="animate-spin text-ink3" /> : <RefreshCw size={15} className="text-ink3" />}
         {check.isPending ? 'Checking for updates…' : 'Check for updates'}
-        <span className="ml-auto text-[11px] text-ink3">{d ? (d.version ?? 'dev') : ''}</span>
+        <span className="ml-auto text-[12px] text-ink3">{d ? (d.version ?? 'dev') : ''}</span>
       </button>
       {d && !check.isPending && (asked || d.available || d.running || restarting || (d.update?.ok === false && d.update.finished)) && (
         <div className="px-3 pb-2 pt-0.5 text-[12px] leading-snug text-ink2">
@@ -77,8 +77,8 @@ export function UpdateMenuSection({ item }: { item: string }) {
                 onClick={() => install.mutate(d.latest!.tag)}><Download size={12} /> Update now</Button>
               {d.latest.url && <a href={d.latest.url} target="_blank" rel="noreferrer" className={btnClass('ghost', 'xs')}>What's new <ExternalLink size={11} /></a>}
             </div>)}
-          {d.available && d.blocked && !d.running && <p className="mt-1.5 text-[11.5px] text-ink3">{d.blocked}</p>}
-          {install.data?.reason && <p className="mt-1.5 text-[11.5px] text-hot">{install.data.reason}</p>}
+          {d.available && d.blocked && !d.running && <p className="mt-1.5 text-[12px] text-ink3">{d.blocked}</p>}
+          {install.data?.reason && <p className="mt-1.5 text-[12px] text-hot">{install.data.reason}</p>}
         </div>)}
     </div>
   )

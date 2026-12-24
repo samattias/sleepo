@@ -1,4 +1,5 @@
 """First-run setup (assist/onboarding.py) and the demo copy (assist/demo.py), 16 Nov 2026."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile

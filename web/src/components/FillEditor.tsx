@@ -105,11 +105,11 @@ export function FillEditor({ value, onChange, rows = 10, bare = false, rewrite }
         {s ? <>{fillMarks(value.slice(0, s.start), 'a')}<mark ref={markRef} className={ph.running ? 'animate-pulse' : ''} style={{ background: tint, color: 'transparent' }}>{value.slice(s.start, s.end)}</mark>{fillMarks(value.slice(s.end) + '\n', 'b')}</>
           : fillMarks(value + '\n', 'a')}
       </div>
-      <textarea ref={area} value={value} rows={rows} spellCheck readOnly={ph.running}
+      <textarea ref={area} aria-label="Draft" value={value} rows={rows} spellCheck readOnly={ph.running}
         onChange={(e) => { if (locked) close(); onChange(e.target.value) }}
         onSelect={readSel} onMouseUp={readSel} onKeyUp={readSel}
         onBlur={() => { if (!locked) setSel(null) }}
-        onKeyDown={(e) => { if (rewrite && s && !locked && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ask(s) } }}
+        onKeyDown={(e) => { if (e.key === 'Escape' && locked && !ph.running) { e.preventDefault(); close(); return } if (rewrite && s && !locked && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ask(s) } }}
         onScroll={(e) => { if (back.current) back.current.scrollTop = e.currentTarget.scrollTop }}
         className="relative block w-full resize-none overflow-hidden border-0 bg-transparent text-ink outline-none" style={{ ...shared, caretColor: 'var(--ink)' }} />
       {rewrite && s && pos && (
@@ -126,13 +126,13 @@ export function FillEditor({ value, onChange, rows = 10, bare = false, rewrite }
               <button onClick={again} title="The same ask again, from the text before" className="rounded-full px-2 py-0.5 hover:bg-panel2">Again</button>
               <button onClick={change} title="Undo and ask for something else" className="rounded-full px-2 py-0.5 hover:bg-panel2">Change it</button>
               <button onClick={close} className="rounded-full bg-ink px-2.5 py-0.5 font-medium text-bg">Keep</button>
-              {ph.done.notes && <div className="w-full px-1 pt-0.5 text-[11.5px] text-ink2">{ph.done.notes}</div>}
+              {ph.done.notes && <div className="w-full px-1 pt-0.5 text-[12px] text-ink2">{ph.done.notes}</div>}
             </div>
           ) : (
             <div className="w-[420px] max-w-full rounded-xl border border-line bg-panel p-2 shadow-md">
               <div className="flex items-center gap-2">
                 {ph.running ? <Loader2 size={14} className="shrink-0 animate-spin text-ink2" /> : <Sparkles size={14} className="shrink-0 text-ink2" />}
-                <input ref={askRef} autoFocus value={ph.ask} disabled={ph.running} placeholder="How should this part change?"
+                <input ref={askRef} aria-label="How should this part change?" autoFocus value={ph.ask} disabled={ph.running} placeholder="How should this part change?"
                   onChange={(e) => setPh((p) => ({ ...p, ask: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); go(ph.ask) } if (e.key === 'Escape') { e.preventDefault(); close(); area.current?.focus() } }}
                   className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink3 disabled:opacity-70" />

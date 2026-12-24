@@ -1,5 +1,6 @@
 """Everything with a person reaches their page (assist/entities.py): email from, to or cc them, and every message in a DM or
 group chat they are in, Sam's own included. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -72,15 +73,31 @@ class PeopleLinks(unittest.TestCase):
         self.assertEqual((t[mine]["mine"], t[mine]["dm"], t[mine]["title"]), (True, True, "Can you send the plan?"))
         self.assertEqual((t[quiet]["mine"], t[quiet]["where"]), (False, "group chat Gray, Pat"))
 
+    def test_a_name_in_another_script_is_found_only_where_it_is_written(self):
+        """24 Dec 2026: "山田 太郎" had no plain-letter spelling, became a single space and was "mentioned" in every text."""
+        self.con.executemany("INSERT INTO people(id, name) VALUES (?,?)", [(6, "山田 太郎"), (7, "Иван Петров"), (8, "José Núñez")])
+        self.con.executemany("INSERT INTO people_aliases VALUES (?,?)", [("山田 太郎", 6), ("иван петров", 7), ("josé núñez", 8)])
+        none = self.chat("c1", "group", "Pat Noel", "Re: 11/4 / R&D budget: 2027, a plain message")
+        spaced = self.chat("c1", "group", "Pat Noel", "Thanks to 山田 太郎 for the notes")
+        close = self.chat("c1", "group", "Pat Noel", "山田" + "太郎" + "皆様")
+        wide = self.chat("c1", "group", "Pat Noel", "cc 山田\u3000太郎")
+        ru = self.chat("c1", "group", "Pat Noel", "Иван Петров joins on Monday, Петрова does not")
+        es = self.chat("c1", "group", "Pat Noel", "Jose Nunez sent it")
+        entities.link(self.con, log=lambda *_: None)
+        self.assertEqual(self.linked(6), {spaced, close, wide})
+        self.assertEqual((self.linked(7), self.linked(8)), ({ru}, {es}))
+        self.assertNotIn(none, self.linked(6) | self.linked(7) | self.linked(8))
+        self.assertIn("山田 太郎", self.con.execute("SELECT reason FROM mentions WHERE entity_id=6 AND ref_id=? AND entity_type='person'", (spaced,)).fetchone()[0])
+
     def test_other_names_shared_mailboxes_and_first_names_in_notes(self):
         c = self.con
-        c.execute("INSERT INTO people(id, name) VALUES (6, 'Noel Osborne'), (7, 'Finley One'), (8, 'Finley Two')")
-        c.execute("INSERT INTO people_aliases VALUES ('noel osborne', 6), ('jira@acme.atlassian.net', 3)")   # a Jira mail once 'from Gray'
-        other = self.mail("inbox", "glen.selby@acme.example", ["sam.doe@acme.example"])
+        c.execute("INSERT INTO people(id, name) VALUES (6, 'Maggie Quill'), (7, 'Finley One'), (8, 'Finley Two')")
+        c.execute("INSERT INTO people_aliases VALUES ('maggie quill', 6), ('jira@acme.atlassian.net', 3)")   # a Jira mail once 'from Gray'
+        other = self.mail("inbox", "margaret.quill@acme.example", ["sam.doe@acme.example"])
         jira = self.mail("inbox", "jira@acme.atlassian.net", ["sam.doe@acme.example"])
         c.execute("UPDATE items SET from_name='Pat Noel (Jira)' WHERE id=?", (jira,))
-        chat = self.chat("group chat ops", "group", "Glen Selby", "Done")
-        note = self.item("teams", "note", 1, "Noel to share the plan. Finley owns the build. We will mark it done.")
+        chat = self.chat("group chat ops", "group", "Margaret Quill", "Done")
+        note = self.item("teams", "note", 1, "Maggie to share the plan. Finley owns the build. We will mark it done.")
         entities.link(c, log=lambda *_: None)
         self.assertTrue({other, chat, note} <= self.linked(6))
         self.assertNotIn(jira, self.linked(3))          # the shared mailbox is nobody's alias any more

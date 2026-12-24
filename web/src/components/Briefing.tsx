@@ -35,7 +35,7 @@ function Src({ k, refs }: { k: string | null; refs: Record<string, BriefingRef> 
   const tip = [r.title, r.label, r.thread ? 'in this thread' : ''].filter(Boolean).join(' · ')
   return (
     <a href={r.url ? `#${r.url}` : undefined} title={tip}
-      className="mx-0.5 inline-flex max-w-[16rem] items-center gap-1 rounded-full border border-line bg-panel px-1.5 py-px align-baseline text-[11.5px] font-medium text-ink no-underline hover:border-ink hover:bg-accent hover:text-onaccent">
+      className="mx-0.5 inline-flex max-w-[16rem] items-center gap-1 rounded-full border border-line bg-panel px-1.5 py-px align-baseline text-[12px] font-medium text-ink no-underline hover:border-ink hover:bg-accent hover:text-onaccent">
       <Icon size={11} className="shrink-0" aria-hidden /><span className="truncate">{r.label}</span></a>
   )
 }
@@ -98,7 +98,7 @@ export function Briefing({ mailId, who, askRef, top = false, runSignal = 0, hidd
     <div className="px-4 py-3">
       <label htmlFor={`brief-ask-${mailId}`} className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold"><Sparkles size={14} aria-hidden />Anything to focus on? <span className="font-normal text-ink2">Optional</span></label>
       <div className="relative" data-dictate>
-      <textarea id={`brief-ask-${mailId}`} ref={askRef} value={ask} onChange={(e) => setAsk(e.target.value)} rows={2}
+      <textarea id={`brief-ask-${mailId}`} aria-label="What the briefing should focus on" ref={askRef} value={ask} onChange={(e) => setAsk(e.target.value)} rows={2}
         onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); create() } }}
         placeholder="e.g. What did we already promise them on pricing, and who else is involved?"
         className="w-full resize-y rounded-lg border border-line bg-bg p-2.5 pr-10 text-[13.5px] leading-relaxed text-ink outline-none focus:border-ink" />

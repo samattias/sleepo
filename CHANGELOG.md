@@ -1,6 +1,55 @@
 # What's new in SleePO
 
-Newest first. The website shows the latest three.
+Newest first. The website shows the latest four.
+
+## 24 Dec 2026
+- **Replies that check the facts first.** Before it writes, SleePO now looks up what the answer depends on: earlier in the
+  thread, the last meeting, a figure in a spreadsheet, a free slot in your calendar. One line under the draft says what it
+  checked and what it could not find, with the sources. When the answer turns on a decision that is yours, it says which
+  way the draft went and offers the others, one click each.
+- **What is private stays private.** What was said about someone's job, health or pay, or shared with you in confidence,
+  only feeds a draft when everyone it goes to was there.
+- **A first page you can finish.** **Actions** opens on at most five things that need you now, and says so when nothing
+  does. **Show everything** has the rest. Ideas you don't take up go away by themselves after a week.
+- **A quicker, surer Ask SleePO.** It looks in several places at once, so answers come sooner. A conversation always goes
+  on, however old. Search your past ones, edit your last question and ask it again, or delete one and change your mind.
+- **Nothing fails without a word.** A button that could not do its work says why in plain words, and everything that
+  removes something offers **Undo**.
+- **A refresh you can rely on.** The morning refresh waits until your Mac is really awake and tries again when something
+  cut it short. The **Refresh** menu says when everything last came in, and what did not.
+- **Setup for any job.** SleePO works out your role from your own mail, calendar and calls, and drafts how you write and
+  what good looks like in your job, for you to correct.
+- **Your bets, changed in place.** Add a bet on the **Initiatives** page and in about a minute it holds the mail, meetings
+  and messages that belong to it, a status with its sources and a next step. Rename one, change how much it matters or set
+  it aside, and briefs, drafts and rankings follow at once.
+- **Easier to read and use.** Inbox and Messages open at once however much they hold, emails keep their paragraphs and
+  lose the clutter of signature icons, small and pale text is gone, and every page works from the keyboard.
+- **A live demo.** Try SleePO in your browser before you install it: the real app, on one recorded morning at an invented
+  company.
+
+## 23 Dec 2026
+- **See what you use.** Account › What you use can record which pages and buttons you use, so you can tell what earns its
+  place. It is off until you turn it on, stays on your Mac, and keeps page and button names only, never what you read or
+  write.
+
+## 22 Dec 2026
+- **Branded documents from the chat.** Ask SleePO for a Word document, a PowerPoint deck or an Excel workbook and it comes
+  out in your company's look: its colours, fonts and logo, and decks built on its own slide template with its cover,
+  section and closing slides. Workbooks keep real numbers and formulas, with totals that show in any preview. A figure
+  still to be decided is highlighted so it can't slip through.
+
+## 17 Dec 2026
+- **Read the room.** Each bet and topic now shows **Where people stand**: each person's latest position in their own words,
+  with where and when they said it, and whether you have talked to them about it in the last 30 days. Under a draft reply,
+  **How it lands** flags what could go wrong with the people on it, such as refusing someone in front of their manager or
+  committing another team to a date, with **Fix it**. Meeting briefs say where people last stood. Everything is drawn from
+  what was said and written, never guesses about feelings, and stays private to you.
+
+## 16 Dec 2026
+- **A summary of everything SleePO knows.** Click **Knowledge** in the sidebar to see what SleePO holds: emails, Teams and
+  Slack messages, meetings, files, attachments, the knowledge base, people, companies and the connections between them,
+  with what each is made of and how many came in this week. Click any number to open the page that lists it; the graph is
+  under **Explore**.
 
 ## 10 Dec 2026
 - **Copies in use are counted, never named.** With its daily check for updates, SleePO now downloads a tiny file from the

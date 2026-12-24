@@ -28,15 +28,19 @@ SKIP_PATH = re.compile(r"\.(svg|png|jpe?g|gif|ico)(\?|$)|unsubscribe|optout|opt-
 SKIP_LABEL = re.compile(r"^\[?(image|photo|icon|logo|linkedin icon|instagram icon|employee photo|cid:)", re.I)
 SITE_HOME = org.site_home()   # the company's own home page (the org pack)
 SHARE_KIND = {"u": "file", "w": "Word file", "x": "Excel file", "p": "PowerPoint file", "b": "PDF", "t": "text file", "v": "video", "f": "folder", "i": "image"}
+# link words that name no file: the link is then called by what it is ("Word file on SharePoint")
+NAMELESS = set("attached attachment here link links url this it shared share what document doc file deck below above view open click see".split())
 MIN_TEXT = 400   # a SharePoint row with less text is a search snippet, not the document
 DOWNLOADS = Path.home() / "Downloads"   # where a linked file lands when Sam opens its link and downloads it
 DOWNLOAD_DAYS = 30
 
 
 def _unwrap(url):
-    """Outlook Safe Links wrap the real address in ?url=, the company's mail filter (EdgePilot, company590.com) in ?u=."""
+    """Mail filters wrap the real address: Outlook Safe Links in ?url=, EdgePilot (link.edgepilot.com) in ?u=, Barracuda
+    (linkprotect.cudasvc.com) in ?a=."""
     p = urlparse(url)
-    key = "url" if p.netloc.endswith("safelinks.protection.outlook.com") else "u" if p.netloc.endswith("company590.com") else None
+    key = "url" if p.netloc.endswith("safelinks.protection.outlook.com") else "u" if p.netloc.endswith("edgepilot.com") \
+        else "a" if p.netloc.endswith("cudasvc.com") else None
     if key:
         real = parse_qs(p.query).get(key)
         if real and real[0].startswith(("http://", "https://")):
@@ -96,7 +100,10 @@ def find(text):
             continue
         seen.add(key)
         kind, share, name = _kind(url)
-        if not name and (FILE_EXT.search(label or "") or share):   # a sharing link names nothing: its label does
+        if kind in ("sharepoint", "onedrive") and not name and (not label or label.lower().strip(" .") in NAMELESS or label.startswith("http")):
+            what = SHARE_KIND.get(share, "file")
+            label = f"{what[0].upper()}{what[1:]} on {'OneDrive' if kind == 'onedrive' else 'SharePoint'}"
+        elif not name and (FILE_EXT.search(label or "") or share):   # a sharing link names nothing: its label does
             name = label
         out.append({"label": label or name or p.netloc, "url": url, "kind": kind, "share": SHARE_KIND.get(share, ""), "name": name})
     return out

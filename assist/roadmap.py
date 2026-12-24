@@ -20,6 +20,7 @@ import re
 import subprocess
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import db, jobs, llm
 from . import org
@@ -51,10 +52,10 @@ COLS = {"ID": "id", "Name_Internal": "name_internal", "Name_External": "name_ext
 BOOLS = ("committed", "show_investor", "show_internal", "show_nda", "show_public")
 EMPTY = re.compile(r"^\[\d+ empty rows?\]$")   # how the connector shows blank rows
 DROP_GUARD = 0.8   # a sheet with fewer than 80% of the initiatives held is taken as a cut-off read, not kept
-SOURCE = {"id": SOURCE_ID, "system": "sharepoint", "name": "Product roadmap", "vendor": f"{_OWNER}'s Roadmap Workbook workbook (OneDrive)",
+SOURCE = {"id": SOURCE_ID, "system": "sharepoint", "name": "Product roadmap", "vendor": f"{_OWNER}'s roadmap workbook (OneDrive)",
           "kind": "Roadmap initiatives: theme, quarters, status, owner, size, customers",
-          "how": f"The refresh reads the Initiatives sheet of {_FILE} through the Microsoft 365 connector "
-                 "when the file has changed, and SleePO keeps the latest snapshot (the workbook is the source of truth).",
+          "how": f"The Initiatives sheet of {_FILE or 'the roadmap workbook'}, through Claude's Microsoft 365 connector, read only, whenever the "
+                 "file has changed. The workbook stays the source of truth.",
           "color": "#1f3a5f", "mono": "RM", "health": "ok", "sort": 72}
 
 
@@ -111,7 +112,7 @@ def apply(con, data):
     con.execute("UPDATE sources SET last_pull_at=?, health='ok', note=? WHERE id=?",
                 (now, f"{meta['count']} initiatives · workbook modified {(meta['modified'] or '')[:10]}", SOURCE_ID))
     # the workbook itself as a document, so search, chips and links reach it
-    db.upsert_item(con, "sharepoint", "roadmap-workbook", "doc", meta["modified"] or now, subject="Acme Roadmap Workbook (consolidated) — product roadmap",
+    db.upsert_item(con, "sharepoint", "roadmap-workbook", "doc", meta["modified"] or now, subject=f"{Path(_FILE or 'Roadmap').stem.replace('-', ' ')} — product roadmap",
                    text="The product roadmap: " + "; ".join(f"{i['id']} {i.get('name_internal')}" for i in (data.get("items") or [])[:80]),
                    url=meta["url"], thread=_RM.get("folder") or None, from_name=_OWNER or None)
     return meta["count"]

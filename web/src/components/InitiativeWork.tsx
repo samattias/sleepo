@@ -77,7 +77,7 @@ export function WorkBar({ subj, w }: { subj: WorkSubject; w: Work }) {
       {/* the assistant pill (components/AssistPill.tsx), starting this page's own conversations */}
       <AssistPill actions={BUTTONS.map(([intent, label, icon, tip]) => ({ label, icon, tip, prompt: () => intent }))}
         onAction={(a) => void start(BUTTONS.find((b) => b[1] === a.label)![0])}
-        busy={busy === null ? null : BUTTONS.find((b) => b[0] === busy)?.[1] ?? null} note="Opens in Ask SleePO · nothing is sent" />
+        busy={busy === null ? null : BUTTONS.find((b) => b[0] === busy)?.[1] ?? null} />
       {pins.length > 0 && <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12.5px]">
         <span className="inline-flex items-center gap-1 text-ink3"><Pin size={12} aria-hidden />Working from</span>
         {pins.map((p) => { const I = ICON[p.type] ?? FileText

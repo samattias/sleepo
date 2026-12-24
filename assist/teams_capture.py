@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import db, profile
+from . import db, org, profile
 
 HOOK = Path(__file__).with_name("capture_hook.py")
 TOOLS = ["chat_message_search", "read_resource", "teams_list_chats", "teams_list_channels"]
@@ -45,8 +45,12 @@ def model(con):
 OVERLAP_MIN = 30      # the next pull starts this long before the last one ended (the search index lags a little)
 FIRST_DAYS = 3        # with no pull on record
 RELAY = re.compile(r"^\s*\[slack\]\s*<([^>]+)>", re.I)
-BOT = re.compile(r"\b(?:jira|confluence|gitlab|github|bitbucket|sonar\w*|jenkins|acme development|bot|notifications?|alerts?|"
-                 r"zapier|statuspage|workflows?|power automate|forms)\b", re.I)
+# authors that are apps, not people: their messages are noise, and nobody waits for an answer (replies.chat_asked). Only names no
+# person has (a colleague called Jenkins is a colleague); an app named after the company posts as "<company> Development"
+_COMPANY = "|".join(re.escape(n) for n in dict.fromkeys([org.name(), *(org.section("company_names") or [])]) if n and len(n) > 2)
+BOT = re.compile(r"\b(?:jira|confluence|gitlab|github|bitbucket|sonar\w*|slackbot|bot|notifications?|alerts?|monitor|zapier|statuspage|workflows?|"
+                 r"power automate|forms|pagerduty|datadog|opsgenie|servicenow|google (?:drive|calendar)"
+                 + (rf"|(?:{_COMPANY}) (?:development|builds?|releases?|updates?|support bot)" if _COMPANY else "") + r")\b|^jenkins\b", re.I)
 SKIP_ATTACH = re.compile(r"^(?:messageReference|application/vnd\.microsoft\.card|application/vnd\.microsoft\.teams\.card)", re.I)
 
 
@@ -67,8 +71,9 @@ def windows(con, window=None, now=None):
             out.append((_iso(a), _iso(nxt)))
             a = nxt
         return out
-    last = con.execute("SELECT MAX(finished_at) FROM pulls WHERE source_id='teams' AND complete=1").fetchone()[0]
-    start = (datetime.fromisoformat(last.replace("Z", "+00:00")) - timedelta(minutes=OVERLAP_MIN)) if last else now - timedelta(days=FIRST_DAYS)
+    from . import coverage
+    last = coverage.read_to(con, "teams")
+    start = last - timedelta(minutes=OVERLAP_MIN) if last else now - timedelta(days=FIRST_DAYS)
     return [(_iso(start), None)]
 
 
@@ -150,7 +155,9 @@ def load(folder):
             c = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
-        calls.append({"tool": c.get("tool"), "input": c.get("input") or {}, "objs": [o for t in _texts(c.get("response")) for o in _objs(t)]})
+        texts = _texts(c.get("response"))
+        found = [o for t in texts for o in _objs(t)]
+        calls.append({"tool": c.get("tool"), "input": c.get("input") or {}, "objs": found, "said": "" if found else " ".join(texts).strip()[:200]})
     return calls
 
 
@@ -172,13 +179,18 @@ def build(calls, con):
     con is read only (the names conversations already have, and older message ids to keep)."""
     results, full, chats, channels, ends, errors = {}, {}, {}, {}, {}, []
     searches = reads = 0
+    lost, _page = {}, lambda c: json.dumps(c["input"], sort_keys=True)
     for c in calls:
         errs = [o for o in c["objs"] if o.get("code") and o.get("message") and not o.get("id")]
         if errs:
             errors.append(f"{c['tool']}: {errs[0]['code']}")
             continue
+        if c["tool"] == "chat_message_search" and c.get("said") and not c["objs"]:
+            lost[_page(c)] = f"{c['tool']}: {c['said']}"   # words instead of a page: a failed call, not the end of the search
+            continue
         if c["tool"] == "chat_message_search":
             searches += 1
+            lost.pop(_page(c), None)   # asked again, and it came
             q = (c["input"].get("afterDateTime"), c["input"].get("beforeDateTime"), c["input"].get("query"), c["input"].get("hasAttachment"))
             more = any("nextOffset" in o for o in c["objs"])
             ends[q] = ends.get(q, False) or not more
@@ -198,6 +210,7 @@ def build(calls, con):
             for o in c["objs"]:
                 if o.get("id") and o.get("displayName"):
                     channels[o["id"]] = o["displayName"]
+    errors += lost.values()
 
     by_conv = {}
     for (cid, _), s in results.items():
@@ -279,10 +292,10 @@ def _external(con, cid, mid):
     return f"teams:{cid}:{mid}"
 
 
-def bundle(built, wins, finished, note):
-    """The ingest bundle for one pull."""
+def bundle(built, wins, finished, note, started=None):
+    """The ingest bundle for one pull. started: when the search began, which is as far as it can be sure to have read."""
     recs = built["records"]
-    pull = {"source_id": "teams", "window_from": wins[0][0], "window_to": wins[-1][1] or finished, "available": built["available"],
+    pull = {"source_id": "teams", "window_from": wins[0][0], "window_to": wins[-1][1] or started or finished, "available": built["available"],
             "pulled": len(recs), "noise": sum(1 for r in recs if r.get("noise")), "complete": built["complete"], "note": note}
     b = {"agent": "assist:teams-capture", "prompt_version": PROMPT_VERSION, "pulls": [pull], "chat_messages": recs}
     if not built["complete"]:
@@ -302,6 +315,7 @@ def run(claude, model, window=None, env=None, log=print, on_result=None, cwd=Non
     SCRATCH.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="teams-capture-", dir=SCRATCH))
     t0 = time.time()
+    started = _iso(datetime.now(timezone.utc))
     try:
         cmd = [claude, "-p", prompt(wins), "--model", model, "--permission-mode", "default", "--setting-sources", "user,project",
                "--settings", hook_settings(), "--output-format", "stream-json", "--verbose",
@@ -336,7 +350,7 @@ def run(claude, model, window=None, env=None, log=print, on_result=None, cwd=Non
                     + (f", {built['unread']} not opened (search text)" if built.get("unread") else "")
                     + "; built in code from the connector's results "
                     f"({round(time.time() - t0)} s)" + (f"; errors: {', '.join(built['errors'])}" if built["errors"] else ""))
-        b = bundle(built, wins, finished, note)
+        b = bundle(built, wins, finished, note, started)
         path = db.ASSIST / "inbox" / "queue" / f"pull-teams-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(b, ensure_ascii=False, indent=1))

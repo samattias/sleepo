@@ -117,7 +117,7 @@ def _words(con, since):
     out = []
     if db.has_table(con, "chat_turns"):
         for r in con.execute("SELECT t.thread_id, t.text, t.created_at, h.title FROM chat_turns t LEFT JOIN chat_threads h ON h.id=t.thread_id "
-                             "WHERE t.role='user' AND t.created_at > ? ORDER BY t.created_at", (since,)):
+                             "WHERE t.role='user' AND h.deleted_at IS NULL AND t.created_at > ? ORDER BY t.created_at", (since,)):
             if (r["text"] or "").strip():
                 out.append({"at": r["created_at"], "source": "chat", "text": r["text"][:3000], "ref": f"chat:{r['thread_id']}",
                             "label": f"Ask SleePO: {r['title'] or 'a conversation'}"})
@@ -388,7 +388,9 @@ def block(con, purpose, text="", person_ids=(), limit=12):
     if not ms:
         return ""
     label = {"preference": "Preference", "fact": f"Fact ({USER.first} said)", "correction": "Correction"}
-    lines = [f"- [M{m['id']}] {label.get(m['kind'], m['kind'])} · {m['created_at'][:10]}: {m['text']}"
+    # [U<id>]: what the user said. Its own letter: packs use M for meetings, so [M<id>] made a memory citation open a meeting
+    # (review of 14 Dec 2026, DESIGN-MEMORY-REVIEW.md 4.7).
+    lines = [f"- [U{m['id']}] {label.get(m['kind'], m['kind'])} · {m['created_at'][:10]}: {m['text']}"
              + (f" (about {', '.join(m['people'])})" if m["people"] else "") for m in ms]
     return (f"# What {USER.first} has told SleePO ({USER.his} own words, remembered; follow them unless today's request says otherwise; a fact "
             "here outranks a claim in the material)\n" + "\n".join(lines))

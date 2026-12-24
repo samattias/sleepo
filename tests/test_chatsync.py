@@ -1,5 +1,6 @@
 """Teams and Slack messages (assist/chatsync.py): a message a later pull names under another id is the same message, not a
 second copy. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,7 +74,7 @@ class Latest(unittest.TestCase):
         japan = self.msg("teams", "g-1", "work trip (group)", "group", "Kai Sutton",
                          "Ellis Ingram  I wrote to the venue…  The keynote deck is final: [deck](https://x.sharepoint.com/deck.pptx)", 30)
         self.msg("teams", "g-1", "Kai Sutton (group chat)", "group", "Kai Sutton", "See you in Lisbon", 600)
-        self.msg("teams", "g-2", "Group chat (1a2b3c4d)", "group", "Orin Denton", "thanks", 120)
+        self.msg("teams", "g-2", "Group chat (1a2b3c4d)", "group", "Dana Talbot", "thanks", 120)
         self.msg("teams", "c-1", "Teams channel (Slack Bridge)", "channel", "Slack Bridge", "[slack] a build finished", 10)   # not followed
         self.msg("slack", "c-2", "#product-steering", "channel", "Rowan Lowell", "v16 compatibility", 200)                       # followed
         db.set_setting(self.con, "followed_channels", '["#product-steering"]')   # the user's followed channels (a setting; no default)
@@ -81,7 +82,7 @@ class Latest(unittest.TestCase):
         before = self.con.total_changes
         xs = chatsync.latest(self.con, 7)
         self.assertEqual(self.con.total_changes, before)                                                                         # reads only
-        self.assertEqual([x["title"] for x in xs], ["work trip", "Gray Selby", "Group chat with Glen", "#product-steering"])
+        self.assertEqual([x["title"] for x in xs], ["work trip", "Gray Selby", "Group chat with Dana", "#product-steering"])
         j, n = xs[0], xs[1]
         self.assertEqual((j["item_id"], j["count"], j["mine"]), (japan, 2, False))
         self.assertEqual(j["text"], "The keynote deck is final: deck")                     # the Teams quote and the address gone
@@ -97,14 +98,14 @@ class Latest(unittest.TestCase):
         self.msg("teams", "g-6db", "Rowan Lowell + 4 (group chat)", "group", "Harper Brook", "custom fonts work", 200)
         self.msg("teams", "g-6db", "Gray Selby chat", "group", "Gray Selby", "ok", 150)
         self.msg("teams", "g-6db", "Group chat: Harper Brook", "group", "Harper Brook", "shipped", 100)
-        self.msg("teams", "g-copilot", "Group chat (Copilot+)", "group", "Gray Selby", "old name", 90)
-        self.msg("teams", "g-copilot", "Group chat: Copilot+ (Gray Selby, Kai Sutton)", "group", "Kai Sutton", "pricing", 80)
-        self.msg("teams", "19:meeting_AbCdEfGhIjK@example.org", "Meeting chat AbCdEfGh", "group", "Butler, Tom", "slides", 70)
+        self.msg("teams", "g-naming", "Group chat (Copilot+)", "group", "Gray Selby", "old name", 90)
+        self.msg("teams", "g-naming", "Group chat: Copilot+ (Gray Selby, Kai Sutton)", "group", "Kai Sutton", "pricing", 80)
+        self.msg("teams", "19:meeting_AbCdEfGhIjK@thread.v2", "Meeting chat AbCdEfGh", "group", "Butler, Tom", "slides", 70)
         self.msg("teams", "g-new", "Group chat with Milo Marsh", "group", "Milo Marsh", "Dear Team", 5)
         before = self.con.total_changes
-        t = chatsync.chat_titles(self.con, ["g-6db", "g-copilot", "19:meeting_AbCdEfGhIjK@example.org", "g-new", None])
+        t = chatsync.chat_titles(self.con, ["g-6db", "g-naming", "19:meeting_AbCdEfGhIjK@thread.v2", "g-new", None])
         self.assertEqual(self.con.total_changes, before)                                                                         # reads only
-        self.assertEqual(t, {"g-6db": "Harper, Gray, Rowan", "g-copilot": "Copilot+", "19:meeting_AbCdEfGhIjK@example.org": "Meeting chat · Tom",
+        self.assertEqual(t, {"g-6db": "Harper, Gray, Rowan", "g-naming": "Copilot+", "19:meeting_AbCdEfGhIjK@thread.v2": "Meeting chat · Tom",
                              "g-new": "Group chat · Milo"})   # a tie: the latest first; one person so far is still a group chat
 
 

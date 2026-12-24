@@ -3,6 +3,7 @@ own pack, kept only with references the pack holds and people it names; a messag
 in progress and what Sam turned down go to the run; a newer status makes it stale; taking it starts an Ask SleePO conversation
 whose first message is the action; reading writes nothing.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile
@@ -51,6 +52,9 @@ class NextAction(InitiativeWork):
         self.assertIn("<context>", self.prompts[0])
         with self.assertRaises(ValueError):                                          # nothing the material supports: not kept
             na.write_now(self.con, "plt-nova", run_model=self.model(self.email(refs=["X1"], why="Because.")))
+        linked = na.write_now(self.con, "plt-nova", run_model=self.model(self.email(
+            why="Finley asked for dates [0:07:10](#/meetings/m-7?t=430). The [offer](#/mail?open=5) is out [S1].")))
+        self.assertEqual(linked["why"], "Finley asked for dates. The offer is out [S1].")   # an address copied from the material is not for reading
         none = na.write_now(self.con, "plt-nova", run_model=self.model({"kind": "none", "why": "It waits on Finley until Monday [S1]."}))
         self.assertEqual((none["kind"], none["title"], none["why"]), ("none", "", "It waits on Finley until Monday."))
 

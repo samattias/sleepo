@@ -56,7 +56,7 @@ def reply_pairs(con, days=RETENTION_DAYS, limit=20, before=None, exclude_conv=No
     before / exclude_conv keep an evaluation from seeing the real reply it is scored against."""
     if not _has(con, "drafts"):
         return []
-    from .replies import _own_text
+    from .replies import own_words
     out = []
     for d in con.execute("SELECT * FROM drafts WHERE kind='reply' AND conversation_id IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 200",
                          (_ago(days),)).fetchall():
@@ -64,18 +64,35 @@ def reply_pairs(con, days=RETENTION_DAYS, limit=20, before=None, exclude_conv=No
                         (d["conversation_id"], d["created_at"][:19])).fetchone()
         if not s or (before and (s["sent_at"] or "") >= before) or (exclude_conv and d["conversation_id"] == exclude_conv):
             continue
-        sent = _own_text(s["body_text"] or "").strip()
+        sent = own_words(s["body_text"])
         if sent:
-            out.append({"draft_id": d["id"], "draft": d["body"], "sent": sent, "at": s["sent_at"], "prompt_version": d["prompt_version"]})
+            out.append({"draft_id": d["id"], "draft": d["body"], "sent": sent, "at": s["sent_at"], "prompt_version": d["prompt_version"], "target": d["target_id"]})
         if len(out) >= limit:
             break
     return out
 
 
-def reply_lessons(con, n=3, before=None, exclude_conv=None):
-    """Prompt section: how Sam rewrote recent drafts. Empty string when there is nothing to learn from yet."""
+def _nearest(con, pairs, like):
+    """Rewrites of answers to the same person first, then those on the nearest subject; each group stays newest first."""
+    from .retrieve import STOP
+    words = lambda t: {w for w in re.findall(r"[^\W\d_]{4,}", (t or "").lower()) if w not in STOP}
+    want, who = words(f"{like['subject'] or ''} {(like['body_text'] or '')[:1500]}"), (like["from_address"] or "").lower()
+    def rank(p):
+        r = con.execute("SELECT subject, from_address, body_text FROM mail_messages WHERE item_id=?", (p["target"],)).fetchone()
+        have = words(f"{r['subject'] or ''} {(r['body_text'] or '')[:1500]}") if r else set()
+        near = len(want & have) / max(8, min(len(want), len(have)) or 8)
+        return -(near + (0.25 if r and (r["from_address"] or "").lower() == who else 0))
+    return sorted(pairs, key=rank)
+
+
+def reply_lessons(con, n=3, before=None, exclude_conv=None, like=None):
+    """Prompt section: how Sam rewrote recent drafts. Empty string when there is nothing to learn from yet. like: the email
+    being answered (a mail_messages row), so the rewrites nearest to it are the ones shown."""
     from .evals import overlap
-    pairs = [p for p in reply_pairs(con, before=before, exclude_conv=exclude_conv) if overlap(p["draft"], p["sent"]) < 0.9][:n]   # unchanged drafts teach nothing
+    pairs = [p for p in reply_pairs(con, limit=60 if like is not None else 20, before=before, exclude_conv=exclude_conv) if overlap(p["draft"], p["sent"]) < 0.9]   # unchanged drafts teach nothing
+    from .people_matters import about
+    pairs = [p for p in pairs if not about(f"{p['draft']}\n{p['sent']}")]   # what he wrote about somebody's job, health or pay is no example for others
+    pairs = (_nearest(con, pairs, like) if like is not None else pairs)[:n]
     if not pairs:
         return ""
     L = [f"# How {USER.first} rewrote recent drafts ({USER.his} sent version is the standard: match its length, directness and what {USER.he} chose to "

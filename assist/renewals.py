@@ -339,6 +339,7 @@ def summary(con, today=None):
         "bases": bases,
         "closed": sorted(closed, key=lambda r: r["close_date"], reverse=True),
         "upcoming": upcoming[:300],
+        "region_labels": _CRM.get("region_labels") or {}, "base_note": _CRM.get("base_note") or "",   # the company's own words (the org pack)
         "notes": {"loss_reasons": sum(1 for d in rows if d.get("stage") == "Closed Lost" and pipeline._kind(d) == "Renewal" and (d.get("loss_reason") or d.get("churn_reason"))),
                   "lost_renewals": sum(1 for r in closed if r["outcome"] == "lost"), "repapers": len(repl),
                   "regions_other": sorted({d.get("target_region") or d.get("account_region") or "—" for d in rows

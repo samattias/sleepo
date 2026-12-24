@@ -40,7 +40,7 @@
   assist ask-copy PATH           copy a file into the chat conversation's workspace folder (in-app chat)
   assist ask-do PLAN             ask to do steps on this Mac (folders, copy, move, download, open); waits for the user's answer in the app (in-app chat)
   assist ask-sharepoint "WORDS"  one read-only SharePoint and OneDrive search: files with their links (in-app chat)
-  assist ask-make FORMAT FILE    make a docx/rtf/odt from .md or .html, or an xlsx from .csv, in that workspace (in-app chat)
+  assist ask-make FORMAT FILE    make a branded docx or pptx from .md, or xlsx from .csv/.tsv/.json, in that workspace (in-app chat; --plain: no brand)
   assist ask-code repos|search|files|ls|read …   the company's source code from the git clones on this Mac (in-app chat; assist/codebase.py)
   assist code-fetch [--repo NAME] [--due]   update each clone's default branch from GitLab (Code base page; weekly in the full refresh)
   assist ini-setup               canonical initiatives (assist/initiatives.py), fold the old ones, rebuild keyword links
@@ -54,6 +54,7 @@
   assist brief                   write today's brief from the database (tool-free run) and ingest it
   assist sp-index [--since ISO]   index SharePoint/OneDrive files changed since the last index, by topic (assist/sp_index.py)
   assist github-stats [--due] [--report]   the public repository's views, clones, stars and copies in use, kept per day (assist/github_stats.py; development copy only)
+  assist usage [--days N] [--all]  what the user opens, clicks and never uses in the app (assist/usage.py); read it before changing the UI
   assist kb-sync [--repo NAME]    read the knowledge base and product docs repositories in full through the connector (assist/kb_sync.py)
   assist sp-read-list [--limit N] recent SharePoint/OneDrive files to read in full (for /docs-read)
   assist sp-text <file.json>     store text read through the connector: [{"item_id", "text"}]
@@ -65,6 +66,13 @@
   assist topics [--days N] [--dry]                   top of mind: the topics Sam discussed in the last days (assist/topics.py)
   assist next-actions [--all] [--only SLUG]          the next best action on each initiative and topic whose material changed (assist/next_action.py)
   assist embed-sync                                 search by meaning: embed the search index locally (assist/embed.py)
+  assist retrieve-sync                              passage index: split records into passages, embed them (assist/retrieve.py)
+  assist contacts [--candidates]                    outside people as people (work facts only); --candidates lists possible duplicates
+  assist claims-backfill                            facts with time for what is held today (assist/claims.py)
+  assist integrity [--fix]                          what points at nothing; --fix removes it (assist/lineage.py)
+  assist profiles-sync                              profile notes from memory/people into the copy every pack reads (assist/profiles.py)
+  assist retrieve-models [--embed NAME] [--rerank NAME]   download a larger embedding model or a reranker (large; on request)
+  assist retrieve "question" [--k 20]               the records that best answer a question, with the passage that matched
   assist prep-context <event_id>                context pack for one meeting, for the /prep skill
   assist followup-write <meeting_id> [--notes "..."] | --recent [--hours N]   actions from what was said in a recorded meeting (assist/followup.py)
   assist followup-context <meeting_id>          the context pack a follow-up is written from
@@ -72,6 +80,9 @@
   assist eval-extract [--include-unreviewed]   precision / recall / direction of open-item extraction on the golden set
   assist tickets-todo / tickets-import [file]   Jira issues mentioned in content: keys to read, then store title/type/status
   assist eval-links              link quality: precision / recall on Sam's ticks and crosses, coverage per kind of item
+  assist eval-retrieval [--build] [--k 20] [--with retrieve]   recall@k of search on a golden set of claims and their sources
+  assist eval-suite [--build] [--limit N] [--with retrieve]    personal questions per memory ability (extraction, time, across, updates, not known)
+  assist eval-citations [--n 30]  do cited sources support their sentences? (a tool-free judge)
   assist eval-needs-reply [days] does "needs a reply" match the mail Sam actually answered? precision / recall per reason
   assist demo [start|stop|reset|status] [--open]   a separate demo copy on :8766 to try first-run setup as a new user
   assist eval-online [days]      scorecard from Sam's own actions: drops, dismissals, thumbs, edits, draft vs sent, prep grounding
@@ -215,10 +226,46 @@ def main(argv=None):
                 print("topics: another run is going")
                 return
             print(json.dumps(topics.run(con, days=days, log=lambda x: print(x, flush=True))))
+    elif cmd == "remember-said":   # keep something Sam said in a session (e.g. his answer to the /week mirror's question) for remember-learn
+        from . import remember
+        remember.heard(argv[1] if len(argv) > 2 else "said", argv[-1], label="said in a Claude Code session")
+        print("kept for SleePO's memory (learned after the next refresh)")
     elif cmd == "remember-list":
         from . import remember
         for m in remember.listing(con)["memories"]:
             print(f"M{m['id']} · {m['kind']} · {','.join(m['scope'])} · {', '.join(m['people']) or USER.first} · {m['text']}")
+    elif cmd == "contacts":   # outside people (assist/contacts.py)
+        from . import contacts
+        if "--candidates" in argv:
+            for c in contacts.candidates(con):
+                print(f"{c['a']['id']:5d} {c['a']['name']} ({c['a']['org'] or '?'})  ~  {c['b']['id']:5d} {c['b']['name']} ({c['b']['org'] or '?'}): {c['why']}")
+        else:
+            contacts.sync(con)
+    elif cmd == "profiles-sync":
+        from . import profiles
+        profiles.sync(con)
+    elif cmd == "integrity":
+        from . import lineage
+        for label, n in lineage.integrity(con):
+            print(f"{n:7d}  {label}")
+        if "--fix" in argv:
+            print(f"fixed {lineage.repair(con)}")
+    elif cmd == "claims-backfill":
+        from . import claims
+        claims.backfill(con)
+    elif cmd == "retrieve-sync":   # the passage index (assist/retrieve.py)
+        from . import retrieve
+        retrieve.sync(con)
+    elif cmd == "retrieve-models":
+        from . import retrieve
+        opt = lambda name: argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else None
+        retrieve.download_models(con, embed=opt("--embed"), rerank=opt("--rerank"))
+    elif cmd == "retrieve":
+        from . import retrieve
+        k = int(argv[argv.index("--k") + 1]) if "--k" in argv else 20
+        q = " ".join(a for a in argv[1:] if a not in ("--k", str(k)))
+        for r in retrieve.records(con, q, k=k, rerank=True, explain=True):
+            print(f"{r['score']:.4f}  {r['kind']:11s} {r['ref']:12s} {r['ts'][:10]}  {r['title'][:70]}\n      {r['snippet'][:160]}")
     elif cmd == "embed-sync":   # search by meaning: embed new and changed rows of the search index (assist/embed.py)
         from . import embed
         print(json.dumps(embed.sync(con)))
@@ -296,10 +343,8 @@ def main(argv=None):
             if not got:
                 print("predraft: another run is going")
             else:
-                if "--redo" in argv:   # write them again (after a prompt change): clears the stored pre-drafts first
-                    con.execute("DELETE FROM reply_predrafts")
-                    con.commit()
-                replies.predraft(con, db.ASSIST, limit=limit, log=lambda x: print(x, flush=True))
+                # --redo: write the ones an older prompt wrote again, each kept until its new one is there
+                replies.predraft(con, db.ASSIST, limit=limit, log=lambda x: print(x, flush=True), redo="--redo" in argv)
     elif cmd == "deliverable-job":
         from . import deliverables
         deliverables.run_job(argv[1])
@@ -340,6 +385,39 @@ def main(argv=None):
     elif cmd == "graph-refresh":   # graph memory, phase 2 (assist/graph_refresh.py): bring the records with new material up to date; --dry prints the prompts
         from . import graph_refresh
         graph_refresh.run(con, dry="--dry" in argv)
+    elif cmd == "positions":   # where people stand on the bets and topics (assist/positions.py; DESIGN-DYNAMICS.md): [--days N] [--meetings-only] [--limit N]
+        from . import positions
+        days = int(argv[argv.index("--days") + 1]) if "--days" in argv else 21
+        positions.ensure_schema(con)
+        positions.purge(con)
+        con.commit()
+        positions.from_meetings(con, days=days, limit=int(argv[argv.index("--limit") + 1]) if "--limit" in argv else 12)
+        if "--meetings-only" not in argv:
+            positions.from_messages(con, days=min(days, 14))
+    elif cmd == "room-suggest":   # task suggestions from reading the room (assist/room_actions.py): pre-wire, close the loop, keep it up; --dry prints only
+        from . import room_actions
+        for x in room_actions.suggest(con, dry="--dry" in argv):
+            print(f"- {x['title']}\n    {x['why']}")
+    elif cmd == "dynamics":   # reading the room (assist/dynamics.py): who | person NAME | escalations | bet SLUG | mirror
+        from . import dynamics
+        what = argv[1] if len(argv) > 1 else "who"
+        if what == "who":
+            for pid, rel in dynamics.circle(con).items():
+                print(f"{pid:>5}  {rel:<10} {con.execute('SELECT name FROM people WHERE id=?', (pid,)).fetchone()[0]}")
+        elif what == "person":
+            from . import relevance as R
+            p = R.resolve(con, " ".join(argv[2:]))
+            print(dynamics.block(con, [p["id"]], "briefs") if p else "No such person.")
+        elif what == "escalations":
+            for e in dynamics.escalations(con, 14):
+                print(f"{e['ts'][:10]}  {e['line']} · {e['subject']}")
+        elif what == "bet":
+            r = con.execute("SELECT id, name FROM initiatives WHERE slug=? OR lower(name)=lower(?)", (argv[2], " ".join(argv[2:]))).fetchone()
+            for s in dynamics.consulted(con, r["id"]) if r else []:
+                print(f"{s['name']:<24} {s['relation']:<10} {s['why']:<32} " + (f"{s['last']['ts'][:10]} {s['last']['how']}" if s["last"] else "no direct contact in 30 days"))
+        elif what == "mirror":
+            from . import mirror
+            print(mirror.text(con))
     elif cmd == "speakers":   # who said what: statistics from the transcripts, then main points and open items placed (model, tool-free)
         from . import speakers, entities
         speakers.sync(con)
@@ -392,6 +470,20 @@ def main(argv=None):
     elif cmd == "eval-links":
         from . import evals
         evals.eval_links(con)
+    elif cmd in ("eval-retrieval", "eval-suite", "eval-citations"):   # the memory layer (assist/memory_eval.py)
+        from . import memory_eval as me
+        opt = lambda name, d: argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else d
+        using = ("search", "retrieve") if opt("--with", "") == "retrieve" else ("search",)
+        if cmd == "eval-retrieval":
+            if "--build" in argv:
+                print(f"golden set: {me.build_retrieval(con)} cases")
+            me.eval_retrieval(con, k=int(opt("--k", 20)), using=using)
+        elif cmd == "eval-suite":
+            if "--build" in argv:
+                print(f"suite: {me.build_suite(con)} questions")
+            me.run_suite(con, limit=int(opt("--limit", 0)) or None, using=using[-1])
+        else:
+            me.eval_citations(con, n=int(opt("--n", 30)))
     elif cmd == "eval-needs-reply":
         from . import evals
         evals.eval_needs_reply(con, days=int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else 40)
@@ -410,6 +502,29 @@ def main(argv=None):
         # The app is the React page served at localhost:8765. The old static Assist.html embedded a copy of the data
         # (HR and legal threads included) into the OneDrive folder, so it is written only when asked for.
         print("export: nothing to do (the app reads the database live; the static Assist.html was retired)")
+    elif cmd == "outlook-addin":   # SleePO inside Outlook (assist/outlook_addin.py): setup | manifest | status
+        from . import outlook_addin as oa
+        sub = argv[1] if len(argv) > 1 else "status"
+        if sub == "setup":
+            made = oa.make_cert(force="--new-cert" in argv)
+            print(("Made" if made else "Kept") + f" the certificate for https://localhost:{oa.PORT}: {oa.cert()}")
+            print("Manifest to upload in Outlook:", oa.write_manifest())
+            if not oa.trusted():
+                print("\nTrust it once (macOS asks for your password; SSL on localhost only):\n  " + oa.trust_command())
+            print("\nThen restart SleePO: ~/.assist/venv/bin/python -m assist.cli restart")
+        elif sub == "manifest":
+            print(oa.write_manifest(argv[2] if len(argv) > 2 else None))
+        else:
+            import socket
+            up = False
+            try:
+                socket.create_connection(("127.0.0.1", oa.PORT), timeout=2).close()
+                up = True
+            except OSError:
+                pass
+            print(f"certificate: {'yes' if oa.ready() else 'no (run: assist.cli outlook-addin setup)'}")
+            print(f"trusted by macOS: {'yes' if oa.trusted() else 'no'}")
+            print(f"listening on https://localhost:{oa.PORT}: {'yes' if up else 'no'}")
     elif cmd == "serve":
         import uvicorn
         port = int(argv[1]) if len(argv) > 1 else 8765
@@ -602,6 +717,10 @@ def main(argv=None):
                 print(github_stats.describe(github_stats.report(con)))
                 sys.exit(1)
         print(github_stats.describe(github_stats.report(con)))
+    elif cmd == "usage":   # how the user uses the app, recorded on this Mac only (assist/usage.py)
+        from . import usage
+        n = int(argv[argv.index("--days") + 1]) if "--days" in argv else 30
+        print(usage.describe(usage.report(n), top=100000 if "--all" in argv else 40) + ("" if usage.on(con) else "\n\nRecording is off."))
     elif cmd == "ask-do":   # the chat asks to do steps on the Mac; waits for the user's answer in the app (assist/desktop.py)
         from . import desktop
         con.close()   # it may wait 25 minutes: hold no database connection meanwhile
@@ -624,7 +743,10 @@ def main(argv=None):
     elif cmd in ("ask-read", "ask-file", "ask-copy", "ask-make"):
         from . import chat_tools
         if cmd == "ask-make":
-            print(chat_tools.ask_make(" ".join(argv[2:]), argv[1]) if len(argv) > 2 else "Usage: ask-make docx|rtf|odt|xlsx FILE")
+            plain = "--plain" in argv
+            args = [a for a in argv if a != "--plain"]
+            print(chat_tools.ask_make(" ".join(args[2:]), args[1], plain=plain) if len(args) > 2
+                  else "Usage: ask-make docx|pptx|xlsx|rtf|odt FILE [--plain]")
         else:
             print(getattr(chat_tools, cmd.replace("-", "_"))(" ".join(argv[1:])))
     elif cmd == "sf-closed":
@@ -653,8 +775,9 @@ def main(argv=None):
         from . import doccards
         print(doccards.generate(con, force="--force" in argv))
     elif cmd == "scan-local":
-        from . import localfiles
+        from . import filetext, localfiles
         localfiles.scan(con)
+        filetext.repair(con)   # Office files stored before 24 Dec 2026 as one long line or without their numbers, once each
     elif cmd == "prep-upcoming":
         import json as _json
         from . import prep

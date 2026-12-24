@@ -119,6 +119,11 @@ def candidates(con, m):
                 if w:
                     titled.add(w[0])
                 add(nm, 0.8, "title", m["title"])
+    # someone on its own invite was heard in it: it is that meeting, and the people invited to another one at the same time were not
+    # there (24 Dec 2026: 104 of these guesses unanswered, 6 crossed out, 1 confirmed; a 30-minute call asked about six people)
+    if matched and any({"speaker", "event"} <= set(c["sources"]) for c in out.values()):
+        _said_in_notes(con, note, add)
+        return out
     # other calendar events overlapping the recording (Sam may have recorded in a different slot than the matched one).
     # When the title names people, an overlapping event without any of them is probably a neighbouring meeting: Sam decides.
     st = (m["starts_at"] or "")[:19]
@@ -136,13 +141,17 @@ def candidates(con, m):
             conf = 0.85 if (len(evs) == 1 and not matched and (not titled or keys & titled)) else 0.5
             for a in att:
                 add(a, conf, "overlap", subj)
-    # full names said in the notes
+    _said_in_notes(con, note, add)
+    return out
+
+
+def _said_in_notes(con, note, add):
+    """Full names said in the notes."""
     text = ((note["text"] if note else "") or "")[:20000].lower()
     if text:
         for p in con.execute("SELECT id, name FROM people WHERE is_me=0"):
             if " " in p["name"] and p["name"].lower() in text:
                 add(p["name"], 0.4, "notes")
-    return out
 
 
 def _rebuild_attendees(con, mid):

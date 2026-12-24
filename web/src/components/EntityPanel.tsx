@@ -1,11 +1,12 @@
 // One person, organisation or initiative across every source: open items with them, (for accounts) the Salesforce deals
 // and the people involved, then the timeline of mail, chat, meetings, calendar and documents linked to them.
 // viewEntity() opens it from anywhere; <EntityPanelHost /> in the layout shows it as a pop-up (Esc, X or click outside).
-import { useEffect, useState } from 'react'
+import { useModal } from '@/lib/a11y'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Box, Building2, CalendarDays, ExternalLink, FileText, Map as MapIcon, Mail, MessageSquare, Target, Ticket, TrendingUp, User, Video, X, type LucideIcon } from 'lucide-react'
 import { api, type EntityView } from '@/lib/api'
-import { btnClass, Loading } from './ui'
+import { btnClass, Wait } from './ui'
 import { TZ, LOCALE } from '@/lib/time'
 
 export type EntityType = 'person' | 'org' | 'initiative' | 'doc' | 'product' | 'roadmap' | 'ticket'
@@ -25,18 +26,15 @@ export function EntityPanelHost() {
     const on = (e: Event) => setRef((e as CustomEvent<Ref>).detail)
     window.addEventListener('sleepo:entity', on); return () => window.removeEventListener('sleepo:entity', on)
   }, [])
-  useEffect(() => {
-    if (!ref) return
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setRef(null) }
-    window.addEventListener('keydown', esc); return () => window.removeEventListener('keydown', esc)
-  }, [ref])
+  const box = useRef<HTMLDivElement>(null)
+  useModal(box, !!ref, () => setRef(null))
   const q = useQuery({ queryKey: ['entity', ref?.type, ref?.id], queryFn: () => api.entity(ref!.type, ref!.id), enabled: !!ref })
   if (!ref) return null
   return (
-    <div role="dialog" aria-modal="true" onMouseDown={(e) => { if (e.target === e.currentTarget) setRef(null) }}
+    <div ref={box} role="dialog" aria-modal="true" tabIndex={-1} aria-label={q.data?.entity.name ?? 'Details'} onMouseDown={(e) => { if (e.target === e.currentTarget) setRef(null) }}
       className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/40 px-3 py-8 md:py-14">
       <div className="w-full max-w-[860px] overflow-clip rounded-xl border border-line bg-panel shadow-2xl">
-        {!q.data ? <div className="p-5">{q.isError ? 'Could not load this.' : <Loading />}</div> : <Body v={q.data} close={() => setRef(null)} />}
+        {!q.data ? <div className="p-5"><Wait q={q} gone="It is no longer in SleePO." /></div> : <Body v={q.data} close={() => setRef(null)} />}
       </div>
     </div>
   )
@@ -105,7 +103,7 @@ function Body({ v, close }: { v: EntityView; close: () => void }) {
               <li key={t.id} className="relative pb-3 last:pb-0">
                 <span className="absolute -left-[22px] top-1 grid size-3 place-items-center rounded-full border border-line bg-panel" />
                 <div className="flex items-baseline gap-2 text-[12px] text-ink2"><I size={12} className="shrink-0 self-center" />{t.label}<span>·</span>{day(t.ts)}{t.from && <><span>·</span><span className="truncate">{t.from}</span></>}
-                  {t.link?.role && ROLE[t.link.role] && <span title={t.link.reason ?? ''} className="rounded-full border border-line px-1.5 text-[11px]">{ROLE[t.link.role]}</span>}</div>
+                  {t.link?.role && ROLE[t.link.role] && <span title={t.link.reason ?? ''} className="rounded-full border border-line px-1.5 text-[12px]">{ROLE[t.link.role]}</span>}</div>
                 {t.url ? <a href={t.url} target={t.url.startsWith('http') ? '_blank' : undefined} rel="noopener" onClick={() => { if (!t.url.startsWith('http')) close() }} className="text-[13.5px] font-medium">{t.title || '(untitled)'}</a>
                   : <div className="text-[13.5px] font-medium">{t.title || '(untitled)'}</div>}
                 {t.snippet && <p className="line-clamp-2 text-[12.5px] text-ink2">{t.snippet}</p>}

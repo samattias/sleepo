@@ -1,5 +1,6 @@
 """The knowledge base and product docs, read through the connector and built in code (assist/kb_sync.py; Sam, 17 Nov 2026:
 "Update the knowledge base, the product docs, and Salesforce too"). Temp database; nothing runs Claude."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import subprocess

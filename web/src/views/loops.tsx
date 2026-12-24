@@ -6,8 +6,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlarmClock, Building2, Check, Copy, RotateCcw, Trash2, User, MessageSquareQuote } from 'lucide-react'
 import { api, type Loop } from '@/lib/api'
+import { removed, short } from '@/lib/notice'
 import { cn, usePersisted } from '@/lib/util'
-import { btnClass, Empty, Loading, popoverClass } from '@/components/ui'
+import { btnClass, Empty, popoverClass, Wait } from '@/components/ui'
 import { FilterBar, FilterRow, Opt, Segmented } from '@/components/FilterBar'
 import { viewEntity } from '@/components/EntityPanel'
 import { TZ, LOCALE } from '@/lib/time'
@@ -34,6 +35,7 @@ export function Loops({ open: focus }: { open?: number } = {}) {
   const [text, setText] = useState('')
   const set = useMutation({
     mutationFn: ({ id, status, until }: { id: number; status: string; until?: string }) => api.loopSet(id, status, until),
+    onSuccess: (_, { id, status }) => { if (status !== 'open') removed(`${status === 'done' ? 'Done' : status === 'dropped' ? 'Dropped' : 'Snoozed'}: ${short(items.find((l) => l.id === id)?.title ?? '')}`, () => set.mutateAsync({ id, status: 'open' })) },
     onSettled: () => { qc.invalidateQueries({ queryKey: ['loops'] }); qc.invalidateQueries({ queryKey: ['entity'] }); qc.invalidateQueries({ queryKey: ['todo'] }) },
   })
   const distinct = useMutation({ mutationFn: (id: number) => api.loopDistinct(id), onSettled: () => qc.invalidateQueries({ queryKey: ['loops'] }) })
@@ -58,7 +60,7 @@ export function Loops({ open: focus }: { open?: number } = {}) {
     setView({ ...view, kind: '', flag: false, dup: false, show: l.status === 'open' ? 'open' : l.status === 'snoozed' ? 'snoozed' : 'closed' })
     setTimeout(() => document.getElementById(`loop-${focus}`)?.scrollIntoView({ block: 'center' }), 80)
   }, [focus, items]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const flagged = open.filter((l) => l.suggestion === 'decide_or_drop').length
   const dups = open.filter((l) => l.suggestion === 'duplicate').length
   const listed = view.show === 'open' ? open : view.show === 'snoozed' ? snoozed : closed
@@ -123,7 +125,7 @@ function Row({ l, act, notSame, focus }: { l: Loop; act: (status: string, until?
           <span title={l.origin_basis === 'source' ? 'from its source' : l.origin_basis === 'text' ? 'date written in the item' : 'first seen by the assistant; the real start may be earlier'}>
             since {day(l.origin_at)}{l.origin_basis !== 'source' ? ' (approx.)' : ''}{l.age_days != null ? ` · ${l.age_days}d` : ''}</span>
           {l.due && <span className={cn(due && 'font-medium text-hot')}>due {day(l.due)}</span>}
-          {l.initiatives.map((i) => <span key={i} className="rounded-full border border-line px-1.5 text-[11.5px]">{i}</span>)}
+          {l.initiatives.map((i) => <span key={i} className="rounded-full border border-line px-1.5 text-[12px]">{i}</span>)}
           {l.links.slice(0, 2).map((x, i) => <a key={i} href={x.url} target={x.url.startsWith('http') ? '_blank' : undefined} rel="noopener" className="max-w-[260px] truncate">{x.label} ↗</a>)}
         </div>
         {l.said && <a href={`#/meetings/m-${l.said.meeting_id}?t=${l.said.t}`} title={l.said.quote} className="mt-1 block max-w-[720px] truncate text-[12.5px] text-ink2 no-underline hover:text-ink">

@@ -20,6 +20,7 @@ class ClaudeOpen(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     thread: Optional[str] = None      # saved conversation to continue (its Claude Code session is resumed)
+    replace: bool = False             # the last question asked again (Try again) or changed (Edit): its answer replaces the last one
     page: Optional[dict] = None       # {path, title, context?: {kind, ref}}: what the user is looking at; context = the chip a new chat starts with
 
 
@@ -29,9 +30,11 @@ def api_chat(body: ChatRequest, request: Request):
     GET /api/chat/live/{job}. 429 while that conversation is still answering, or when MAX_LIVE answers already run."""
     if not body.message.strip():
         raise HTTPException(400, "empty message")
+    if len(body.message) > 200_000:   # never cut in silence (until 23 Dec 2026 a question was cut at 8,000 characters)
+        raise HTTPException(413, "That is too long to ask at once. Save it as a file in Downloads and ask about the file.")
     from .. import chat
     try:
-        return _nocache(chat.start(body.message.strip()[:8000], body.thread, body.page))
+        return _nocache(chat.start(body.message.strip(), body.thread, body.page, body.replace and bool(body.thread)))
     except ValueError as e:
         raise HTTPException(429, str(e))
 
@@ -62,7 +65,8 @@ def api_chat_live_stop(job: str):
 @router.get("/api/chat/page-context")
 def api_chat_page_context(path: str = ""):
     """What the user is looking at (assist/page_context.py): the chip a new chat starts with, or null. Reads only."""
-    from .. import page_context
+    from .. import page_context, toolbox
+    toolbox.warm()   # the assistant is opening: its search index loads while the question is typed
     c = con()
     try:
         return _nocache({"context": page_context.resolve(c, path)})
@@ -98,6 +102,13 @@ def api_chat_context_preview(kind: str = "", ref: str = ""):
 def api_chat_threads():
     from .. import chat
     return _nocache(chat.threads())
+
+
+@router.get("/api/chat/search")
+def api_chat_search(q: str = ""):
+    """Conversations whose questions or answers hold these words (reads only)."""
+    from .. import chat
+    return _nocache({"found": chat.find(q)})
 
 
 @router.get("/api/chat/suggestions")
@@ -160,6 +171,13 @@ def api_draft_chat_open(body: DraftChatOpen):
 def api_chat_delete(tid: str):
     from .. import chat
     return {"deleted": chat.delete(tid)}
+
+
+@router.post("/api/chat/threads/{tid}/restore", dependencies=[Depends(json_only)])
+def api_chat_restore(tid: str):
+    """Undo a delete: within a day of it."""
+    from .. import chat
+    return {"ok": chat.delete(tid, undo=True)}
 
 
 class ChatHandoff(BaseModel):
@@ -241,7 +259,7 @@ def api_chat_file_open(tid: str, body: ChatFileOpen, request: Request):
     try:
         return chat.open_file(tid, body.name, body.reveal)
     except ValueError as e:
-        raise HTTPException(404, str(e))
+        raise HTTPException(404 if "no such" in str(e) else 400, str(e))
 
 
 # ---------------------------------------------------------------- steps on the Mac the chat asked to do (assist/desktop.py)

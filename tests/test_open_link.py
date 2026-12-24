@@ -3,6 +3,7 @@ mailed). Only links SleePO holds or the user typed are opened; links that act wh
 network are refused; an artifact's slides come back in its order; a Claude Doc's tabs as text; the reading run is held to one
 artifact (assist/artifact_hook.py). No test reaches the network or runs Claude.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import socket
@@ -32,7 +33,7 @@ class Known(unittest.TestCase):
                     (7, "outlook.inbox", "mail:am:abc@x.com", "mail", "2026-11-27T16:00:00Z", "2026-11-27T16:01:00Z", "Plan", "message://%3cabc@x.com%3e"))
         body = ("Here is my plan: https://claude.ai/artifact/Ex4mpLeArt1fact22chars?sk=Ex4mpLeShareKey22chars#slide-ab12\n"
                 "Release: https://www.example.org/news/release-2026.html\n"
-                "Wrapped: https://company590.com/x/abc?u=https://www.example.org/report%3Fid%3D5")
+                "Wrapped: https://link.edgepilot.com/x/abc?u=https://www.example.org/report%3Fid%3D5")
         con.execute("INSERT INTO mail_messages (item_id, graph_id, folder, synced_at, internet_message_id, subject, body_text, body) VALUES (?,?,?,?,?,?,?,?)",
                     (7, "g7", "inbox", "2026-11-27T16:01:00Z", "<abc@x.com>", "Plan", body, body))
         con.execute("INSERT INTO chat_threads (id, title, created_at, updated_at) VALUES ('t1', 't', '2026-11-30', '2026-11-30')")
@@ -68,7 +69,7 @@ class Known(unittest.TestCase):
 
     def test_a_wrapped_link_opens_the_real_address(self):
         with mock.patch.object(open_link, "web", lambda url: f"WEB {url}"):
-            out = open_link.open_link("https://company590.com/x/abc?u=https://www.example.org/report%3Fid%3D5")
+            out = open_link.open_link("https://link.edgepilot.com/x/abc?u=https://www.example.org/report%3Fid%3D5")
         self.assertEqual(out, "WEB https://www.example.org/report?id=5")
 
     def test_an_artifact_link_goes_to_the_artifact_reader(self):
@@ -92,6 +93,14 @@ class Refuse(unittest.TestCase):
             self.assertIn("sign-in", open_link.refuse("https://login.microsoftonline.com/common/oauth2"))
             self.assertIn("meeting", open_link.refuse("https://zoom.us/j/123456"))
             self.assertIsNone(open_link.refuse("https://www.example.org/news/release-2026.html"))
+
+    def test_the_visit_uses_the_address_that_was_checked(self):
+        """A site that answers the check with a public address and the visit with this Mac's is not visited (23 Dec 2026)."""
+        turns = [self._public(), [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))]]
+        with mock.patch.object(open_link.socket, "getaddrinfo", lambda *a, **k: turns.pop(0)), \
+                mock.patch.object(open_link.socket, "socket", side_effect=AssertionError("connected")):
+            self.assertIn("this Mac or the local network", open_link.web("http://rebind.example.org/a"))
+        self.assertEqual(turns, [])
 
     def test_a_redirect_to_the_local_network_is_refused(self):
         req = urllib.request.Request("https://www.example.org/a")
@@ -200,7 +209,7 @@ class Hook(unittest.TestCase):
 
 class Small(unittest.TestCase):
     def test_the_mail_filter_wrapper_is_unwrapped(self):
-        self.assertEqual(links._unwrap("https://company590.com/x/dx?u=https://app.example.com/e/es?s=1%26e=2"),
+        self.assertEqual(links._unwrap("https://link.edgepilot.com/x/dx?u=https://app.example.com/e/es?s=1%26e=2"),
                          "https://app.example.com/e/es?s=1&e=2")
         self.assertEqual(links._unwrap("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fa.example.com%2Fx&data=1"),
                          "https://a.example.com/x")

@@ -9,21 +9,25 @@
 // a daily page closes it. Knowledge's Product and Sales pages are optional ("relevant for me, but not for everyone"): Customise
 // at the foot of the bar turns each on or off (settings ui:nav_pages); until the user chooses, a page shows when the org pack sets
 // up its system. System always shows all its pages. Breadcrumbs still name the section (Layout.tsx useCrumbs reads NAV).
+// Knowledge has a home page (Sam, 16 Dec 2026: "When I click on knowledge, I should automatically go to ... a knowledge
+// summary page that shows all of the knowledge I have ... its own kind of summary page"): from any other page its tile opens
+// Knowledge › Summary (views/knowledge-summary.tsx) with the sidebar; on one of its pages the tile shows or hides the sidebar
+// as before. System has no home page and keeps the old behaviour.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAgents } from '@/lib/agents'
 import { api, type Meta } from '@/lib/api'
 import { cn } from '@/lib/util'
 import { wall } from '@/lib/time'
 import { btnClass, popoverClass } from './ui'
-import { Zap, Brain, Map as MapIcon, Bot, Library, Loader2, PanelLeftClose, Pin, X, TrendingUp, Handshake, Repeat, ListTodo, CalendarDays, Compass, Files, FolderGit2, Inbox as InboxIcon, MessagesSquare, Package, Plug, Settings2, SlidersHorizontal, Sparkles, Target, Users, type LucideIcon } from 'lucide-react'
+import { Zap, Brain, Map as MapIcon, Bot, Library, Loader2, PanelLeftClose, Pin, X, TrendingUp, Handshake, Repeat, ListTodo, CalendarDays, Compass, Files, FolderGit2, Inbox as InboxIcon, LayoutGrid, MessagesSquare, Package, Plug, Settings2, SlidersHorizontal, Sparkles, Target, Users, type LucideIcon } from 'lucide-react'
 
 // optional: the page is shown only when the user turns it on, or, until they choose, when the org pack sets up that system
 type Optional = 'crm' | 'roadmap' | 'code'
 export type NavLink = { to: string; label: string; icon: LucideIcon; count?: string; badge?: 'needs' | 'meetings'; optional?: Optional }   // badge: a live count (needs: asks for attention; meetings: information)
 export type NavSub = { label: string; icon: LucideIcon; items: NavLink[] }
-export type NavGroup = { group: string; nest?: LucideIcon; items: (NavLink | NavSub)[] }   // nest: one tile with this icon, its pages in a sidebar of their own
+export type NavGroup = { group: string; nest?: LucideIcon; home?: string; items: (NavLink | NavSub)[] }   // nest: one tile with this icon, its pages in a sidebar of their own; home: the page the tile opens
 export const isSub = (e: NavLink | NavSub): e is NavSub => 'items' in e
 export const navLinks = (g: NavGroup) => g.items.flatMap((e) => (isSub(e) ? e.items : [e]))
 export const NAV: NavGroup[] = [
@@ -31,8 +35,8 @@ export const NAV: NavGroup[] = [
   { group: 'Overview', items: [{ to: '/assistant', label: 'Assistant', icon: Sparkles }, { to: '/', label: 'Actions', icon: Zap }] },
   { group: 'Work', items: [{ to: '/tasks', label: 'Tasks', icon: ListTodo }, { to: '/initiatives', label: 'Initiatives', icon: Target, count: 'initiatives' }, { to: '/meetings', label: 'Meetings', icon: CalendarDays, badge: 'meetings' }, { to: '/inbox', label: 'Inbox', icon: InboxIcon, badge: 'needs' }, { to: '/messages', label: 'Messages', icon: MessagesSquare }] },
   // Context is gone: People, renamed Relationships (people and companies), moved to Knowledge (Sam, 27 Oct 2026).
-  // Explore first, above Relationships (Sam, 30 Oct 2026)
-  { group: 'Knowledge', nest: Library, items: [{ to: '/explore', label: 'Explore', icon: Compass, count: 'library' }, { to: '/people', label: 'Relationships', icon: Users, count: 'people' }, { to: '/documents', label: 'Documents', icon: Files, count: 'documents' },
+  // Explore first, above Relationships (Sam, 30 Oct 2026); the Summary above it all, the tile's home page (16 Dec 2026)
+  { group: 'Knowledge', nest: Library, home: '/knowledge', items: [{ to: '/knowledge', label: 'Summary', icon: LayoutGrid }, { to: '/explore', label: 'Explore', icon: Compass, count: 'library' }, { to: '/people', label: 'Relationships', icon: Users, count: 'people' }, { to: '/documents', label: 'Documents', icon: Files, count: 'documents' },
     // Product holds the roadmap (Sam, 30 Oct 2026: "create a products subsection and put roadmap in it"; then "Product. No S.")
     // Code base: the GitLab clones the assistant reads when the docs don't answer (Sam, 20 Nov 2026; views/code.tsx)
     { label: 'Product', icon: Package, items: [{ to: '/roadmap', label: 'Roadmap', icon: MapIcon, optional: 'roadmap' }, { to: '/code', label: 'Code base', icon: FolderGit2, optional: 'code' }] },
@@ -52,7 +56,7 @@ export const sectionOf = (path: string) => { const at = resolve(path); return NA
 // Which section's sidebar is open. Layout.tsx owns it (the page's left margin follows it) and hands it to the rail.
 const HIDDEN = 'sleepo-nav-hidden'   // sections the user hid while on one of their pages; per browser
 const readHidden = (): string[] => { try { const v = JSON.parse(localStorage.getItem(HIDDEN) || '[]'); return Array.isArray(v) ? v : [] } catch { return [] } }
-export type Section = { open: string | null; here: string | null; toggle: (g: string) => void; close: () => void }
+export type Section = { open: string | null; here: string | null; toggle: (g: string) => void; show: (g: string) => void; close: () => void }
 export function useSection(path: string): Section {
   const here = sectionOf(path)
   const hidden = useRef<string[]>(readHidden())
@@ -61,17 +65,16 @@ export function useSection(path: string): Section {
   // a page of a section shows its sidebar (unless the user hid it); any other page closes it
   useEffect(() => { setOpen(here && !hidden.current.includes(here) ? here : null) }, [path, here])
   const close = () => { if (open && open === here) remember([...hidden.current.filter((x) => x !== open), open]); setOpen(null) }
-  const toggle = (g: string) => {
-    if (open === g) return close()
-    remember(hidden.current.filter((x) => x !== g)); setOpen(g)
-  }
-  return { open, here, toggle, close }
+  const show = (g: string) => { remember(hidden.current.filter((x) => x !== g)); setOpen(g) }
+  const toggle = (g: string) => (open === g ? close() : show(g))
+  return { open, here, toggle, show, close }
 }
 
 // The optional pages: the user's own choice per page, else whether the org pack sets up its system (Pipeline also when
 // Salesforce deals are already held)
 type Choices = Record<string, boolean>
-function useNavPages(meta: Meta | undefined) {
+export const findNav = (to: string) => NAV.flatMap(navLinks).find((l) => l.to === to)
+export function useNavPages(meta: Meta | undefined) {
   const qc = useQueryClient()
   const saved = useQuery({ queryKey: ['ui', 'nav_pages'], queryFn: () => api.uiGet<Choices>('nav_pages'), staleTime: Infinity })
   const has = meta?.org?.has
@@ -89,14 +92,14 @@ const TILE = 'group flex w-full flex-col items-center gap-[3px] px-0.5 py-[5px] 
 // on: the page you are on (volt); open: its sidebar is showing while you are on another page
 const square = (on: boolean, open = false) => cn('relative grid size-10 place-items-center rounded-xl transition-colors group-focus-visible:ring-2 group-focus-visible:ring-ink',
   on ? 'bg-accent text-onaccent' : open ? 'bg-panel2 text-ink' : 'text-ink2 group-hover:bg-panel2 group-hover:text-ink')
-const caption = (on: boolean) => cn('max-w-full truncate text-[11px] leading-tight', on ? 'font-semibold text-ink' : 'font-medium text-ink2 group-hover:text-ink')
+const caption = (on: boolean) => cn('max-w-full truncate text-[12px] leading-tight', on ? 'font-semibold text-ink' : 'font-medium text-ink2 group-hover:text-ink')
 
 // a tile's face: the icon in its square with a count on its corner or a dot while an agent works on its page, the name under it
 function Face({ icon: Icon, label, on, open, count, tone, busy }: { icon: LucideIcon; label: string; on: boolean; open?: boolean; count?: number; tone?: string; busy?: boolean }) {
   return (<>
     <span className={square(on, open)}>
       <Icon aria-hidden size={20} strokeWidth={on || open ? 2.25 : 1.75} />
-      {!!count && <span aria-hidden className={cn('absolute -right-1.5 -top-1 min-w-[18px] rounded-full px-1 text-center text-[10.5px] font-semibold leading-[18px] tabular-nums ring-2 ring-panel', tone)}>{count > 99 ? '99+' : count}</span>}
+      {!!count && <span aria-hidden className={cn('absolute -right-1.5 -top-1 min-w-[18px] rounded-full px-1 text-center text-[12px] font-semibold leading-[18px] tabular-nums ring-2 ring-panel', tone)}>{count > 99 ? '99+' : count}</span>}
       {busy && <span aria-hidden className="absolute -bottom-0.5 -right-0.5 size-2.5 animate-pulse rounded-full bg-accent ring-2 ring-panel motion-reduce:animate-none" />}
     </span>
     <span className={caption(on || !!open)}>{label}</span>
@@ -133,6 +136,7 @@ const barId = (g: string) => `nav-${g.toLowerCase()}`
 
 export function NavRail({ path, section }: { path: string; section: Section }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const meta = useQuery({ queryKey: ['meta'], queryFn: api.meta })
   const pages = useNavPages(meta.data)
   const agents = useAgents()
@@ -157,7 +161,7 @@ export function NavRail({ path, section }: { path: string; section: Section }) {
     && e.reply !== 'tentative' && e.reply !== 'not answered' && e.reply !== 'declined' && !/personal/i.test(e.skip || '')).length
   const badges: Record<string, number> = { needs: (replyFlags.data ?? []).filter((x) => x.needs_reply).length, meetings: meetingsToday }
   const badgeTip = (k: string, n: number) => k === 'needs' ? `${n} email${n > 1 ? 's' : ''} need${n > 1 ? '' : 's'} a reply` : `${n} meeting${n > 1 ? 's' : ''} still to come today`
-  const badgeTone = (k: string) => k === 'needs' ? 'bg-hot text-white' : 'border border-line bg-panel2 text-ink'   // magenta only for what asks for attention
+  const badgeTone = (k: string) => k === 'needs' ? 'bg-hot text-onhot' : 'border border-line bg-panel2 text-ink'   // magenta only for what asks for attention
   const isBusy = (it: NavLink) => (it.to === '/agents' ? !!agents.data?.running.length : !!agents.data?.busy_pages.includes(it.to))
 
   const at = path.startsWith('/topics/') ? (pinned.some((t) => path === `/topics/${t.id}`) ? path : '/initiatives') : resolve(path)
@@ -190,19 +194,21 @@ export function NavRail({ path, section }: { path: string; section: Section }) {
         <it.icon aria-hidden size={16} strokeWidth={on ? 2.25 : 1.75} className={cn('shrink-0', on ? 'text-ink' : 'text-ink3')} />
         <span className="min-w-0 flex-1 truncate">{it.label}</span>
         {isBusy(it) && <Loader2 aria-label="an agent is working" size={13} className="shrink-0 animate-spin text-ink2" />}
-        {n != null && <small className="text-[11.5px] font-normal tabular-nums text-ink3">{n.toLocaleString()}</small>}
+        {n != null && <small className="text-[12px] font-normal tabular-nums text-ink3">{n.toLocaleString()}</small>}
       </Link>)
   }
-  const heading = (label: string) => <div className="px-2.5 pb-0.5 pt-3 text-[11.5px] font-medium text-ink3">{label}</div>
+  const heading = (label: string) => <div className="px-2.5 pb-0.5 pt-3 text-[12px] font-medium text-ink3">{label}</div>
 
-  // Knowledge and System: the tile shows or hides the section's sidebar; focus moves into it when it opens
+  // Knowledge and System: the tile shows or hides the section's sidebar; focus moves into it when it opens. A section with a
+  // home page (Knowledge) opens it from anywhere else, sidebar and all.
   const sectionTile = (g: NavGroup) => {
     const links = navLinks(g), here = section.here === g.group, shown = section.open === g.group, busy = links.some(isBusy)
-    const what = `${shown ? 'Hide' : 'Show'} ${g.group} pages`
+    const goHome = !!g.home && !here
+    const what = goHome ? `Open ${g.group}` : `${shown ? 'Hide' : 'Show'} ${g.group} pages`
     return (
       <button key={g.group} onClick={() => {
-          section.toggle(g.group)
-          if (!shown) requestAnimationFrame(() => document.getElementById(barId(g.group))?.querySelector<HTMLElement>('a[href]')?.focus({ preventScroll: true }))
+          if (goHome) { section.show(g.group); void navigate({ to: g.home! }) } else section.toggle(g.group)
+          if (goHome || !shown) requestAnimationFrame(() => document.getElementById(barId(g.group))?.querySelector<HTMLElement>('a[aria-current="page"], a[href]')?.focus({ preventScroll: true }))
         }}
         aria-expanded={shown} aria-controls={shown ? barId(g.group) : undefined} aria-label={busy ? `${g.group}, an agent is working` : g.group} title={what} className={TILE}>
         <Face icon={g.nest!} label={g.group} on={here} open={shown && !here} busy={busy} />
@@ -228,7 +234,7 @@ export function NavRail({ path, section }: { path: string; section: Section }) {
                 <p className="px-1.5 pb-1 text-[12.5px] leading-snug text-ink3">{navLinks(g).filter((it) => !it.optional).map((it) => it.label).join(', ')} are always here. Choose the others:</p>
                 {g.items.filter(isSub).filter((s) => s.items.some((it) => it.optional)).map((s) => (
                   <fieldset key={s.label} className="mt-1">
-                    <legend className="px-1.5 pb-0.5 pt-2 text-[11.5px] font-medium text-ink3">{s.label}</legend>
+                    <legend className="px-1.5 pb-0.5 pt-2 text-[12px] font-medium text-ink3">{s.label}</legend>
                     {s.items.filter((it) => it.optional).map((it) => (
                       <label key={it.to} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-[6px] text-[13.5px] text-ink hover:bg-panel2">
                         <input type="checkbox" checked={pages.shown(it)} onChange={(e) => void pages.set(it.to, e.target.checked)} className="size-4 shrink-0 accent-[var(--ink)]" />
@@ -272,7 +278,7 @@ export function NavRail({ path, section }: { path: string; section: Section }) {
                   <Link to="/topics/$id" params={{ id: String(t.id) }} aria-current={on ? 'page' : undefined}
                     className={cn('flex flex-col rounded-lg py-[7px] pl-2.5 pr-9 no-underline outline-none focus-visible:ring-2 focus-visible:ring-ink', on ? 'bg-accentbg text-ink' : 'text-ink2 hover:bg-panel2 hover:text-ink')}>
                     <span className={cn('line-clamp-2 text-[13.5px] leading-snug', on && 'font-medium')}>{t.title}</span>
-                    {t.initiative && <span className="truncate text-[11.5px] text-ink3">{t.initiative}</span>}
+                    {t.initiative && <span className="truncate text-[12px] text-ink3">{t.initiative}</span>}
                   </Link>
                   <button onClick={() => void unpin(t.id)} aria-label={`Unpin ${t.title}`} title="Unpin"
                     className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-ink3 opacity-0 transition hover:bg-panel2 hover:text-ink focus:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"><X size={13} aria-hidden /></button>

@@ -1,6 +1,7 @@
 """The Teams pull built in code from the connector's results (assist/teams_capture.py; Sam, 17 Nov 2026: "make the Teams and
 Slack synchronization much faster"). The model only calls the tools; the hook keeps each result; this module makes the
 records. Temp database and capture folder; nothing runs Claude."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import subprocess
@@ -54,42 +55,42 @@ class Build(unittest.TestCase):
         after = {"query": "*", "afterDateTime": "2026-11-17T07:30:00Z"}
         long = "<p>Dear Team. I need a clear answer on <a href=\"https://x.sharepoint.com/deck.pptx\">the deck</a>.</p><p>Thanks</p>"
         self.call("chat_message_search", {**after, "offset": 0}, text([
-            search_hit("19:g1@example.org", "101", "Milo Marsh", "Dear Team. I need a clear…", "2026-11-17T08:17:00.540Z"),
-            search_hit("19:g1@example.org", "102", "Ann Noel", "On it", "2026-11-17T08:20:00.000Z"),
+            search_hit("19:g1@thread.v2", "101", "Milo Marsh", "Dear Team. I need a clear…", "2026-11-17T08:17:00.540Z"),
+            search_hit("19:g1@thread.v2", "102", "Ann Noel", "On it", "2026-11-17T08:20:00.000Z"),
         ], more=2))
         self.call("chat_message_search", {**after, "offset": 2}, text([
-            search_hit("19:c1@example.org", "201", "Slack Bridge", "[slack] <Gray Selby> shipped", "2026-11-17T08:00:00Z", channel=True),
-            search_hit("19:c1@example.org", "202", "Slack Bridge", "[slack] <Jira> DEV-1 created", "2026-11-17T08:01:00Z", channel=True),
-            search_hit("19:a_b@example.org", "301", "Ann Noel", "hi Gray", "2026-11-17T08:05:00Z"),
+            search_hit("19:c1@thread.skype", "201", "Slack Bridge", "[slack] <Gray Selby> shipped", "2026-11-17T08:00:00Z", channel=True),
+            search_hit("19:c1@thread.skype", "202", "Slack Bridge", "[slack] <Jira> DEV-1 created", "2026-11-17T08:01:00Z", channel=True),
+            search_hit("19:a_b@unq.gbl.spaces", "301", "Ann Noel", "hi Gray", "2026-11-17T08:05:00Z"),
         ]))   # no nextOffset: the end
         self.call("read_resource", {"uri": "teams:///chats/19%3Ag1%40thread.v2/messages/101"}, text([
-            {"id": "101", "messageType": "message", "chatId": "19:g1@example.org", "body": {"contentType": "html", "content": long},
+            {"id": "101", "messageType": "message", "chatId": "19:g1@thread.v2", "body": {"contentType": "html", "content": long},
              "from": {"displayName": "Milo Marsh"}, "createdDateTime": "2026-11-17T08:17:00.540Z", "webUrl": "https://t/101",
              "replyToId": None, "attachments": [
                  {"contentType": "reference", "contentUrl": "https://x.sharepoint.com/deck.pptx", "name": "deck.pptx"},
                  {"contentType": "messageReference", "contentUrl": None, "name": None}]}]))
         self.call("teams_list_chats", {"limit": 25}, text([
-            {"id": "19:g1@example.org", "chatType": "group", "topic": None, "members": [
+            {"id": "19:g1@thread.v2", "chatType": "group", "topic": None, "members": [
                 {"displayName": "Ann Noel", "email": ME}, {"displayName": "Milo Marsh", "email": "a@x"}, {"displayName": "Vale Talbot", "email": "h@x"}]},
-            {"id": "19:a_b@example.org", "chatType": "oneOnOne", "topic": None, "members": [
+            {"id": "19:a_b@unq.gbl.spaces", "chatType": "oneOnOne", "topic": None, "members": [
                 {"displayName": "Ann Noel", "email": ME}, {"displayName": "Gray Selby", "email": "n@x"}]}]))
-        self.call("teams_list_channels", {"teamId": "team-1"}, text([{"id": "19:c1@example.org", "displayName": "dev"}]))
+        self.call("teams_list_channels", {"teamId": "team-1"}, text([{"id": "19:c1@thread.skype", "displayName": "dev"}]))
         before = self.con.total_changes
         b = teams_capture.build(teams_capture.load(self.cap), self.con)
         self.assertEqual(self.con.total_changes, before)   # reads only
         self.assertTrue(b["complete"])
         self.assertEqual((b["available"], b["searches"], b["reads"]), (5, 2, 1))
         r = {x["external_id"]: x for x in b["records"]}
-        milo = r["teams:19:g1@example.org:101"]
+        milo = r["teams:19:g1@thread.v2:101"]
         self.assertEqual((milo["conversation_kind"], milo["conversation_name"], milo["ts"]), ("group", "Group chat: Milo Marsh, Vale Talbot", "2026-11-17T08:17:00Z"))
         self.assertIn("the deck", milo["body_html"])                     # the full text, not the search's clip
         self.assertEqual(milo["attachments"], [{"name": "deck.pptx", "content_type": "reference", "size": None, "url": "https://x.sharepoint.com/deck.pptx"}])
-        self.assertEqual(r["teams:19:g1@example.org:102"]["body_text"], "On it")   # not read in full: the search's text
-        dm = r["teams:19:a_b@example.org:301"]
+        self.assertEqual(r["teams:19:g1@thread.v2:102"]["body_text"], "On it")   # not read in full: the search's text
+        dm = r["teams:19:a_b@unq.gbl.spaces:301"]
         self.assertEqual((dm["conversation_kind"], dm["conversation_name"]), ("dm", "1:1 chat Gray Selby"))   # only Ann wrote: the member list names it
-        chan = r["teams:19:c1@example.org:201"]
+        chan = r["teams:19:c1@thread.skype:201"]
         self.assertEqual((chan["conversation_kind"], chan["conversation_name"], chan["noise"]), ("channel", "Teams channel: dev", False))
-        self.assertTrue(r["teams:19:c1@example.org:202"]["noise"])          # a bot relayed through Slack Bridge
+        self.assertTrue(r["teams:19:c1@thread.skype:202"]["noise"])          # a bot relayed through Slack Bridge
         # the bundle goes in like any pull: stored, the full text kept, a second ingest adds nothing
         wins = [("2026-11-17T07:30:00Z", None)]
         bundle = teams_capture.bundle(b, wins, "2026-11-17T08:30:00Z", "test")
@@ -100,12 +101,12 @@ class Build(unittest.TestCase):
         for rec in bundle["chat_messages"]:
             chatsync.store_record(self.con, rec)
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0], n)
-        body = self.con.execute("SELECT body_text FROM chat_messages WHERE external_id='teams:19:g1@example.org:101'").fetchone()[0]
+        body = self.con.execute("SELECT body_text FROM chat_messages WHERE external_id='teams:19:g1@thread.v2:101'").fetchone()[0]
         self.assertEqual(body, "Dear Team. I need a clear answer on [the deck](https://x.sharepoint.com/deck.pptx).\nThanks")
 
     def test_an_unfinished_search_or_an_error_is_not_complete(self):
         self.call("chat_message_search", {"query": "*", "afterDateTime": "2026-11-17T07:30:00Z", "offset": 0},
-                  text([search_hit("19:g1@example.org", "101", "Milo Marsh", "hi", "2026-11-17T08:17:00Z")], more=1))
+                  text([search_hit("19:g1@thread.v2", "101", "Milo Marsh", "hi", "2026-11-17T08:17:00Z")], more=1))
         b = teams_capture.build(teams_capture.load(self.cap), self.con)
         self.assertFalse(b["complete"])
         self.assertIn("gaps", teams_capture.bundle(b, [("2026-11-17T07:30:00Z", None)], "2026-11-17T08:30:00Z", "x"))
@@ -115,13 +116,23 @@ class Build(unittest.TestCase):
         self.assertEqual((b["complete"], b["errors"]), (False, ["chat_message_search: FORBIDDEN"]))
 
     def test_a_message_an_earlier_pull_stored_under_its_bare_id_keeps_it(self):
-        chatsync.store_record(self.con, {"source_id": "teams", "external_id": "101", "conversation_id": "19:g1@example.org", "conversation_name": "x",
+        chatsync.store_record(self.con, {"source_id": "teams", "external_id": "101", "conversation_id": "19:g1@thread.v2", "conversation_name": "x",
                                          "conversation_kind": "group", "ts": "2026-11-17T08:17:00Z", "author": "Milo Marsh", "body_text": "Dear Team. I need a clear…"})
         self.call("chat_message_search", {"query": "*", "afterDateTime": "2026-11-17T07:30:00Z", "offset": 0},
-                  text([search_hit("19:g1@example.org", "101", "Milo Marsh", "Dear Team. I need a clear…", "2026-11-17T08:17:00Z")]))
+                  text([search_hit("19:g1@thread.v2", "101", "Milo Marsh", "Dear Team. I need a clear…", "2026-11-17T08:17:00Z")]))
         b = teams_capture.build(teams_capture.load(self.cap), self.con)
         self.assertEqual(b["records"][0]["external_id"], "101")
         self.assertEqual(b["records"][0]["conversation_name"], "Group chat: Milo Marsh")
+
+    def test_words_instead_of_a_page_are_not_the_end_of_the_search(self):
+        self.call("chat_message_search", {"query": "*", "afterDateTime": "2026-11-17T07:30:00Z", "offset": 0}, text([]))
+        self.assertTrue(teams_capture.build(teams_capture.load(self.cap), self.con)["complete"])
+        self.call("chat_message_search", {"query": "*", "afterDateTime": "2026-11-18T07:30:00Z", "offset": 0}, [{"type": "text", "text": "The connector did not answer"}])
+        b = teams_capture.build(teams_capture.load(self.cap), self.con)
+        self.assertFalse(b["complete"])
+        self.assertIn("did not answer", b["errors"][0])
+        self.call("chat_message_search", {"query": "*", "afterDateTime": "2026-11-18T07:30:00Z", "offset": 0}, text([]))   # asked again, and it came
+        self.assertTrue(teams_capture.build(teams_capture.load(self.cap), self.con)["complete"])
 
     def test_windows_start_before_the_last_pull_and_a_backfill_goes_day_by_day(self):
         now = datetime(2026, 11, 17, 9, 0, tzinfo=timezone.utc)

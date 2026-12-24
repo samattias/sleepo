@@ -11,7 +11,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { BookText, Clock, Download, ExternalLink, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, Image as ImageIcon, Layers, Library, Mail, Presentation, File as FileIcon, ShieldAlert, Target } from 'lucide-react'
 import { api, type DocItem } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
-import { btnClass, Empty, Loading, Markdown, selectClass } from '@/components/ui'
+import { btnClass, Empty, Loading, Markdown, selectClass, Wait } from '@/components/ui'
 import { FilterBar, FilterRow, Opt } from '@/components/FilterBar'
 import { TZ, LOCALE } from '@/lib/time'
 import { AssistPill } from '@/components/AssistPill'
@@ -98,8 +98,7 @@ export function Documents({ open: rawOpen }: { open?: string } = {}) {
   const carded = all.filter((d) => d.card).length
   const pick = (key: string) => { setF({ ...f, folder: key, q: '' }); setSel(null) }
 
-  if (q.isError) return <Empty>Could not load documents.</Empty>
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-4 py-2">
@@ -162,7 +161,7 @@ function Row({ d, on, onClick, iniName }: { d: DocItem; on: boolean; onClick: ()
         <span className="flex items-baseline gap-2"><span className="truncate text-[13.5px] font-medium">{titleOf(d)}</span>
           {sensitive(d) && <ShieldAlert size={12} className="shrink-0 text-ink3" aria-label={d.folder.sensitivity} />}</span>
         <span className="block truncate text-[12.5px] text-ink2">{d.card?.summary || d.where || d.name}</span>
-        <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] text-ink3">
+        <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] text-ink3">
           <span className="shrink-0">{ORIGIN_LABEL[d.origin]} · {date(d.ts)}</span>
           {(d.folder?.initiatives ?? []).slice(0, 2).map((s) => <span key={s} className="truncate rounded-full border border-line px-2 leading-[16px]">{iniName.get(s) ?? s}</span>)}
           {(d.card?.versions ?? 1) > 1 && <span className="inline-flex shrink-0 items-center gap-0.5"><Layers size={11} />{d.card!.versions}</span>}
@@ -304,7 +303,7 @@ function Frame({ d, embed }: { d: DocItem; embed: string | null }) {
   if (d.view === 'office-web' && embed) return (
     <div className="flex h-full flex-col">
       <iframe title={d.name} src={embed} className="min-h-0 w-full flex-1 border-0 bg-white" />
-      <div className="border-t border-line bg-panel px-4 py-1.5 text-[11.5px] text-ink3">Blank or asking to sign in? Use Open in SharePoint.</div>
+      <div className="border-t border-line bg-panel px-4 py-1.5 text-[12px] text-ink3">Blank or asking to sign in? Use Open in SharePoint.</div>
     </div>)
   return null
 }

@@ -8,21 +8,25 @@
 // here show on the chat's newest version and his edits there show here, and a version the chat writes lands here as a revision.
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Check, ChevronDown, ClipboardCopy, ExternalLink, Info, FileText, Forward, Link2, MessageSquarePlus, Paperclip, PenLine, RefreshCw, Reply, ReplyAll, RotateCcw, Upload, X } from 'lucide-react'
-import { api, type ReplyAttachment, type Addr, type MailFull, type ReplyJob } from '@/lib/api'
+import { Check, ChevronDown, ClipboardCopy, ExternalLink, Info, FileText, Forward, Link2, MessageSquarePlus, Paperclip, PenLine, RefreshCw, Reply, ReplyAll, Upload, X } from 'lucide-react'
+import { api, type ReplyAttachment, type Addr, type MailFull, type LookedUp, type ReplyJob } from '@/lib/api'
 import { cn, editRatio, usePersisted } from '@/lib/util'
 import { Avatar } from '@/components/ui'
 import { DocChip } from '@/components/DocChip'
 import { FillEditor, countFills } from '@/components/FillEditor'
 import { FillQuestions } from '@/components/FillQuestions'
-import { RevisedStrip } from '@/components/ReviseBar'
+import { HeldVersion, REVISING, RevisedStrip, WHAT_CHANGES, WRITING_NEW, reviseActions } from '@/components/ReviseBar'
 import { AssistPill, type PillAction } from '@/components/AssistPill'
+import { LookingUp, WhatIChecked, askForIt } from '@/components/WhatIChecked'
+import { useAskAssistant } from '@/components/AssistContext'
+import { HowItLands } from '@/components/HowItLands'
 import { DraftTalk, asksSinceFresh, useDraftChat, useDraftChatRefresh, type PendingAsk } from '@/components/DraftTalk'
 import { OutlookLogo } from '@/components/OutlookLogo'
-import { openCompose } from '@/lib/outlook'
+import { openCompose, copyEmail } from '@/lib/outlook'
 import { USE_DRAFT } from '@/components/Chat'
 import { draftChatChanged, draftOnScreen, onDraftSync, syncDraft } from '@/lib/draftSync'
 import { diffRedline } from '@/lib/diff'
+import { useSaveSoon } from '@/lib/saveSoon'
 import { type Entry, type Mode, isMe, nm, shortWhen, toolBtn } from './model'
 import { myName } from '@/lib/profile'
 
@@ -34,12 +38,18 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   const [length, setLength] = usePersisted<number>('assist-reply-length', 3)   // 1 one line … 5 thorough (assist/replies.py LENGTHS)
   const [job, setJob] = useState<ReplyJob | null>(null)
   const [busy, setBusy] = useState(false)
+  const assistant = useAskAssistant({ kind: 'email', ref: String(m.id) })
+  const [looked, setLooked] = useState<LookedUp[]>([])   // what SleePO is looking at while it writes (components/WhatIChecked.tsx)
   const [err, setErr] = useState('')
   const [body, setBody] = useState('')
   const bodyRef = useRef(body)
   bodyRef.current = body
   const [copied, setCopied] = useState(false)
-  const [add, setAdd] = useState('')
+  // who a forward goes to and who is added to Cc are two lists: a suggested forward's recipient must not become a Cc on a reply
+  const [adds, setAdds] = useState({ forward: '', cc: '' })
+  const slot = (k: string) => (k === 'forward' ? 'forward' : 'cc')
+  const add = adds[slot(mode)]
+  const setAdd = (v: string, k: string = mode) => setAdds((x) => ({ ...x, [slot(k)]: v }))
   const [confirm, setConfirm] = useState(false)
   const atts = useQuery({ queryKey: ['replyAtts', m.id], queryFn: () => api.replyAttachments(m.id) })
   // mail waiting on Sam opens with the recommended reply written in the background; until it is there, look again every 20 s
@@ -60,52 +70,80 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const savedText = useRef<string | null>(null)   // the text last kept or loaded: loading a draft is not an edit
   const tookWorking = useRef(false)
+  // what is kept besides the text: how it is answered and who is added (assist/reply_working.py)
+  const people = add.split(/[,;]/).map((x) => x.trim()).filter(Boolean)
+  const meta = JSON.stringify([mode, people])
+  const savedMeta = useRef<string | null>(null)
+  const saver = useSaveSoon(800)
+  const changed = useRef(false)   // Sam changed the text since SleePO started writing: his stays (held)
+  const picked = useRef(false)    // Sam chose Reply, Reply all or Forward himself: kept even when the text is the recommended one
+  const [held, setHeld] = useState<ReplyJob | null>(null)
+  const asMode = (k?: string | null) => ((['reply', 'replyall', 'followup', 'forward'] as Mode[]).find((x) => x === k) ?? null)
   const [notes, setNotes] = useState(false)   // SleePO's notes: a small icon in the card's header (what the draft relied on)
   const peopleQ = useQuery({ queryKey: ['people'], queryFn: api.people })
   const me = peopleQ.data?.find((p) => p.status === 'me')
   useEffect(() => {
-    if (!ready || tookWorking.current || !wk) return
-    tookWorking.current = true
-    savedText.current = wk.body
-    setJob({ running: false, ok: true, subject: pd?.subject ?? '', body: wk.body, notes: pd?.notes ?? '', error: '', reply_to: '' })
-    setBody(wk.body); setFromPre(false); setKept({ source: wk.source, at: wk.updated_at })
-    if (wk.mode && wk.mode !== mode && (['reply', 'replyall', 'followup', 'forward'] as Mode[]).includes(wk.mode as Mode)) setMode(wk.mode as Mode)
+    if (!ready || !wk) return
+    if (!tookWorking.current) {   // else a version from the chat is already here (below): only how it is answered is taken from this
+      tookWorking.current = true
+      savedText.current = wk.body
+      setJob({ running: false, ok: true, subject: pd?.subject ?? '', body: wk.body, notes: pd?.notes ?? '', error: '', reply_to: '', found: working.data?.found })
+      setBody(wk.body); setFromPre(false); setKept({ source: wk.source, at: wk.updated_at })
+    }
+    const k = asMode(wk.mode) ?? mode, to = wk.recipients ?? []
+    savedMeta.current = JSON.stringify([k, to])
+    if (k !== mode) setMode(k)
+    if (to.length) setAdd(to.join(', '), k)
   }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
+  const asRecommended = () => {   // the response the recommended reply chose, and who it goes to
+    const k = asMode(pd?.mode) ?? mode
+    if (k !== mode) setMode(k)
+    try { const to: string[] = JSON.parse(pd?.recipients || '[]'); if (to.length) setAdd(to.join(', '), k) } catch { /* none */ }
+  }
   useEffect(() => {
     if (!pd || job || !ready || wk) return   // Sam's own version, when there is one, comes first
     savedText.current = pd.body ?? ''
-    setJob({ running: false, ok: true, subject: pd.subject ?? '', body: pd.body ?? '', notes: pd.notes ?? '', error: '', reply_to: '' })
+    setJob({ running: false, ok: true, subject: pd.subject ?? '', body: pd.body ?? '', notes: pd.notes ?? '', error: '', reply_to: '', found: pd.found })
     setBody(pd.body ?? ''); setFromPre(true)
     // the response the draft chose (Sam, 22 Oct 2026: needs response, not needs reply): reply all, or a forward to his team
-    if (pd.mode && pd.mode !== mode && (['reply', 'replyall', 'forward'] as Mode[]).includes(pd.mode)) setMode(pd.mode)
-    try { const to: string[] = JSON.parse(pd.recipients || '[]'); if (to.length) setAdd(to.join(', ')) } catch { /* none */ }
+    asRecommended()
   }, [pd?.created_at, ready]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {   // keep Sam's text a moment after he stops typing (or after a regenerate), so it is there when he comes back
+  // his text and how it is answered, kept as the reply he is working on
+  const keep = (text: string) => {
+    const was = [savedText.current, savedMeta.current] as const
+    savedText.current = text; savedMeta.current = meta
+    return api.replyWorkingPut(m.id, { body: text, mode, recipients: people, source: 'edit' })
+      .then(() => { if (alive.current) setKept(text.trim() ? { source: 'edit', at: new Date().toISOString() } : null) })
+      .catch((e) => { if (savedText.current === text) { [savedText.current, savedMeta.current] = was } throw e })   // not kept: tried again on his next change
+  }
+  useEffect(() => {   // a moment after he stops typing, and at once when he leaves the email (lib/saveSoon.ts)
     if (!job || !ready || m.sent) return
-    if (savedText.current === null) { savedText.current = body; return }
-    if (body === savedText.current) return
-    const t = setTimeout(() => {
-      api.replyWorkingPut(m.id, { body, mode, source: 'edit' }).then(() => { savedText.current = body; setKept({ source: 'edit', at: new Date().toISOString() }) }).catch(() => { /* kept next time */ })
-    }, 800)
-    return () => clearTimeout(t)
-  }, [body]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (savedText.current === null) savedText.current = body
+    if (savedMeta.current === null) savedMeta.current = meta
+    if (body === savedText.current && (meta === savedMeta.current || !(kept || picked.current))) { saver.cancel(); return }
+    saver.later(() => { keep(body).catch(() => { /* kept next time */ }) })
+  }, [body, meta]) // eslint-disable-line react-hooks/exhaustive-deps
   const backToRecommended = () => {   // drop Sam's kept version and show the recommended reply again
     if (!pd) return
     api.replyWorkingPut(m.id, { body: '', source: 'edit' }).catch(() => {})
     savedText.current = pd.body ?? ''; setBody(pd.body ?? ''); setFromPre(true); setKept(null); setConfirm(false)
+    setJob((j) => (j ? { ...j, body: pd.body ?? '', notes: pd.notes ?? '', found: pd.found } : j)); setPrev(null); setShowChanges(false); setUnchanged(false)
+    changed.current = true; asRecommended()
     syncDraft({ mail: m.id, body: pd.body ?? '', from: 'reply' })
   }
   // No Continue in chat button here (Sam, 16 Nov 2026): Ask SleePO's floating button opens this draft's own conversation (Sam,
   // 8 Dec 2026; components/Chat.tsx openDraft), whose newest version is this draft; an older version's Use in reply comes back below.
   useEffect(() => {   // a draft Sam took back from the chat (Use in reply): now, or waiting for this email to open
     const key = `${USE_DRAFT}-${m.id}`
-    const take = (text: string) => { tookWorking.current = true; savedText.current = text; setBody(text); setFromPre(false); setKept({ source: 'chat', at: new Date().toISOString() })
+    const take = (raw: string) => { let text = raw, k: Mode | null = null
+      try { const v = JSON.parse(raw); if (typeof v?.body === 'string') { text = v.body; k = asMode(v.mode) } } catch { /* the text alone */ }
+      if (k) setMode(k)
+      tookWorking.current = true; changed.current = true; savedText.current = text; setBody(text); setFromPre(false); setKept({ source: 'chat', at: new Date().toISOString() })
       setJob((j) => j ?? { running: false, ok: true, subject: '', body: text, notes: '', error: '', reply_to: '' }); setConfirm(false); setCopied(false) }
     try { const v = sessionStorage.getItem(key); if (v != null) { sessionStorage.removeItem(key); take(v) } } catch { /* storage off */ }
-    const on = (e: Event) => { const x = (e as CustomEvent<{ mail: number; body: string }>).detail; if (x?.mail === m.id) { try { sessionStorage.removeItem(key) } catch { /* */ } take(x.body) } }
+    const on = (e: Event) => { const x = (e as CustomEvent<{ mail: number; body: string; mode?: string }>).detail; if (x?.mail === m.id) { try { sessionStorage.removeItem(key) } catch { /* */ } take(JSON.stringify({ body: x.body, mode: x.mode })) } }
     window.addEventListener(USE_DRAFT, on); return () => window.removeEventListener(USE_DRAFT, on)
   }, [m.id])
-  const people = add.split(/[,;]/).map((x) => x.trim()).filter(Boolean)
   const fills = countFills(body)
   // who it goes to, as Mail would fill it in (the draft itself is pasted, so this is for reading)
   const notMe = (a: Addr) => !isMe(`${a.name} ${a.address}`)
@@ -114,19 +152,39 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   const modes: Mode[] = m.sent ? ['followup', 'forward'] : ['reply', 'replyall', 'forward']
   const what = mode === 'forward' ? 'forward' : mode === 'followup' ? 'follow-up' : 'reply'
 
+  const keepRef = useRef(keep), metaRef = useRef(meta)   // as they are now: a job is followed across many renders
+  keepRef.current = keep; metaRef.current = meta
+  const foundRef = useRef(job?.found), foundBefore = useRef(job?.found)   // what the text before the last revision rests on: back with Undo
+  foundRef.current = job?.found
+  const takeHeld = () => {   // the version he was offered: a revision of his text, so Undo gives his back
+    if (!held) return
+    foundBefore.current = job?.found
+    setPrev(body); setRevisedIn('here'); setShowChanges(false); setUnchanged(false)
+    setJob(held); setBody(held.body); setFromPre(false); setHeld(null); setConfirm(false); setCopied(false)
+    syncDraft({ mail: m.id, body: held.body, from: 'reply' })
+    keep(held.body).catch(() => setErr('The new version was not kept: edit the text once to keep it.'))
+  }
   // follow a writing job to its end; stops quietly if Sam leaves the email (the job goes on and is picked up when he is back)
   const follow = async (id: string) => {
     for (let i = 0; i < 150; i++) {
       if (!alive.current) return
       const j = await api.replyJob(id)
+      if (j.running && alive.current) setLooked(j.looked ?? [])
       if (!j.running) {
-        setJid('')
+        setJid(''); setLooked([])
         if (!j.ok) throw new Error(j.error || 'No draft came back')
-        tookWorking.current = true; savedText.current = j.body   // the job kept it already
+        void talkRefresh(); draftChatChanged(talk)   // the chat, if it shows this draft's conversation, shows the new version
+        const mine = bodyRef.current
+        if ((changed.current || j.held) && mine.trim() && mine.trim() !== j.body.trim()) {   // he changed it meanwhile: his stays
+          revising.current = null; setHeld(j)
+          if (!j.held) { saver.cancel(); keepRef.current(mine).catch(() => setErr('Your text was not kept: edit it once to keep it.')) }   // the job kept its own just before he typed
+          return
+        }
+        tookWorking.current = true; savedText.current = j.body; savedMeta.current = metaRef.current   // the job kept it already
+        foundBefore.current = foundRef.current
         setJob(j); setBody(j.body); setFromPre(false); setKept({ source: 'generated', at: new Date().toISOString() })
         if (revising.current != null) { setPrev(revising.current); setRevisedIn('here'); setShowChanges(false); setUnchanged(!!j.unchanged); revising.current = null }
         else { setPrev(null); setShowChanges(false); setUnchanged(false); setAsks([]) }
-        void talkRefresh(); draftChatChanged(talk)   // the chat, if it shows this draft's conversation, shows the new version
         return
       }
       await new Promise((r) => setTimeout(r, 2000))
@@ -160,12 +218,15 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   // the draft on screen, for the floating button and ⌘J: they open this draft's conversation (components/Chat.tsx)
   useEffect(() => {
     if (!job) return
-    draftOnScreen.set({ ref: talk, mail: m.id, shown: () => ({ body: bodyRef.current }), mode })
+    draftOnScreen.set({ ref: talk, shown: () => ({ body: bodyRef.current }), mode })
     return () => draftOnScreen.clear(talk)
   }, [!!job, mode, talk]) // eslint-disable-line react-hooks/exhaustive-deps
   // the same draft in Ask SleePO (lib/draftSync.ts): his edits to its newest version, and a new version the chat wrote
   useEffect(() => onDraftSync((x) => {
     if (x.mail !== m.id || x.from === 'reply') return
+    changed.current = true
+    const k = asMode(x.mode)   // Reply or Reply all, switched on the chat's card (which keeps it)
+    if (k) { savedMeta.current = JSON.stringify([k, slot(k) === slot(mode) ? people : []]); setMode(k) }
     const at = new Date().toISOString()
     if (x.from === 'card') {   // he edits it in the chat, which keeps it: the same text here
       savedText.current = x.body; setBody(x.body); setFromPre(false); setConfirm(false); setCopied(false); setKept({ source: 'chat', at })
@@ -174,16 +235,18 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
     }
     if (x.body.trim() === bodyRef.current.trim()) return
     // the chat wrote a new version (kept as his reply by the server: assist/draft_chat.py settle): a revision, with Changes and Undo
+    foundBefore.current = foundRef.current
     setPrev(bodyRef.current); setRevisedIn('chat'); setShowChanges(false); setUnchanged(false)
     savedText.current = x.body; setBody(x.body); setFromPre(false); setConfirm(false); setCopied(false); setKept({ source: 'chat', at })
     setJob((j) => ({ ...(j ?? { running: false, ok: true, subject: '', error: '', reply_to: '' }), body: x.body, notes: '' }))
-  }), [m.id])
+  }), [m.id, meta]) // eslint-disable-line react-hooks/exhaustive-deps
+  const pickMode = (k: Mode) => { picked.current = true; setMode(k); if (job) syncDraft({ mail: m.id, body, from: 'reply', mode: k }) }
   // his own change to the text: the chat's newest version of this draft follows
-  const edit = (v: string) => { setBody(v); setConfirm(false); syncDraft({ mail: m.id, body: v, from: 'reply' }) }
+  const edit = (v: string) => { changed.current = true; setBody(v); setConfirm(false); syncDraft({ mail: m.id, body: v, from: 'reply' }) }
   const generate = async (fresh = false, text = '') => {
     if (busy) return
     const how = fresh ? 'fresh' : job ? 'revise' : 'draft'
-    setBusy(true); setErr(''); setCopied(false); setRunning(how)
+    setBusy(true); setErr(''); setCopied(false); setRunning(how); setHeld(null); setLooked([]); changed.current = false
     try {
       if (mode === 'forward' && !people.length) throw new Error('Add who to forward it to.')
       const current = job && !fresh ? body : ''
@@ -217,7 +280,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
         const toA = !d ? [] : mode === 'forward' ? people : mode === 'reply' ? addrs([d.from]) : addrs([d.from, ...d.to])
         const ccA = !d || mode === 'reply' || mode === 'forward' ? (mode === 'reply' ? people : []) : [...addrs(d.cc), ...people]
         const subj = job?.subject || `${mode === 'forward' ? 'Fw' : 'Re'}: ${m.subject}`
-        try { await navigator.clipboard.writeText(body) } catch { /* no clipboard */ }
+        try { await copyEmail(body) } catch { /* no clipboard */ }
         const where = await openCompose(toA, ccA, subj, body)
         setSaving('web')
         setErr(where === 'desktop' ? 'Opened as a new message in Outlook (text also copied). It is not in the email’s thread until IT approves SleePO’s Outlook access.'
@@ -231,7 +294,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   const copy = async () => {
     if (fills && !confirm) { setConfirm(true); return }
     setConfirm(false)
-    await navigator.clipboard.writeText(body)
+    await copyEmail(body)
     setCopied(true)
     api.feedback({ target_type: 'reply', target_id: String(m.id), copied: true, edit_ratio: editRatio(job?.body ?? '', body) })
   }
@@ -240,12 +303,9 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
   const first = to.split(',')[0].trim().split(/\s+/)[0]
   const actions: PillAction[] = !job
     ? [{ label: `Draft the ${what}`, icon: PenLine, busy, prompt: (t) => t, run: (t) => void generate(false, t), tip: `SleePO writes the ${what} in your voice, with what you typed (Enter)` }]
-    : [{ label: 'Revise', icon: ArrowUp, needsText: true, busy: busy && running !== 'fresh', disabled: busy, prompt: (t) => t, run: (t) => void generate(false, t),
-        tip: 'Revise: change this draft as you asked (Enter)' },
-       { label: 'Write new', icon: RotateCcw, meta: true, busy: busy && running === 'fresh', disabled: busy, prompt: (t) => t, run: (t) => void generate(true, t),
-        tip: 'Write new: start again from the thread, with what you typed if anything (⌘Enter)' }]
-  const placeholder = busy ? (running === 'fresh' ? 'Writing a new one… usually 20 to 40 seconds' : running === 'revise' ? 'Revising… usually about 10 seconds' : 'Writing… usually under a minute')
-    : job ? 'What should change? e.g. shorter and warmer, and say we need it by Friday' : `What should the ${what}${first ? ` to ${first}` : ''} say? Optional`
+    : reviseActions({ busy, running, onRevise: (t) => void generate(false, t), onFresh: (t) => void generate(true, t) })
+  const placeholder = busy ? (running === 'fresh' ? WRITING_NEW : running === 'revise' ? REVISING : 'Checking and writing… usually 30 to 45 seconds')
+    : job ? WHAT_CHANGES : `What should the ${what}${first ? ` to ${first}` : ''} say? Optional`
   const pill = (cls: string) => <AssistPill className={cls} inputRef={askRef} actions={actions}
     field={{ placeholder, label: job ? 'What should change in this draft?' : `What should the ${what} say?` }} />
 
@@ -254,7 +314,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-3">
         <div role="tablist" aria-label="Reply type" className="flex rounded-full bg-panel2 p-0.5">
           {modes.map((k) => { const [l, Icon] = MODE_TABS[k]; return (
-            <button key={k} role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={cn('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors', mode === k ? 'bg-panel text-ink shadow-sm' : 'text-ink2 hover:text-ink')}>
+            <button key={k} role="tab" aria-selected={mode === k} onClick={() => pickMode(k)} className={cn('inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors', mode === k ? 'bg-panel text-ink shadow-sm' : 'text-ink2 hover:text-ink')}>
               <Icon size={13} aria-hidden />{l}</button>) })}
         </div>
         {!job && mode !== 'forward' && <div className="min-w-0 flex-1 truncate text-[13px] text-ink2">To <span className="font-medium text-ink">{to || '…'}</span>{cc && <> · Cc {cc}</>}</div>}
@@ -272,15 +332,15 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span className="text-[14px] font-semibold">You</span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[11.5px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />Draft</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[12px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />Draft</span>
                 {fromPre && pd && <span className="text-[12px] text-ink3" title="Written in the background because this email is waiting on you">recommended · {shortWhen(pd.created_at)}</span>}
                 {!fromPre && kept && <span className="text-[12px] text-ink3" title="Kept: it is here when you come back to this email">{kept.source === 'chat' ? 'from the chat' : kept.source === 'generated' ? 'written for you' : 'your version'} · {shortWhen(kept.at)}
                   {pd && <button onClick={backToRecommended} className="ml-1.5 underline decoration-line underline-offset-2 hover:text-ink">use the recommended reply</button>}</span>}
-                {fromPre && pd?.mode && pd.mode !== 'reply' && mode === pd.mode && <span title={pd.why ?? ''} className="max-w-full truncate rounded-full bg-panel2 px-2 text-[11.5px] font-medium leading-[18px] text-ink">
+                {fromPre && pd?.mode && pd.mode !== 'reply' && mode === pd.mode && <span title={pd.why ?? ''} className="max-w-full truncate rounded-full bg-panel2 px-2 text-[12px] font-medium leading-[18px] text-ink">
                   {pd.mode === 'forward' ? 'Forward' : 'Reply all'}{pd.why ? ` · ${pd.why}` : ''}</span>}
                 {job.notes && !prev && <button onClick={() => setNotes(!notes)} aria-expanded={notes} aria-label="SleePO's notes on this draft" title={notes ? 'Hide SleePO’s notes' : `SleePO’s notes: ${job.notes}`}
                   className={cn('ml-auto grid size-6 place-items-center rounded-full text-ink3 hover:bg-panel2 hover:text-ink', notes && 'bg-panel2 text-ink')}><Info size={13} aria-hidden /></button>}
-                {fills > 0 ? <span className={cn(!(job.notes && !prev) && 'ml-auto', 'inline-flex items-center gap-1 rounded-full border border-hot px-2 text-[11.5px] font-medium leading-[18px] text-hot')}>{fills} to fill in</span>
+                {fills > 0 ? <span className={cn(!(job.notes && !prev) && 'ml-auto', 'inline-flex items-center gap-1 rounded-full border border-hot px-2 text-[12px] font-medium leading-[18px] text-hot')}>{fills} to fill in</span>
                   : <span className={cn(!(job.notes && !prev) && 'ml-auto', 'inline-flex items-center gap-1 text-[12px] text-ink3')}><Check size={12} aria-hidden />ready to send</span>}
               </div>
               {mode === 'forward' ? <div className="truncate text-[12.5px] text-ink2">forward to {people.length ? people.join(', ') : <span className="text-hot">add who above</span>}</div>
@@ -307,12 +367,20 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
               {saving === 'busy' ? 'Saving to Outlook…' : saving === 'done' ? 'In your Outlook drafts' : saving === 'web' ? 'Opened in Outlook' : confirm ? 'Open anyway' : 'Open in Outlook'}</button>
           </footer>
         </article>
+        {held && <HeldVersion className="mx-3" text={held.body} onUse={takeHeld} onDrop={() => setHeld(null)} />}
         {prev != null && <RevisedStrip className="mx-3" note={revisedIn === 'chat' ? 'In Ask SleePO.' : job.notes} unchanged={unchanged} showChanges={showChanges} setShowChanges={setShowChanges}
             onUndo={() => {   // kept at once, not after the typing pause: leaving the email right after Undo must not lose it
-              setBody(prev); savedText.current = prev; setPrev(null); setShowChanges(false); setUnchanged(false); if (revisedIn === 'here') setAsks((a) => a.slice(0, -1))
+              changed.current = true; setBody(prev); setPrev(null); setShowChanges(false); setUnchanged(false); if (revisedIn === 'here') setAsks((a) => a.slice(0, -1))
+              setJob((j) => (j ? { ...j, found: foundBefore.current } : j))
               syncDraft({ mail: m.id, body: prev, from: 'reply' })
-              api.replyWorkingPut(m.id, { body: prev, mode, source: 'edit' }).then(() => setKept({ source: 'edit', at: new Date().toISOString() })).catch(() => setErr('Undo was not kept: edit the text once to keep it.'))
+              keep(prev).catch(() => setErr('Undo was not kept: edit the text once to keep it.'))
             }} />}
+        {/* what it rests on, what was not found, and other positions he might prefer (assist/research.py) */}
+        {busy ? <LookingUp looked={looked} className="mx-4 mt-3" /> : <WhatIChecked found={job.found} onStance={(t) => void generate(false, t)}
+          onAsk={(who, what) => void assistant.ask(askForIt(who, what))} className="mx-3 mt-3" />}
+        {/* how it reads to everyone on it (assist/audience_check.py, DESIGN-DYNAMICS.md): only when the code finds something to check */}
+        {!showChanges && <HowItLands text={body} subject={job.subject || `Re: ${m.subject}`} itemId={m.id} mode={mode} add={people} className="mx-3 mt-3"
+          onFix={busy ? undefined : (fix) => void generate(false, fix)} />}
         <DraftTalk draft={talk} pending={pending} shown={() => ({ body })} mode={mode} className="mx-3 mt-3" />
         {pill('mx-3 mb-3 mt-3')}
       </> : <div className="px-4 pb-3 pt-3">
@@ -323,6 +391,7 @@ export function Composer({ m, d, mode, setMode, askRef }: { m: Entry; d?: MailFu
             className={cn('rounded-full px-2.5 py-0.5 text-[12px] transition-colors', length === i + 1 ? 'bg-panel font-medium text-ink shadow-sm' : 'text-ink2 hover:text-ink')}>{l}</button>)}
         </div>
         <DraftTalk draft={talk} pending={pending} mode={mode} className="mb-3" />
+        {busy && <LookingUp looked={looked} className="mb-3" />}
         {pill('')}
       </div>}
       {err && <div role="alert" className="px-4 pb-3 text-[12.5px] text-hot">{err}</div>}

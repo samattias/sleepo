@@ -46,6 +46,12 @@ def _rejected(con, item_ids, tid):
 
 def _put(con, item_id, tid, source, confidence, reason):
     """Upsert one link; a stronger source or confidence wins, Sam's verdict is never overwritten."""
+    # looked up first: even an upsert that changes nothing waits for the database's write lock, and this runs each time an
+    # email opens (23 Dec 2026: opening an email while a refresh wrote failed with "database is locked")
+    r = con.execute("SELECT confidence, source, reason, verdict FROM mentions WHERE ref_type='item' AND ref_id=? AND entity_type='task' AND entity_id=?",
+                    (item_id, tid)).fetchone()
+    if r and (r["verdict"] is not None or not (confidence > (r["confidence"] or 0) or (source == "sam" and r["source"] != "sam") or r["reason"] is None)):
+        return
     con.execute("INSERT INTO mentions (ref_type, ref_id, entity_type, entity_id, confidence, reason, source, updated_at) "
                 "VALUES ('item', ?, 'task', ?, ?, ?, ?, ?) ON CONFLICT(ref_type, ref_id, entity_type, entity_id) DO UPDATE SET "
                 "confidence=MAX(confidence, excluded.confidence), "

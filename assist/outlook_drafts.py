@@ -79,9 +79,9 @@ def find(tok, graph_id):
 
 
 def to_html(text):
-    """Plain draft text as simple HTML paragraphs (blank line = new paragraph)."""
-    paras = [p for p in re.split(r"\n\s*\n", (text or "").strip()) if p.strip()]
-    return "".join("<p>" + html.escape(p).replace("\n", "<br>") + "</p>" for p in paras)
+    """Plain draft text in the user's own Outlook font, paragraphs apart (outlook_format.py)."""
+    from . import outlook_format
+    return outlook_format.to_html(text)
 
 
 def _with_text(existing, text_html):
@@ -106,10 +106,17 @@ def save(con, item_id, body, mode="reply", add=None):
     prev = con.execute("SELECT draft_id, quote FROM outlook_drafts WHERE item_id=? AND mode=?", (item_id, mode)).fetchone()
     if prev:   # update the same draft while it is still one (it may have been sent or deleted since): new text over the same quote
         try:
-            d = _call("GET", f"/me/messages/{urllib.parse.quote(prev[0], safe='')}", tok, params={"$select": "id,isDraft,webLink"})
+            d = _call("GET", f"/me/messages/{urllib.parse.quote(prev[0], safe='')}", tok, params={"$select": "id,isDraft,webLink,ccRecipients"})
             if d.get("isDraft"):
-                _call("PATCH", f"/me/messages/{urllib.parse.quote(prev[0], safe='')}", tok,
-                      body={"body": {"contentType": "html", "content": _with_text(prev[1] or "", html_text)}})
+                patch, who = {"body": {"contentType": "html", "content": _with_text(prev[1] or "", html_text)}}, _recipients(add or [])
+                if mode == "forward" and who:   # who it goes to may have changed since it was saved (24 Dec 2026)
+                    patch["toRecipients"] = who
+                elif who:
+                    held = {((x.get("emailAddress") or {}).get("address") or "").lower() for x in d.get("ccRecipients") or []}
+                    new = [x for x in who if x["emailAddress"]["address"].lower() not in held]
+                    if new:
+                        patch["ccRecipients"] = (d.get("ccRecipients") or []) + new
+                _call("PATCH", f"/me/messages/{urllib.parse.quote(prev[0], safe='')}", tok, body=patch)
                 con.execute("UPDATE outlook_drafts SET updated_at=? WHERE item_id=? AND mode=?", (db.now(), item_id, mode))
                 con.commit()
                 return {"web_link": d.get("webLink"), "updated": True}

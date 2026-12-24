@@ -1,6 +1,7 @@
 """Ask SleePO's chips open what they name and show it on hover (assist/page_context.py href, assist/chip_preview.py; Sam,
 17 Nov 2026: "click on them and go back to the context or ... hover over them and see a snapshot of the context"). Temp
 database; nothing runs Claude."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile

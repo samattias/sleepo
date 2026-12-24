@@ -7,9 +7,10 @@ import { Link } from '@tanstack/react-router'
 import { Download, ExternalLink, Loader2, Play, Power, RotateCcw, RotateCw, SlidersHorizontal, Upload } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useProfile } from '@/lib/profile'
-import { Avatar, Button, btnClass, Loading } from '@/components/ui'
+import { Avatar, Button, btnClass, Wait } from '@/components/ui'
 import { UpdatesPanel } from '@/components/Updates'
 import { RepoStatsPanel } from '@/components/RepoStats'
+import { UsagePanel } from '@/components/Usage'
 
 const Panel = ({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) => (
   <section className="mb-5 border border-line bg-panel">
@@ -29,6 +30,7 @@ export function AccountPage() {
   const [note, setNote] = useState('')
   const [imported, setImported] = useState(false)
   const imp = useMutation({
+    meta: { quiet: true },
     mutationFn: async (f: File) => api.profileImport(JSON.parse(await f.text())),
     onSuccess: (d) => {
       qc.setQueryData(['profile'], d); qc.invalidateQueries({ queryKey: ['account'] }); qc.invalidateQueries({ queryKey: ['meta'] })
@@ -37,7 +39,7 @@ export function AccountPage() {
     onError: (e: Error) => setNote(`Import failed: ${e.message}`),
   })
   const apply = useMutation({ mutationFn: api.profileApply, onSuccess: (r) => { if (r.restarting) { setNote('Restarting SleePO…'); setTimeout(() => window.location.reload(), 6000) } else setNote(r.reason ?? '') } })
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const { user: u, data } = q.data
 
   return (
@@ -60,6 +62,7 @@ export function AccountPage() {
 
       <UpdatesPanel Panel={Panel} />
       <RepoStatsPanel Panel={Panel} />
+      <UsagePanel Panel={Panel} />
 
       <Panel title="At a glance" right={<Link to="/settings" className="text-[12.5px] text-ink2 underline decoration-accent decoration-2 underline-offset-2 hover:text-ink">Change</Link>}>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-3">

@@ -13,7 +13,7 @@ import { cn, usePersisted } from '@/lib/util'
 import { SourceDot, SourceStatusPill, sourceWhen } from '@/components/SourceStatus'
 import { ConnectionIssues } from '@/components/ConnectionAlert'
 import { FilterBar, FilterRow, Opt, Segmented } from '@/components/FilterBar'
-import { btnClass, Card, Empty, H1, Links, Loading, Muted, Section, SystemIcon, Table, Tag } from '@/components/ui'
+import { btnClass, Card, Empty, H1, Links, Muted, Section, SystemIcon, Table, Tag, Wait } from '@/components/ui'
 import { TZ, LOCALE } from '@/lib/time'
 
 const when = (iso?: string | null) => {
@@ -37,7 +37,7 @@ export function Sources() {
   const meta = useQuery({ queryKey: ['meta'], queryFn: api.meta })
   const nav = useNavigate()
   const [f, setF] = usePersisted<{ q: string; state: string; type: string }>('assist-v2-sources', { q: '', state: 'all', type: '' })
-  if (!q.data || !meta.data) return <Loading />
+  if (!q.data || !meta.data) return <Wait q={q.data ? meta : q} />
   const { systems, stream_counts, gaps } = q.data
   const count = (s: System) => s.streams.reduce((a, st) => a + (st.source === 'meetings' ? meta.data!.counts.meetings : st.source === 'calendar' ? meta.data!.counts.calendar : stream_counts[st.id] ?? 0), 0)
   const current = gaps.filter((g) => g.current), older = gaps.filter((g) => !g.current)
@@ -117,7 +117,7 @@ export function SourcePage({ id }: { id: string }) {
   const cur = f[id] ?? { stream: sys?.streams[0]?.id ?? '', q: '', limit: 150 }
   const st = sys?.streams.find((s) => s.id === cur.stream) ?? sys?.streams[0]
   const set = (p: Partial<typeof cur>) => setF({ ...f, [id]: { ...cur, ...p } })
-  if (!q.data || !meta.data) return <Loading />
+  if (!q.data || !meta.data) return <Wait q={q.data ? meta : q} />
   if (!sys) return <Empty>Unknown source.</Empty>
   const via = sys.status?.via
   const pulls = q.data.pulls[id]
@@ -134,8 +134,8 @@ export function SourcePage({ id }: { id: string }) {
       {st && <StreamItems source={st.source} sid={st.id} q={cur.q} limit={cur.limit} more={() => set({ limit: cur.limit + 300 })} />}
       <Section right={pulls && <span className="text-[12.5px] font-normal normal-case tracking-normal text-ink3">{pulls.total.toLocaleString()} pulls in all{pulls.quiet_week ? ` · ${pulls.quiet_week.toLocaleString()} checks this week found nothing new` : ''}</span>}>Latest pulls</Section>
       {pulls?.recent.length ? <Card className="divide-y divide-line2 px-4 py-0">{pulls.recent.map((r, i) => <PullRow key={i} r={r} />)}</Card> : <Empty>Nothing pulled yet.</Empty>}
-      <Section>How it is pulled</Section>
-      <Card><p className="text-[13.5px] text-ink2">{sys.how}</p><Muted className="mt-2"><b>Auth:</b> {sys.auth} · <b>Status:</b> {sys.connect}</Muted></Card>
+      <Section>How it is read</Section>
+      <Card><p className="text-[13.5px] text-ink2">{sys.how}</p>{sys.auth && <Muted className="mt-2">Needs: {sys.auth}</Muted>}</Card>
     </div>
   )
 }
@@ -147,17 +147,17 @@ function StreamItems({ source, sid, q, limit, more }: { source: string; sid: str
   const stream = useQuery({ queryKey: ['stream', sid], queryFn: () => api.stream(sid), enabled: source.startsWith('snap:') })
   const More = ({ total }: { total: number }) => total > limit ? <div className="py-2.5"><button onClick={more} className={btnClass('outline', 'md', 'font-normal')}>Show more ({(total - limit).toLocaleString()} left)</button></div> : null
   if (source === 'meetings') {
-    if (!meetings.data) return <Loading />
+    if (!meetings.data) return <Wait q={meetings} />
     const l = meetings.data.filter((m) => !re || re.test([m.title, m.calendar, ...m.with].join(' ')))
     return <><Table head={<><th>Date</th><th>Meeting</th><th>With</th><th>Status</th><th></th></>}>{l.slice(0, limit).map((m) => <tr key={m.id}><td className="whitespace-nowrap text-ink3">{day(m.date)}</td><td><Link to="/explore/library/$" params={{ _splat: m.id }} className="font-semibold text-ink no-underline">{m.title}</Link>{m.calendar && <div className="flex items-center gap-1 text-[12.5px] text-ink3"><CalendarDays size={12} aria-hidden className="shrink-0" />{m.calendar}</div>}</td><td className="text-[12.5px]">{m.with.join(', ')}</td><td><Tag tone={m.status === 'analysed' ? 'good' : 'pending'}>{m.status}</Tag></td><td><a href={m.granola} target="_blank" rel="noopener" className="text-[12.5px]">Granola ↗</a></td></tr>)}</Table><More total={l.length} /></>
   }
   if (source === 'calendar') {
-    if (!cal.data) return <Loading />
+    if (!cal.data) return <Wait q={cal} />
     const l = cal.data.events.filter((e) => !re || re.test([e.subject, e.organizer, ...e.attendees].join(' ')))
     return <><Table head={<><th>Date</th><th>Time</th><th>Event</th><th>Attendees</th><th>Granola</th><th></th></>}>{l.slice(0, limit).map((e) => <tr key={e.id}><td className="whitespace-nowrap text-ink3">{day(e.date)}</td><td className="whitespace-nowrap text-ink3">{e.time}</td><td><b>{e.subject}</b>{e.cancelled && <Tag className="ml-1">cancelled</Tag>}</td><td className="text-[12.5px]">{e.attendees.slice(0, 5).join(', ')}</td><td>{e.recorded ? <Tag tone="good">recorded</Tag> : e.unrecorded ? <Tag tone="pending">not recorded</Tag> : null}</td><td>{e.webLink && <a href={e.webLink} target="_blank" rel="noopener" className="text-[12.5px]">Outlook ↗</a>}</td></tr>)}</Table><More total={l.length} /></>
   }
   if (source.startsWith('snap:')) {
-    if (!stream.data) return <Loading />
+    if (!stream.data) return <Wait q={stream} />
     // one list across the pulls (they come newest pull first); columns: When, From, Subject, Gist, Where, Noise
     const rows = stream.data.flatMap((t) => t.rows).filter((r) => !re || re.test(r.c.join(' ')))
     const shown = rows.slice(0, limit)

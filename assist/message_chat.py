@@ -66,7 +66,8 @@ def around(con, m, before=40, after=6):
 
 def existing(con, item_id):
     """The conversation this message already has (its card is a turn of it), or None."""
-    r = con.execute("SELECT thread_id FROM chat_turns WHERE role='assistant' AND instr(text, ?) > 0 ORDER BY id DESC LIMIT 1",
+    r = con.execute("SELECT u.thread_id FROM chat_turns u JOIN chat_threads t ON t.id=u.thread_id WHERE t.deleted_at IS NULL AND u.role='assistant' AND instr(u.text, ?) > 0 "
+                    "ORDER BY u.id DESC LIMIT 1",
                     (f"```message {int(item_id)}\n",)).fetchone()
     return r["thread_id"] if r else None
 
@@ -89,7 +90,7 @@ def start(con, item_id):
     ctx, _ = chat_reply.context(con, around(con, m), m["source_id"], f"p-{p['id']}" if p else None)
     files = attachments(con, item_id)
     listed = "".join(f"- “{a['name']}”: attachment {a['id']}; " + ("SleePO has its text (in the context file)" if a["read"] else "SleePO has not read it")
-                     + (", and has reviewed it (run ask-review " + str(a["id"]) + ")" if a["review"] else "") + "\n" for a in files)
+                     + (", and has reviewed it (review " + str(a["id"]) + " reads it)" if a["review"] else "") + "\n" for a in files)
     when = (m["sent_at"] or "")[:16].replace("T", " ")
     seed = (SEED.replace("{app}", app).replace("{app_l}", m["source_id"]).replace("{author}", author).replace("{when}", when + " UTC")
             .replace("{conversation}", m["conversation_name"] or "a conversation").replace("{item}", str(m["item_id"]))

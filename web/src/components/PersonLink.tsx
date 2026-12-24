@@ -4,7 +4,7 @@
 // clickable card (an email's header, which opens and folds the message) opens the page and does not fold the card.
 // Never inside another link or button: a row that is itself a link (an Inbox or Messages list row, a Today row) keeps
 // opening what it opens.
-import type { ReactNode } from 'react'
+import { isValidElement, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { cn } from '@/lib/util'
 
@@ -14,8 +14,10 @@ export function PersonLink({ id, children, className, title, photo = false }: { 
   photo?: boolean }) {
   const pid = personId(id)
   if (!pid) return <>{children}</>
+  // a photo alone says nothing to a screen reader: it takes the name of the person in it (<Avatar p>)
+  const who = photo && !title && isValidElement<{ p?: { name?: string } }>(children) ? children.props.p?.name : undefined
   return (
-    <Link to="/people/$id" params={{ id: pid }} title={title} onClick={(e) => e.stopPropagation()}
+    <Link to="/people/$id" params={{ id: pid }} title={title} aria-label={who} onClick={(e) => e.stopPropagation()}
       className={cn(photo ? 'shrink-0 rounded-full transition-shadow hover:ring-2 hover:ring-ink/25 focus-visible:ring-2 focus-visible:ring-ink'
         : 'text-inherit no-underline decoration-ink/40 underline-offset-2 hover:underline', className)}>{children}</Link>
   )

@@ -47,7 +47,7 @@ Record the total listed per folder; it must equal the records you write.
 ## 4. Write and load
 Write bundles of at most 20 records to `inbox/queue/mailfull-<YYYY-MM-DD>-<folder>-<NN>.json`:
 `{"agent": "claude-code:mail-full", "prompt_version": "mail-full-2026-10", "mail_messages": [ ... ]}`
-Validate each with `python3 -m json.tool <file> > /dev/null`, then load them by name:
+Validate each with `python3 -m json.tool <file> > /dev/null` (one file per command), then load them by name:
 `~/.assist/venv/bin/python -m assist.cli ingest inbox/queue/mailfull-<YYYY-MM-DD>-*.json`
 Ingest stores, masks, applies the 30-day purge and deletes the bundle files. Never leave mail text anywhere else:
 delete any scratch copies you made.

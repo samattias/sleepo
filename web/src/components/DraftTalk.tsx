@@ -91,7 +91,7 @@ export function DraftTalk({ draft, pending, shown, mode, chatButton = true, clas
             <li key={r.id} className="flex max-w-[85%] flex-col items-end">
               <div className="whitespace-pre-wrap break-words rounded-[16px] rounded-br-md bg-accentbg px-3 py-1.5 text-[13px] leading-snug text-ink">
                 <span className="sr-only">You: </span>{said(r)}</div>
-              <div className={cn('mt-0.5 flex items-center gap-1 pr-1 text-[11.5px]', r.state === 'error' || r.state === 'unchanged' ? 'text-hot' : 'text-ink3')}>
+              <div className={cn('mt-0.5 flex items-center gap-1 pr-1 text-[12px]', r.state === 'error' || r.state === 'unchanged' ? 'text-hot' : 'text-ink3')}>
                 {r.state === 'running'
                   ? <><RefreshCw size={11} className="animate-spin motion-reduce:animate-none" aria-hidden />{WAIT[r.how] ?? 'Writing…'}</>
                   : out}

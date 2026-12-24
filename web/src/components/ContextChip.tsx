@@ -100,7 +100,7 @@ function Snapshot({ ctx, mark, asked, onOpen }: { ctx: PageCtx; mark: ReactNode;
       {mark}
       <div className="min-w-0 flex-1 leading-tight">
         <div className="line-clamp-2 text-[13.5px] font-medium text-ink">{p?.label || ctx.label}</div>
-        {kicker && <div className="mt-0.5 truncate text-[11.5px] text-ink3">{kicker}</div>}
+        {kicker && <div className="mt-0.5 truncate text-[12px] text-ink3">{kicker}</div>}
       </div>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pb-3">
@@ -114,7 +114,7 @@ function Snapshot({ ctx, mark, asked, onOpen }: { ctx: PageCtx; mark: ReactNode;
         {href && <button type="button" onClick={() => onOpen(href)} className={btnClass('ghost', 'sm', 'text-ink')}>{openLabel(ctx)}<ArrowUpRight size={14} aria-hidden /></button>}
         {p?.url && <a href={p.url} target="_blank" rel="noopener" className={btnClass('ghost', 'sm', 'text-ink2')}><ExternalLink size={13} aria-hidden />The file</a>}
       </div>)}
-    {reads && !gone && <div className="border-t border-line2 px-3.5 py-2 text-[11.5px] leading-snug text-ink3">
+    {reads && !gone && <div className="border-t border-line2 px-3.5 py-2 text-[12px] leading-snug text-ink3">
       {asked ? 'SleePO read' : 'SleePO reads, with your first question'}: {reads.replace(/^\d{4}-\d{2}-\d{2} · (\w)/, (_, c: string) => c.toUpperCase())}</div>}
   </>
 }
@@ -134,12 +134,12 @@ function Body({ p }: { p: ChipPreview }) {
         <Markdown>{p.md}</Markdown></div>}
       {p.lines.length > 0 && (
         <div>
-          {p.lines_label && <div className="mb-1 text-[11.5px] font-medium text-ink3">{p.lines_label}</div>}
+          {p.lines_label && <div className="mb-1 text-[12px] font-medium text-ink3">{p.lines_label}</div>}
           <ul className="flex flex-col gap-1.5">{p.lines.map((l, i) => <Line key={i} l={l} />)}</ul>
         </div>)}
       {p.draft_text && (
         <div className="rounded-lg border border-dashed border-line px-2.5 py-1.5">
-          <div className="text-[11px] font-medium text-ink3">Your draft reply</div>
+          <div className="text-[12px] font-medium text-ink3">Your draft reply</div>
           <p className="mt-0.5 line-clamp-4 whitespace-pre-line text-[12.5px] leading-snug text-ink">{p.draft_text}</p>
         </div>)}
     </div>
@@ -155,12 +155,12 @@ function Line({ l }: { l: ChipLine }) {
       {step && <span className={cn('mt-[3px] grid size-[13px] shrink-0 place-items-center rounded-full border', l.done ? 'border-ink bg-ink text-bg' : 'border-ink3')}>
         {l.done && <Check size={9} strokeWidth={3} aria-label="done" />}</span>}
       <div className="min-w-0 flex-1">
-        {meta && !step && <div className="flex items-baseline gap-1.5 text-[11.5px]">
+        {meta && !step && <div className="flex items-baseline gap-1.5 text-[12px]">
           {l.who && <span className="font-medium text-ink">{l.who}</span>}
           {(l.when || l.when_text) && <span className="truncate text-ink3">{l.when ? when(l.when) : l.when_text}</span>}
         </div>}
         <div className={cn('line-clamp-2 [overflow-wrap:anywhere]', l.done ? 'text-ink3 line-through' : step || !meta ? 'text-ink' : 'text-ink2')}>{l.text}</div>
-        {step && meta && <div className="text-[11.5px] text-ink3">{[l.who, l.when ? when(l.when) : ''].filter(Boolean).join(' · ')}</div>}
+        {step && meta && <div className="text-[12px] text-ink3">{[l.who, l.when ? when(l.when) : ''].filter(Boolean).join(' · ')}</div>}
       </div>
     </li>
   )

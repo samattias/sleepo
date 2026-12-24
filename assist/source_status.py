@@ -14,6 +14,8 @@ Computed at request time from sources.last_pull_at, never from a stored health t
 import re
 from datetime import datetime, timezone
 
+from . import org
+
 # How old each source may get before it counts as stale, by how often it is meant to update (hours). None = never stale.
 # Salesforce is pulled weekly by design (settings salesforce_every_days, see api.salesforce_due): its limit follows that setting.
 MAX_AGE_HOURS = {"granola": 6, "local": 6, "calendar": 30, "outlook.inbox": 30, "outlook.sent": 30, "teams": 30, "slack": 30,
@@ -24,6 +26,45 @@ LABEL = {"fresh": "Up to date", "stale": "Stale", "off": "Not connected", "cappe
 ISSUE_LABEL = {"signin": "Sign-in needed", "access": "No access", "app": "Not running", "unreachable": "Not answering"}   # connections.BAD kinds
 # how the latest pull really ran, from pulls.agent
 VIA = [(r"mail-local", "Apple Mail"), (r"mail-full|mail-envelopes", "Microsoft 365"), (r"calendar-local", "Calendar.app")]
+
+
+_M365 = "Your sign-in to the Microsoft 365 connector in Claude"
+_DISK = "Full Disk Access for SleePO (System Settings › Privacy & Security)"
+# What each source is, how it is read and what it needs, in plain words: the end of a source's own page. Written here, not in
+# the database (24 Dec 2026: the rows still said mail text is "never stored" and Slack "works in interactive sessions"). A
+# source not named here says what its own import wrote.
+ABOUT = {
+    "granola": ("Your meetings' notes and transcripts from Granola's API, every 30 minutes. Pictures of what was shown on screen come through "
+                "SleePO's own Granola sign-in.", "Your Granola key, kept in this Mac's Keychain"),
+    "outlook": ("Inbox and Sent, read from Apple Mail on this Mac every 30 minutes and while the Inbox is open. Read only: nothing is moved, marked "
+                "or sent. The text of the messages is kept on this Mac, for as long as the retention period says. If Apple Mail cannot be read, the "
+                "morning refresh uses Claude's Microsoft 365 connector.", _DISK),
+    "calendar": ("Read from Calendar.app on this Mac at every refresh: two weeks back and two months ahead, with your own answers to invitations. "
+                 "Without it, the morning refresh uses Claude's Microsoft 365 connector.", _DISK),
+    "teams": ("Chats and channels through Claude's Microsoft 365 connector, read only, each morning and when you press Check messages: every message "
+              "since the last pull, word for word, and the files shared in chats.", _M365),
+    "slack": ("Direct messages and the channels you follow through Claude's Slack connector, read only, each morning and when you press Check "
+              "messages: every message since the last pull, word for word.", "Your sign-in to the Slack connector in Claude"),
+    "sharepoint": ("What changed in your own files and in documents about your initiatives and products, through Claude's Microsoft 365 connector, "
+                   "read only, each morning. The recent ones are read in full; the files stay where they are.", _M365),
+    "local": ("Office files, PDFs and text files in Downloads, Desktop and Documents, at every refresh: name, folder and date, and the text of the "
+              "recent ones. Code, private folders and files that are only in the cloud are left out.", "Nothing: the files are on this Mac"),
+}
+
+
+def about(system):
+    """{"how", "auth"} of a source, or {} for one whose own import describes it."""
+    x = ABOUT.get(system)
+    if system == "salesforce":
+        c = str((org.section("crm") or {}).get("connector") or "CRM").replace("_", " ")
+        return {"how": f"Companies and deals through Claude's {c} connector, read only, once a week. Never contacts, phone numbers or notes.",
+                "auth": f"Your sign-in to the {c} connector in Claude"}
+    kb = org.section("kb") or {}
+    if any(r.get("source") == system for r in kb.get("repos") or []):   # the company's knowledge base and product docs (kb_sync)
+        c = kb.get("connector") or "knowledge base"
+        return {"how": f"Every note, through Claude's {c} connector, read only, once a week. A note taken out there goes here too.",
+                "auth": f"Your sign-in to the {c} connector in Claude"}
+    return {"how": x[0], "auth": x[1]} if x else {}
 
 
 def _age_hours(iso, now):
@@ -58,9 +99,15 @@ def streams(con, now=None):
         stopped = {}
     out = []
     for r in con.execute("SELECT id, system, name, health, last_pull_at, note FROM sources ORDER BY sort, id"):
+        latest = con.execute("SELECT agent, complete FROM pulls WHERE source_id=? AND agent NOT IN ('claude-code (prototype)', 'importer') "
+                             "ORDER BY finished_at DESC, id DESC LIMIT 1", (r["id"],)).fetchone()   # the importer's re-reads say nothing here
         age = _age_hours(r["last_pull_at"], now)
         limit = limits.get(r["id"], DEFAULT_MAX_AGE)
         health, note = (r["health"] or "").lower(), r["note"] or ""
+        # what an earlier, partial attempt wrote down is over once a pull has read the source to its end (23 Dec 2026: Teams
+        # said "18-21 Dec not read" with those days in: the retry's note outlived the pull that worked)
+        if health in ("capped", "partial") and latest and latest["complete"]:
+            health, note = "ok", ""
         issue = stopped.get(r["id"])
         if issue:   # 17 Nov 2026: Teams said Up to date for 11 days while every pull failed (a failed pull moves last_pull_at)
             state, note = "off", issue["headline"]
@@ -76,10 +123,7 @@ def streams(con, now=None):
             state = "capped"
         else:
             state = "fresh"
-        # the importer's own rows (it reloads the calendar file on every sync) say nothing about where the data came from
-        agent = con.execute("SELECT agent FROM pulls WHERE source_id=? AND agent NOT IN ('claude-code (prototype)', 'importer') "
-                            "ORDER BY finished_at DESC, id DESC LIMIT 1", (r["id"],)).fetchone()
-        via = next((v for pat, v in VIA if agent and re.search(pat, agent["agent"] or "")), None)
+        via = next((v for pat, v in VIA if latest and re.search(pat, latest["agent"] or "")), None)
         out.append({"id": r["id"], "system": r["system"], "name": r["name"], "last": r["last_pull_at"],
                     "age_hours": round(age, 1) if age is not None else None, "max_age_hours": limit,
                     "state": state, "label": ISSUE_LABEL.get(issue["kind"], LABEL[state]) if issue else LABEL[state], "note": note, "via": via,

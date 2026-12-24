@@ -4,8 +4,9 @@ different windows and checks).
 Two emails are in the same thread when they share a conversation id, or when their subjects are the same once reply and
 forward prefixes are stripped (key()). Apple Mail and Microsoft 365 give the same thread different ids, so the subject rule
 is what joins them. With people=True the subject rule also needs someone in common besides Sam, so two unrelated
-"Re: Update" emails are not joined (task links, Needs response); without it a forward to new people stays in the thread
-(briefings, the action pack's thread history).
+"Re: Update" emails are not joined (task links, Needs response); without it a forward to new people stays in the thread too
+(briefings, a draft's background, the action pack's thread history), and only a forward: two emails that merely share the
+words "After our call" had been read as one thread (24 Dec 2026).
 """
 import json
 import re
@@ -13,6 +14,9 @@ import re
 from . import db
 
 PREFIX = re.compile(r"^\s*(re|fw|fwd|aw|wg|tr|antw|sv|vs|rif)\s*(\[\d+\])?\s*:\s*", re.I)
+
+
+FORWARD = re.compile(r"^\s*(fw|fwd|wg|tr)\s*(\[\d+\])?\s*:", re.I)
 
 
 def key(subject):
@@ -42,7 +46,7 @@ def same(a, b, with_people=True):
     k = key(a["subject"])
     if not k or key(b["subject"]) != k:
         return False
-    return not with_people or bool(people(a) & people(b))
+    return bool(people(a) & people(b)) or (not with_people and any(FORWARD.match(x["subject"] or "") for x in (a, b)))
 
 
 def rows(con, item_id, days=120, with_people=True):

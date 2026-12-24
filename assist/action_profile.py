@@ -16,11 +16,11 @@ from datetime import datetime, timedelta, timezone
 from . import db
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
 
-from .profile import sql_author as _me_author, sql_mentions as _me_named, zone as _zone   # the user (this module has its own profile())
+from .profile import sql_author as _me_author, sql_mentions as _me_named, HERE as _HERE   # the user (this module has its own profile())
 
 try:
     from zoneinfo import ZoneInfo
-    TZ = _zone()
+    TZ = _HERE
 except Exception:  # pragma: no cover
     TZ = timezone.utc
 

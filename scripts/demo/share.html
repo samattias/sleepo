@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>The card a link to the site shows (shots.py)</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&family=Unbounded:wght@700&display=swap" rel="stylesheet">
+<style>
+* { box-sizing: border-box; }
+body { position: relative; width: 1200px; height: 630px; margin: 0; overflow: hidden; color: #f4f4f4; font: 500 25px/1.4 Inter, sans-serif; -webkit-font-smoothing: antialiased;
+  background: radial-gradient(700px 420px at 100% 100%, rgba(200,255,0,.30), transparent 70%), radial-gradient(900px 500px at 20% -10%, #141a2a, transparent 70%), #06070a; }
+i { position: absolute; width: 2px; height: 2px; border-radius: 50%; background: #fff; }
+.words { position: absolute; left: 64px; top: 72px; width: 560px; }
+.words img { display: block; width: 84px; height: 84px; box-shadow: 0 0 60px rgba(200,255,0,.35); }
+h1 { margin: 38px 0 26px; font: 700 52px/1.16 Unbounded, sans-serif; letter-spacing: -.02em; }
+h1 b { color: #c8ff00; }
+p { margin: 0; color: #c3c7d0; }
+p + p { margin-top: 30px; color: #c8ff00; font-weight: 600; }
+.shot { position: absolute; left: 668px; top: 92px; width: 960px; height: 600px; overflow: hidden; border: 1px solid #3a3d47; border-radius: 16px; box-shadow: 0 40px 120px rgba(0,0,0,.7); }
+iframe { width: 1440px; height: 900px; border: 0; transform: scale(.6667); transform-origin: 0 0; background: #fafafa; }
+</style>
+<div class="words"><img src="./demo/favicon.svg" alt=""><h1>A chief of staff that works while you <b>sleep.</b></h1><p>Your replies drafted, your meetings prepared, on your Mac.</p><p>sleepo.ai</p></div>
+<div class="shot"><iframe src="./demo/app.html#/"></iframe></div>
+<script>
+let seed = 7   // the same sky every time
+const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+for (let n = 0; n < 90; n++) document.body.append(Object.assign(document.createElement('i'), { style: `left:${next() * 1200}px;top:${next() * 630}px;opacity:${0.15 + next() * 0.6}` }))
+document.body.append(document.querySelector('.words'), document.querySelector('.shot'))
+;(async () => {   // the picture is kept only once the app in it is drawn (shots.py)
+  const drawn = () => { try { return document.querySelector('iframe').contentDocument.querySelector('main').innerText.length > 400 } catch { return false } }
+  for (let i = 0; i < 100 && !drawn(); i++) await new Promise((r) => setTimeout(r, 100))
+  await document.fonts.ready
+  if (drawn()) setTimeout(() => { document.documentElement.dataset.ready = 'yes' }, 700)
+})()
+</script>

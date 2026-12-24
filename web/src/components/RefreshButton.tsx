@@ -1,17 +1,18 @@
 // The header's Refresh (top right) and its menu (Sam, 27 Oct 2026). The menu says how fresh SleePO is (live updates, when
 // data was last pulled, when the agents last ran, the last refresh), which used to sit at the bottom of the sidebar, then
 // offers Quick sync and Full refresh. While a refresh runs it shows the progress and its phases instead. The button is the
-// one filled lime pill in the header, with a hot dot when live updates are off or the last refresh failed.
+// one filled lime pill in the header, with a hot dot when live updates are off, the last sync failed
+// or the last full refresh left mail, chat or the calendar unread. What failed is named in the menu (Sam, 23 Dec 2026).
 import { useEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, Check, ChevronRight, Circle, Loader2, RefreshCw, X, Zap, type LucideIcon } from 'lucide-react'
-import { api } from '@/lib/api'
+import { api, type RefreshFailure } from '@/lib/api'
 import { cn } from '@/lib/util'
 import { TZ, LOCALE } from '@/lib/time'
 import { ConnectionIssues, alertLabel, useConnections } from './ConnectionAlert'
 
-const mins = (secs: number) => (secs < 60 ? `${secs}s` : `${Math.round(secs / 60)} min`)
+const mins = (secs: number) => (secs < 60 ? `${secs}s` : secs < 5400 ? `${Math.round(secs / 60)} min` : `${(secs / 3600).toFixed(1)} h`)
 const MODE: Record<string, string> = { sync: 'Quick sync', full: 'Full refresh' }
 
 // "today 18:04", "yesterday 09:12", "Mon 5 Oct 09:12" in Europe/London.
@@ -30,6 +31,12 @@ const took = (a: string | null, b: string | null) => {
   return Number.isFinite(s) && s >= 0 ? mins(Math.round(s)) : ''
 }
 
+// what went wrong in a run, in the server's words: the step and the reason (assist/api.py fail)
+function Failures({ rows }: { rows?: RefreshFailure[] | null }) {
+  if (!rows?.length) return null
+  return <ul className="mt-1 space-y-0.5 pl-[104px]">{rows.map((f) => <li key={f.phase + f.why} className="break-words text-[12px] leading-snug text-ink2"><b className="font-semibold text-ink">{f.phase}</b>: {f.why}</li>)}</ul>
+}
+
 function Row({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) {
   return <div className="flex items-baseline gap-3" title={title}><span className="w-[92px] shrink-0 text-ink2">{label}</span><span className="min-w-0 flex-1 text-ink">{children}</span></div>
 }
@@ -39,7 +46,7 @@ function Option({ icon: I, title, sub, time, onClick }: { icon: LucideIcon; titl
     <button onClick={onClick} className="group flex w-full items-start gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-panel2 focus-visible:bg-panel2 focus-visible:outline-none">
       <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-panel2 text-ink transition-colors group-hover:bg-accent group-hover:text-onaccent"><I size={15} aria-hidden /></span>
       <span className="min-w-0 flex-1"><span className="flex items-baseline gap-2"><span className="text-[13.5px] font-semibold text-ink">{title}</span>
-        <span className="ml-auto shrink-0 text-[11.5px] tabular-nums text-ink2">{time}</span></span>
+        <span className="ml-auto shrink-0 text-[12px] tabular-nums text-ink2">{time}</span></span>
         <span className="block text-[12px] leading-snug text-ink2">{sub}</span></span>
     </button>
   )
@@ -56,7 +63,9 @@ export function RefreshButton({ live }: { live: 'live' | 'reconnecting' }) {
   const running = !!d?.running
   const pct = Math.round((d?.progress ?? 0) * 100)
   const cur = d?.phases?.find((p) => p.status === 'running')
-  const failed = !running && d?.ok === false
+  const full = d?.last_full
+  // a quick sync that failed, or a full one that left mail, chat or the calendar unread: anything else is named in the menu only
+  const failed = !running && ((d?.ok === false && d.mode === 'sync') || !!full?.missing?.length)
   const conn = useConnections()
   const urgent = (conn.data?.issues ?? []).filter((i) => i.urgent)   // a connector to sign in to again (assist/connections.py)
   const warn = live !== 'live' || failed || urgent.length > 0
@@ -101,7 +110,7 @@ export function RefreshButton({ live }: { live: 'live' | 'reconnecting' }) {
                   : p.status === 'running' ? <Loader2 size={13} aria-label="running" className="shrink-0 animate-spin" />
                   : p.status === 'failed' ? <X size={13} aria-label="failed" className="shrink-0 text-hot" />
                   : <Circle size={9} aria-label={p.status} className="mx-[2px] shrink-0" />}
-                <span className="flex-1">{p.name}{p.status === 'skipped' && ' · skipped'}</span>
+                <span className="flex-1">{p.name}{p.status === 'skipped' && ' · skipped'}{p.note && <span className="block text-[12px] leading-snug text-ink2">{p.note}</span>}</span>
                 <span className="font-normal tabular-nums text-ink2">{p.secs != null ? mins(p.secs) : p.status === 'running' && p.started ? 'now' : ''}</span></li>)}
             </ol>}
             {d.tools ? <div className="mt-2 text-[12px] text-ink2">{d.tools} connector and tool calls so far</div> : null}
@@ -113,8 +122,10 @@ export function RefreshButton({ live }: { live: 'live' | 'reconnecting' }) {
               </div>
               {meta.data?.last_data && <Row label="Data pulled" title="Last time any source (Granola, mail, calendar, Salesforce, files…) was pulled into the database">{when(meta.data.last_data)}</Row>}
               {meta.data?.last_agents && <Row label="Agents ran" title="Last time the Claude agents ran (full refresh, brief, prep, mail, Salesforce)">{when(meta.data.last_agents)}</Row>}
-              {d?.finished && <Row label="Last refresh">{MODE[d.mode ?? ''] ?? 'Refresh'} · {d.finished.slice(11, 16)}{took(d.started, d.finished) && ` · ${took(d.started, d.finished)}`}
-                {' · '}<span className={d.ok ? '' : 'font-semibold text-hot'}>{d.ok ? 'ok' : 'failed'}</span></Row>}
+              {d?.finished && d.mode !== 'full' && <><Row label="Last sync">{d.finished.slice(11, 16)}{took(d.started, d.finished) && ` · ${took(d.started, d.finished)}`}
+                {' · '}<span className={d.ok ? '' : 'font-semibold text-hot'}>{d.ok ? 'ok' : 'failed'}</span></Row><Failures rows={d.failures} /></>}
+              {full && <><Row label="Full refresh">{when(new Date(full.finished).toISOString())} · {mins(full.total)}{full.asleep ? `, ${mins(full.asleep)} of it asleep` : ''}
+                {' · '}<span className={full.ok ? '' : 'font-semibold text-hot'}>{full.ok ? 'ok' : full.failures?.length ? `${full.failures.length} ${full.failures.length === 1 ? 'step' : 'steps'} failed` : 'failed'}</span></Row><Failures rows={full.failures} /></>}
             </div>
             <div className="p-1.5">
               <Option icon={Zap} title="Quick sync" time="about 1 min" onClick={() => start('sync')}
@@ -128,7 +139,7 @@ export function RefreshButton({ live }: { live: 'live' | 'reconnecting' }) {
             <ul className="space-y-0.5">{Object.entries(d.pulls).map(([k, p]) => (
               <li key={k} className="flex items-start gap-2" title={p.note}>
                 <span aria-hidden className={cn('mt-[5px] inline-block size-2 shrink-0 rounded-full', p.ok ? 'bg-accent ring-1 ring-ink/30' : 'bg-hot')} />
-                <span className="flex-1">{p.name}{!p.ok && <span className="block text-[11.5px] text-hot">not pulled: {p.note}</span>}</span>
+                <span className="flex-1">{p.name}{!p.ok && <span className="block text-[12px] text-hot">not pulled: {p.note}</span>}</span>
                 <span className="shrink-0 tabular-nums text-ink2">{p.ok ? `${p.pulled ?? 0} new` : ''}{p.newest ? ` · latest ${new Date(p.newest).toLocaleString(LOCALE, { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</span>
               </li>))}</ul>
           </div>}
@@ -137,7 +148,7 @@ export function RefreshButton({ live }: { live: 'live' | 'reconnecting' }) {
             <Link to="/agents" onClick={() => setOpen(false)} className="inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-ink no-underline hover:bg-panel2">Agents<ChevronRight size={13} aria-hidden /></Link>
             {d?.log && <button onClick={() => setLog(!log)} aria-expanded={log} className="ml-auto rounded-full px-2 py-1 text-ink2 hover:bg-panel2 hover:text-ink">{log ? 'Hide log' : running ? 'Show log' : 'Last run’s log'}</button>}
           </div>
-          {log && d?.log && <pre className="max-h-56 overflow-auto whitespace-pre-wrap border-t border-line bg-bg px-3 py-2 text-[11px] leading-snug text-ink2">{d.log.slice(-3000)}</pre>}
+          {log && d?.log && <pre className="max-h-56 overflow-auto whitespace-pre-wrap border-t border-line bg-bg px-3 py-2 text-[12px] leading-snug text-ink2">{d.log.slice(-3000)}</pre>}
         </div>
       )}
     </div>

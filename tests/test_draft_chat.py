@@ -2,6 +2,7 @@
 assistant, although without showing it", so he sees what he asked and can pick the conversation up in Ask SleePO). On a
 throwaway database and workspace folder; no model call, nothing in the live jobs/ folder (the job stores are faked).
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile

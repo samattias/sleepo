@@ -1,5 +1,6 @@
 """Deterministic checks behind the accuracy work: prep grounding (assist/prepgen.py) and extraction scoring (assist/evals.py).
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import unittest
 

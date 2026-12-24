@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, type PipelineRow } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
-import { Card, Empty, Loading, Muted, PageTabs, Section, selectClass, Tag, Tile } from '@/components/ui'
+import { Card, Empty, Muted, PageTabs, Section, selectClass, SortTh, Tag, Tile, Wait } from '@/components/ui'
 import { viewEntity } from '@/components/EntityPanel'
 import { FilterBar, FilterRow, Opt, Segmented } from '@/components/FilterBar'
 import { ClosedDeals, fmtDate, local, NEW_BAR, RENEWAL_BAR, SplitLegend, usd } from './pipeline-closed'
@@ -73,7 +73,7 @@ function OpenPipeline() {
     return [...l].sort((a, b) => (order.desc ? -cmp(a, b) : cmp(a, b)) || b.acv_usd - a.acv_usd)
   }, [rows, f0, search, order, thisQ, nq])
 
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const total = list.reduce((a, r) => a + r.acv_usd, 0)
   const weighted = list.reduce((a, r) => a + r.weighted_usd, 0)
   const commit = list.filter((r) => /commit|best case/i.test(r.forecast_category)).reduce((a, r) => a + r.acv_usd, 0)
@@ -163,7 +163,7 @@ function OpenPipeline() {
               const gg = regionBase.filter((r) => r.region === g); return (
                 <button key={g || '—'} onClick={() => setF({ ...f, region: f.region === g ? '' : g })} className={cn('flex w-full items-center gap-3 py-1.5 text-left text-[13px]', f.region === g && 'font-semibold')}>
                   <span className="flex-1">{g || '—'}</span><span className="whitespace-nowrap tabular-nums text-ink2">{gg.length} deals</span>
-                  <span className="text-right tabular-nums" title="total value · weighted by probability">{usd(gg.reduce((a, r) => a + r.acv_usd, 0))}<span className="block text-[11.5px] text-ink3">{usd(gg.reduce((a, r) => a + r.weighted_usd, 0))} weighted</span></span></button>) })}
+                  <span className="text-right tabular-nums" title="total value · weighted by probability">{usd(gg.reduce((a, r) => a + r.acv_usd, 0))}<span className="block text-[12px] text-ink3">{usd(gg.reduce((a, r) => a + r.weighted_usd, 0))} weighted</span></span></button>) })}
           </Card>
         </div>
       </div>}
@@ -175,8 +175,7 @@ function OpenPipeline() {
             <thead><tr className="text-left text-[12px] text-ink2 [&>th]:border-b [&>th]:border-line [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
               {([['close', 'Close', ''], ['account', 'Account', ''], ['type', 'Type', 'max-md:hidden'], ['stage', 'Stage', ''], ['prob', 'Prob.', 'text-right'], ['acv', 'Value', 'text-right'],
                  ['weighted', 'Weighted', 'text-right max-md:hidden'], ['forecast', 'Forecast', 'max-lg:hidden'], ['region', 'Region', 'max-md:hidden'], ['use', 'Use case', 'max-lg:hidden']] as [Col, string, string][]).map(([k, l, c]) => (
-                <th key={k} className={cn('cursor-pointer select-none whitespace-nowrap hover:text-ink', c, order.col === k && 'text-ink')} onClick={() => sortBy(k)} aria-sort={order.col === k ? (order.desc ? 'descending' : 'ascending') : 'none'}>
-                  {l}{order.col === k ? (order.desc ? ' ↓' : ' ↑') : ''}</th>))}</tr></thead>
+                <SortTh key={k} dir={order.col === k ? (order.desc ? 'desc' : 'asc') : null} onSort={() => sortBy(k)} className={cn(c, order.col === k && 'text-ink')}>{l}</SortTh>))}</tr></thead>
             <tbody className="[&>tr>td]:border-b [&>tr>td]:border-line2 [&>tr>td]:px-2 [&>tr>td]:py-2 [&>tr>td]:align-top">
               {list.slice(0, 400).map((r) => (
                 <tr key={r.id} className="hover:bg-panel2">

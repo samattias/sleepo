@@ -10,7 +10,8 @@ import type { DraftShown } from './api'
 //  reply  - the Inbox reply changed by Sam (typing, a blank filled, Undo) or by Use in reply: the chat's linked card follows
 //  card   - Sam edited the chat's linked card: the Inbox reply follows
 //  answer - the chat wrote a new version (its answer ended): the Inbox reply takes it as a revision, with Changes and Undo
-export type DraftSync = { mail: number; body: string; from: 'reply' | 'card' | 'answer' }
+// mode: Sam switched between Reply and Reply all there: the other place follows
+export type DraftSync = { mail: number; body: string; from: 'reply' | 'card' | 'answer'; mode?: string }
 const SYNC = 'sleepo:draft-sync'
 export const syncDraft = (d: DraftSync) => window.dispatchEvent(new CustomEvent(SYNC, { detail: d }))
 export function onDraftSync(f: (d: DraftSync) => void) {
@@ -29,8 +30,8 @@ export function onDraftChatChanged(f: (ref: string) => void) {
   return () => window.removeEventListener(CHANGED, h)
 }
 
-// The draft on screen, for the floating button and ⌘J (components/Chat.tsx): the Inbox composer names it while it shows one.
-export type OnScreen = { ref: string; mail: number; shown: () => DraftShown; mode?: string }
+// The draft on screen, for the floating button and ⌘J (components/Chat.tsx): the Inbox composer and Drafts name it while they show one.
+export type OnScreen = { ref: string; shown: () => DraftShown; mode?: string }
 let screen: OnScreen | null = null
 export const draftOnScreen = {
   set: (s: OnScreen) => { screen = s },
@@ -38,6 +39,7 @@ export const draftOnScreen = {
   get: () => screen,
 }
 
-// What the chat offers under a draft, as the bar under the Inbox draft does (components/ReviseBar.tsx QUICK_EDITS): each is
+// What the chat offers under a draft, as the pill under the Inbox draft does: each is
 // asked at once in the draft's conversation.
-export const DRAFT_ASKS = ['Shorter', 'Warmer', 'More direct', 'Add a clear next step', 'What does it miss from the thread?']
+const ASKS = ['Shorter', 'Warmer', 'More direct', 'Add a clear next step', 'How will it land with everyone on it?']
+export const draftAsks = (ref: string) => [...ASKS, ref.startsWith('reply:') ? 'What does it miss from the thread?' : 'What does it miss?']

@@ -2,6 +2,7 @@
 shown once after a merge; a company's own people by their address, never by sharing a thread; no bare addresses;
 Salesforce account facts (Type, website, mail domain) stored without ever claiming a shared suffix; logos sniffed by their bytes.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -25,14 +26,14 @@ class Companies(unittest.TestCase):
         entities.ensure_schema(c)
         c.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('outlook.inbox','outlook','i'), ('salesforce','salesforce','s')")
         c.executemany("INSERT INTO orgs(id, name, kind) VALUES (?,?,?)", [
-            (1, "Acme", "internal"), (2, "Contoso", "partner"), (3, "CONTOSO", "account"),
+            (1, "Acme", "internal"), (2, "Blue Harbour Data", "partner"), (3, "BLUE HARBOUR DATA CORPORATION", "account"),
             (4, "Company 845", "account"), (5, "Acme Prospect", "account"), (6, "Fabrikam", "external"), (7, "Quiet Ltd", "external")])
-        c.executemany("INSERT INTO org_domains(domain, org_id) VALUES (?,?)", [("company086.org", 4), ("contoso.example", 2)])
+        c.executemany("INSERT INTO org_domains(domain, org_id) VALUES (?,?)", [("company086.org", 4), ("blueharbour.example", 2)])
         c.executemany("INSERT INTO people(id, name, is_me, org_id, affiliation) VALUES (?,?,?,?,?)", [
             (1, "Sam Doe", 1, 1, "employee"), (2, "Glen Yardley", 0, 1, "employee"), (3, "Reese Prescott", 0, None, "partner"),
             (4, "Pat Banker", 0, None, "external")])
         c.executemany("INSERT INTO people_aliases VALUES (?,?)", [
-            ("glen.yardley@acme.example", 2), ("reese@contoso.example", 3), ("pat@company086.org", 4)])
+            ("glen.yardley@acme.example", 2), ("reese@blueharbour.example", 3), ("pat@company086.org", 4)])
         self.n = 0
         self.deal(3, "Upsell", "Closed Lost", False)
         self.deal(4, "Renewal", "01 - Validate", True, acv=35000)
@@ -65,7 +66,7 @@ class Companies(unittest.TestCase):
         self.mail([6])
         r = self.rel()
         self.assertEqual(r["Acme"], "ours")
-        self.assertEqual(r["Contoso"], "partner")
+        self.assertEqual(r["Blue Harbour Data"], "partner")
         self.assertEqual(r["Company 845"], "customer")       # a renewal makes a customer
         self.assertEqual(r["Acme Prospect"], "prospect")        # only new-logo deals
         self.assertEqual(r["Fabrikam"], "other")
@@ -87,10 +88,10 @@ class Companies(unittest.TestCase):
     def test_merge_shows_one_company_with_both_records(self):
         self.mail([2]); self.mail([3])
         companies.merge(self.con, 3, 2)
-        rows = [c for c in companies.listing(self.con) if "CTS" in c["name"]]
+        rows = [c for c in companies.listing(self.con) if "harbour" in c["name"].lower()]
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["name"], "Contoso")
-        self.assertEqual(rows[0]["merged"], ["CONTOSO"])
+        self.assertEqual(rows[0]["name"], "Blue Harbour Data")
+        self.assertEqual(rows[0]["merged"], ["BLUE HARBOUR DATA CORPORATION"])
         self.assertEqual(rows[0]["links"], 2)
         p = companies.page(self.con, 3)                         # the merged record opens the company it belongs to
         self.assertEqual(p["id"], 2)
@@ -98,7 +99,7 @@ class Companies(unittest.TestCase):
         with self.assertRaises(ValueError):
             companies.merge(self.con, 2, 3)                     # already the same company
         companies.merge(self.con, 3, None)
-        self.assertEqual(len([c for c in companies.listing(self.con) if "CTS" in c["name"]]), 2)
+        self.assertEqual(len([c for c in companies.listing(self.con) if "harbour" in c["name"].lower()]), 2)
 
     def test_people_by_address_not_by_shared_thread(self):
         self.mail([2, 4])                                       # a joint thread names both companies
@@ -159,8 +160,8 @@ class Companies(unittest.TestCase):
         self.assertEqual(entities.registrable("company480.co.uk"), "company480.co.uk")
         self.assertTrue(entities.public_suffix("com.pl"))
         self.assertFalse(entities.public_suffix("company759.com"))
-        self.assertEqual(logos.host_of("https://Company388.jp/en/"), "company388.jp")
-        self.assertEqual(logos.host_of("contoso.example"), "contoso.example")
+        self.assertEqual(logos.host_of("https://www.Blue-Harbour.jp/en/"), "www.blue-harbour.jp")
+        self.assertEqual(logos.host_of("blueharbour.example"), "blueharbour.example")
         self.assertIsNone(logos.host_of("not a website"))
 
     def test_logo_bytes_are_sniffed(self):

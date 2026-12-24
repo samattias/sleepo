@@ -1,4 +1,4 @@
-// Dates and times in the user's zone (their profile; Sam's is Europe/London), one set of helpers for the whole app (22 Oct 2026, from the codebase
+// Dates and times in the user's zone (their profile; this Mac's unless they pick one), one set of helpers for the whole app (22 Oct 2026, from the codebase
 // review: about 30 local copies with five different "ago" formats). parse() fixes the one real pitfall: a server timestamp
 // with no zone ("2026-10-22T14:05:00") is UTC, but `new Date()` would read it as local time.
 // The zone and locale come from the profile at boot (configure(), main.tsx): until then the browser's own. Exported as live
@@ -33,9 +33,31 @@ export function configure(timezone?: string | null, locale?: string | null) {
   F = build()
 }
 
-/** A Date from a wall-clock time in the user's zone ("2026-11-04T08:30", how the calendar and meetings come from the server). The
+/** This Mac's zone now. The browser follows a change (travel) without a reload. */
+export const macZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+const zoneSubs = new Set<() => void>()
+export const onZone = (f: () => void) => { zoneSubs.add(f); return () => { zoneSubs.delete(f) } }
+export const zoneNow = () => TZ
+/** Follow this Mac's zone (main.tsx starts it only when the user has not picked one: the server says which, `timezone_follows`).
+ *  Now, every half minute and when the tab is shown again. `changed` refetches what the server wrote in the old zone. */
+export function followMac(changed: () => void) {
+  configure(macZone())
+  const check = () => {
+    const now = macZone()
+    if (now === TZ) return
+    configure(now)
+    zoneSubs.forEach((f) => f())
+    changed()
+    setTimeout(changed, 65000)   // the server rereads its own zone within a minute
+  }
+  setInterval(check, 30000)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check() })
+}
+
+/** A Date from a meeting's time. The server sends the moment with its offset ("2026-12-22T16:00+01:00"), read as it is; one
+ *  without is a wall-clock time in the user's zone ("2026-11-04T08:30"). The
  *  browser runs on this Mac's zone, which is not London when Sam travels (Lisbon, 4 Nov 2026: `new Date()` put every meeting
- *  9 hours early against the current-time line). A time with a zone is read as it is. */
+ *  9 hours early against the current-time line). */
 export function wall(s: string): Date {
   if (/[zZ]|[+-]\d\d:?\d\d$/.test(s)) return new Date(s)
   const [y, mo, d, h = 0, mi = 0, sec = 0] = s.split(/\D/).map(Number)

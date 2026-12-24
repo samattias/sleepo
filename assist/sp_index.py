@@ -223,6 +223,9 @@ def build(calls, con, labels=None):
         st = stats.setdefault(key, {"label": labels.get(key, key), "pages": 0, "total": 0, "done": False})
         st["pages"] += 1
         objs = c["objs"]
+        if not objs and not " ".join(c.get("raw") or []).strip():   # nothing found: the connector answers with nothing at all
+            st["done"] = True
+            continue
         if not objs:
             errors.append(f"{st['label']}: {' '.join(c.get('raw') or [])[:160] or 'no answer'}")
             continue
@@ -293,13 +296,16 @@ def _run(claude, model, group, after, env, cwd, on_result):
 def note(built, after):
     s = built["searches"]
     done = sum(1 for x in s.values() if x["done"])
-    capped = [x["label"] for x in s.values() if not x["done"]]
+    left = [x for x in s.values() if not x["done"]]
+    capped = [x["label"] for x in left if x["pages"] >= PAGES]
+    short = [x["label"] for x in left if x["pages"] < PAGES]
     sk = built["skipped"]
     return (f"{len(s)} searches by topic (bets, products, own files) since {after[:10]}: {sum(x['total'] for x in s.values())} matches, "
             f"{sum(x['pages'] for x in s.values())} pages read, {built['seen']} files; {len(built['items'])} new or changed, "
             f"{built['unchanged']} already held"
             + (f", left out {', '.join(f'{n} {w}' for w, n in sorted(sk.items()))}" if sk else "")
             + ("" if not capped else f"; {done} of {len(s)} read to the end, capped at {PAGES * LIMIT}: {', '.join(capped)}")
+            + ("" if not short else f"; stopped before the end: {', '.join(short)}")
             + (f"; errors: {'; '.join(built['errors'][:3])}" if built["errors"] else ""))
 
 
@@ -320,12 +326,8 @@ def prune(con):
     them. Writes nothing when there is nothing to remove. Returns how many."""
     gone = [r["id"] for r in con.execute("SELECT id, thread, subject FROM items WHERE source_id='sharepoint' AND kind='doc'")
             if _skip(f"{r['thread'] or ''}/{r['subject'] or ''}", r["subject"] or "") in ("code", "own")]
-    for iid in gone:
-        con.execute("DELETE FROM mentions WHERE ref_type='item' AND ref_id=?", (iid,))
-        con.execute("UPDATE fact_sources SET item_id=NULL WHERE item_id=?", (iid,))
-        con.execute("DELETE FROM doc_cards WHERE doc_id=?", (f"sp-{iid}",))
-        con.execute("DELETE FROM doc_folders WHERE doc_id=?", (f"sp-{iid}",))
-        con.execute("DELETE FROM items WHERE id=?", (iid,))
+    from . import lineage
+    lineage.forget_items(con, gone)   # with its cards, folders, links and graph touches (assist/lineage.py)
     if gone:
         con.commit()
     return len(gone)

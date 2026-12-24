@@ -2,7 +2,9 @@
 Graph in the thread with the text above the quote, a second save updates the same draft over the same quote, a forward
 needs a recipient, and nothing is ever sent. Graph is mocked.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import sqlite3
+import re
 import unittest
 from unittest import mock
 
@@ -78,9 +80,22 @@ class Save(unittest.TestCase):
         with self.assertRaises(ValueError):
             od.save(con, 7, "x", "forward", [])
 
+    def test_a_second_save_follows_who_it_goes_to(self):
+        """24 Dec 2026: changing a forward's recipient left the saved draft addressed to the first one."""
+        con = _db()
+        od.save(con, 7, "FYI", "forward", add=["gray@x.com"])
+        od.save(con, 7, "FYI", "forward", add=["rowan@x.com"])
+        last = [c for c in self.g.calls if c[0] == "PATCH"][-1][2]
+        self.assertEqual([x["emailAddress"]["address"] for x in last["toRecipients"]], ["rowan@x.com"])
+        od.save(con, 7, "Hi", "replyall")
+        od.save(con, 7, "Hi", "replyall", add=["rowan@x.com"])
+        self.assertEqual([x["emailAddress"]["address"] for x in [c for c in self.g.calls if c[0] == "PATCH"][-1][2]["ccRecipients"]], ["rowan@x.com"])
+
     def test_message_ids(self):
         self.assertEqual(od.message_ids("am:abc@x"), ["<abc@x>", "abc@x"])
-        self.assertEqual(od.to_html("a\nb\n\nc"), "<p>a<br>b</p><p>c</p>")
+        from assist import outlook_format
+        with mock.patch.object(outlook_format, "font", return_value=("Aptos", "12pt")):
+            self.assertEqual(re.sub(r' style="[^"]*"', "", od.to_html("a\nb\n\nc")), "<div>a</div><div>b</div><div><br></div><div>c</div>")
 
 
 if __name__ == "__main__":

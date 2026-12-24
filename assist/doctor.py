@@ -43,6 +43,10 @@ def checks():
     missing = [p for p in PAGES if not (db.ASSIST / p).exists()]
     add("warn" if missing else "ok", "Context pages" + (f": missing {', '.join(missing)}" if missing else " in memory/context"),
         "Copy them from templates/data/memory/context in the app and fill them in." if missing else "")
+    lost = sorted({f"{soul.files()[name]}: \"{w}\"" for name, page in soul.uses().items() if page["exists"] for x in page["used_by"] for w in x["missing"]})
+    if lost:
+        add("warn", "Headings SleePO looks for and cannot find: " + "; ".join(lost), "Put the heading back (you may have renamed it); until then "
+            "the whole page is read instead of that section.")
     skills = db.ASSIST / ".claude" / "skills"
     n = len(list(skills.glob("*/SKILL.md"))) if skills.exists() else 0
     add("ok" if n else "fail", f"Skills: {n} in {skills}", "" if n else "Copy .claude/skills from the app into the data folder.")
@@ -106,6 +110,33 @@ def checks():
                                ("assist-graph", "Microsoft Graph sign-in (optional)", "~/.assist/venv/bin/python -m assist.cli mail-login")):
         has = _keychain(service)
         add("ok" if has else "warn", f"{what} (Keychain {service}, account {db.keychain_account()})", "" if has else fix.replace("%s", db.keychain_account()))
+
+    try:   # what points at nothing, kinds outside the list (assist/lineage.py; review of 14 Dec 2026, 4.8). Reads only.
+        from . import lineage
+        c = db.connect()
+        try:
+            bad = [(label, n) for label, n in lineage.integrity(c) if n]
+        finally:
+            c.close()
+        add("ok" if not bad else "warn", "Data integrity" + (": " + "; ".join(f"{n} {label}" for label, n in bad) if bad else ": nothing points at nothing"),
+            "" if not bad else "~/.assist/venv/bin/python -m assist.cli integrity --fix")
+    except Exception as e:
+        add("warn", f"Data integrity not checked: {e}")
+
+    try:   # the bets: the table is the live list; initiatives.json seeds a new install. Say when they differ (review of 14 Dec 2026, 4.9)
+        from . import initiatives
+        c = db.connect()
+        try:
+            live = {r["slug"]: r["name"] for r in c.execute("SELECT slug, name FROM initiatives WHERE COALESCE(active,1)=1")}
+        finally:
+            c.close()
+        seed = {x.get("slug"): x.get("name") for x in initiatives.REGISTRY if x.get("slug")}
+        diff = sorted(set(live) ^ set(seed)) + sorted(s for s in set(live) & set(seed) if live[s] != seed[s])
+        add("ok" if not diff else "warn", "Bets: memory/context/initiatives.json matches the live list" if not diff
+            else f"Bets: initiatives.json differs from the live list ({', '.join(diff[:6])})",
+            "" if not diff else "Update memory/context/initiatives.json to the bets on the Initiatives page (it seeds a new install).")
+    except Exception:
+        pass
 
     from . import web
     ok = (web.WEB_DIST / "index.html").exists()

@@ -3,6 +3,7 @@ follow-ups from meetings) and proactive (emails and messages written for him, pr
 one section only, long-overdue suggestions sink below current ones, steps that are someone else's are left out, and building
 the page writes nothing.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import os
 import tempfile
 import unittest
@@ -134,6 +135,34 @@ class Sections(Base):
         self.assertTrue(any(t.startswith("Was due") for t in rows[1]["tags"]))
         self.assertFalse(rows[1]["hot"])
         self.assertTrue(rows[0]["hot"])
+
+    def mail(self, i, addr, days=1, **kw):
+        return {"id": i, "subject": f"mail {i}", "from_name": addr, "from_address": addr, "received_at": ago(days), "needs_reply": True,
+                "answered": False, "preview": "", "has_attachments": False, **kw}
+
+    def test_the_short_list_holds_five_at_most_and_only_what_clears_the_bar(self):
+        c = self.con
+        tasks.create(c, {"title": "Someday idea", "why": "x"}, "suggested", "assistant")
+        tasks.create(c, {"title": "Prepare a meeting that passed", "due": day(-1), "why": "x"}, "suggested", "assistant")
+        tasks.create(c, {"title": "Budget email", "due": day(0), "actions": [{"type": "email", "label": "Email", "to": ["quinn@example.com"], "subject": "Budget", "body": "Hi"}]},
+                     "suggested", "assistant")
+        tasks.create(c, {"title": "Mine and due", "due": day(0)}, "open", "sam")
+        tasks.create(c, {"title": "Mine, no date"}, "open", "sam")
+        inbox = [self.mail(i, "gray@example.com") for i in range(1, 6)] + [self.mail(6, "milo@example.com"), self.mail(7, "news@vendor.test", 9)]
+        d = self.build(inbox)
+        titles = [r["title"] for r in d["top"]]
+        self.assertEqual(len(titles), 5)
+        self.assertEqual(titles[0], "mail 6")                                  # the CEO first
+        self.assertEqual(sum(1 for r in d["top"] if r["kind"] == "email"), 3)  # one kind never fills it
+        self.assertIn("Mine and due", titles)
+        self.assertIn("Budget", titles)
+        for t in ("mail 7", "Someday idea", "Prepare a meeting that passed", "Mine, no date"):
+            self.assertNotIn(t, titles)
+        self.assertEqual(len(d["reactive"]["emails"]), 7)                      # everything is still there underneath
+
+    def test_nothing_is_shown_when_nothing_matters(self):
+        tasks.create(self.con, {"title": "Someday idea", "why": "x"}, "suggested", "assistant")
+        self.assertEqual(self.build([self.mail(1, "news@vendor.test")])["top"], [])
 
     def test_building_the_page_writes_nothing(self):
         tasks.create(self.con, {"title": "Something", "subtasks": [{"title": "Do it"}]}, status="suggested", origin="assistant")

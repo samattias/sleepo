@@ -119,7 +119,7 @@ export function TaskCreator({ mailId, meetingId, title, askRef, pill }: { mailId
         {!p && !pill && <>
           <label htmlFor={`task-ask-${key}`} className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold"><Sparkles size={14} aria-hidden />Anything SleePO should know? (optional)</label>
           <div className="relative" data-dictate>
-          <textarea id={`task-ask-${key}`} ref={askRef} value={ask} onChange={(e) => setAsk(e.target.value)} rows={2}
+          <textarea id={`task-ask-${key}`} aria-label="What the task is" ref={askRef} value={ask} onChange={(e) => setAsk(e.target.value)} rows={2}
             onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void propose() } }}
             placeholder="e.g. Priya should own the intake form; I need it before the leadership meeting on Thursday."
             className="w-full resize-y rounded-lg border border-line bg-bg p-2.5 pr-10 text-[13.5px] leading-relaxed text-ink outline-none focus:border-ink" />
@@ -137,7 +137,7 @@ export function TaskCreator({ mailId, meetingId, title, askRef, pill }: { mailId
 
         {p && fromPre && pre.data && <div className="mb-3 rounded-lg bg-panel2 px-3 py-2 text-[12.5px] text-ink2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[11.5px] font-semibold leading-[18px] text-ink"><Sparkles size={11} aria-hidden />Proposed for you</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[12px] font-semibold leading-[18px] text-ink"><Sparkles size={11} aria-hidden />Proposed for you</span>
             {pre.data.needs_task === false ? <span>A reply may be all this needs{pre.data.note ? `: ${pre.data.note}` : '.'}</span> : pre.data.note && <span>{pre.data.note}</span>}
             <button onClick={notATask} title="Not a task: don't propose one for this email again" className="ml-auto underline decoration-line underline-offset-2 hover:text-ink">Not a task</button>
           </div>
@@ -145,7 +145,7 @@ export function TaskCreator({ mailId, meetingId, title, askRef, pill }: { mailId
         {p && <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
             <span className="font-semibold">Where it goes</span>
-            <select value={p.add_to ?? ''} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; set('add_to', v); set('add_to_title', open.find((t) => t.id === v)?.title ?? null) }}
+            <select aria-label="Add to a task you have" value={p.add_to ?? ''} onChange={(e) => { const v = e.target.value ? Number(e.target.value) : null; set('add_to', v); set('add_to_title', open.find((t) => t.id === v)?.title ?? null) }}
               className="max-w-full rounded-lg border border-line bg-bg px-2 py-1 text-[13px]">
               <option value="">A new task</option>
               {open.map((t) => <option key={t.id} value={t.id}>Add steps to: {t.title}</option>)}

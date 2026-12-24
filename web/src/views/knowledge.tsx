@@ -7,7 +7,7 @@ import { usePersisted } from '@/lib/util'
 import { PersonView, type PersonTab } from '@/components/PersonPage'
 import { RelationshipsHeader } from '@/views/companies'
 import { FilterBar, FilterRow, Opt } from '@/components/FilterBar'
-import { Avatar, Card, Chip, Chips, Empty, GroupRow, Loading, Markdown, Muted, Section, selectClass, Table, Tag } from '@/components/ui'
+import { Avatar, Card, Chip, Chips, Empty, GroupRow, Loading, Markdown, Muted, Section, selectClass, SortTh, Table, Tag, Wait } from '@/components/ui'
 import { planDoc, profile } from '@/lib/profile'
 
 // ---------------------------------------------------------------- Context
@@ -18,7 +18,7 @@ export function Context({ which }: { which: 'me' | 'company' | 'soul' }) {
   const target = docs.data?.find((d) => d.path?.endsWith(CONTEXT_FILE[which]))
   const doc = useQuery({ queryKey: ['doc', target?.id], queryFn: () => api.doc(target!.id), enabled: !!target })
   const related = which === 'me' ? [planDoc()[0], 'context/strategy.md', 'context/preferences.md'].map((p) => docs.data?.find((d) => d.path?.endsWith(p))).filter(Boolean) : []
-  if (!docs.data || (target && !doc.data)) return <Loading />
+  if (!docs.data || (target && !doc.data)) return <Wait q={docs.data ? doc : docs} />
   if (!target) return <Empty>Not captured yet. Ask Claude to draft it.</Empty>
   return (
     <div>
@@ -33,7 +33,7 @@ export function Context({ which }: { which: 'me' | 'company' | 'soul' }) {
 export function MeRedirect() {
   const q = useQuery({ queryKey: ['people'], queryFn: api.people })
   const me = q.data?.find((p) => p.status === 'me')
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   return me ? <Navigate to="/people/$id" params={{ id: me.id }} replace /> : <Context which="me" />
 }
 
@@ -56,7 +56,7 @@ function MyContext() {
   const docs = useQuery({ queryKey: ['docs'], queryFn: api.docs })
   const meDoc = docs.data?.find((d) => d.path?.endsWith(CONTEXT_FILE.me))
   const doc = useQuery({ queryKey: ['doc', meDoc?.id], queryFn: () => api.doc(meDoc!.id), enabled: !!meDoc })
-  if (!docs.data) return <Loading />
+  if (!docs.data) return <Wait q={docs} />
   const linked = meDocs().map(([path, label]) => ({ label, d: docs.data!.find((d) => d.path?.endsWith(path)) })).filter((x) => x.d)
   return <>
     <Section>Your context</Section>
@@ -77,7 +77,7 @@ function MyContext() {
 // and how (GET /api/souls, from assist/soul.py), so the page shows what actually reaches each prompt.
 const soulTabs = () => [['company', 'Company', '/soul'], ['cpo', profile().role_short || 'Role', '/soul/cpo'], ['sleepo', 'SleePO', '/soul/sleepo']] as const   // cpo: the user's role soul
 const SOUL_FILE = { company: CONTEXT_FILE.soul, cpo: CONTEXT_FILE.cpo, sleepo: CONTEXT_FILE.sleepo } as const
-const HOW: Record<SoulUse['how'], string> = { carried: 'In its prompt', reads: 'Reads the page itself', inline: 'Own rules', summary: 'Through CLAUDE.md' }
+const HOW: Record<SoulUse['how'], string> = { carried: 'In its prompt', reads: 'Reads the page itself', inline: 'Own rules', summary: 'Through CLAUDE.md', system: 'In its system prompt' }
 
 function SoulUsers({ tab }: { tab: keyof typeof SOUL_FILE }) {
   const q = useQuery({ queryKey: ['souls'], queryFn: api.souls, retry: false })
@@ -105,7 +105,7 @@ export function SoulPage({ tab }: { tab: keyof typeof SOUL_FILE }) {
   const docs = useQuery({ queryKey: ['docs'], queryFn: api.docs })
   const cur = docs.data?.find((d) => d.path?.endsWith(SOUL_FILE[tab]))
   const doc = useQuery({ queryKey: ['doc', cur?.id], queryFn: () => api.doc(cur!.id), enabled: !!cur })
-  if (!docs.data) return <Loading />
+  if (!docs.data) return <Wait q={docs} />
   return (
     <div>
       <AgentTabs active="soul" />
@@ -141,7 +141,7 @@ export function People() {
   const nav = useNavigate()
   const [f, setF] = usePersisted('assist-v2-pf', { scope: 'all', dept: '', q: '', sort: 'org' })
   const P = q.data ?? []
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const open = (p: Person) => p.open_items ?? 0
   const cnt = (k: string) => k === 'all' ? P.length : k === 'myorg' ? P.filter((p) => p.my_org).length : k === 'open' ? P.filter((p) => open(p) > 0).length : P.filter((p) => p.affiliation === k).length
   let list = P.filter((p) => f.scope === 'all' || (f.scope === 'myorg' ? p.my_org : f.scope === 'open' ? open(p) > 0 : p.affiliation === f.scope))
@@ -157,12 +157,12 @@ export function People() {
   const depts = [...new Set(P.filter((p) => p.affiliation === 'employee').map((p) => p.department).filter(Boolean))].sort()
   const grouped = f.sort === 'org'
   const scopes: [string, string][] = [['all', 'Everyone'], ['myorg', 'My org'], ['open', 'With open items'], ...AFF.filter(([k]) => k !== 'employee' && cnt(k))]
-  const Th = ({ k, children, right, className = '' }: { k?: string; children: string; right?: boolean; className?: string }) =>
-    <th className={`whitespace-nowrap ${k ? 'cursor-pointer select-none hover:text-ink' : ''} ${right ? 'text-right' : ''} ${className}`} onClick={() => k && setF({ ...f, sort: f.sort === k ? 'org' : k })}>{children}{f.sort === k && ' ↓'}</th>
+  // called, not a component of its own: that would lose the keyboard's place on each sort
+  const th = (k: string, label: string, cls = '') => <SortTh dir={f.sort === k ? (/^(name|dept)$/.test(k) ? 'asc' : 'desc') : null} onSort={() => setF({ ...f, sort: f.sort === k ? 'org' : k })} className={cls}>{label}</SortTh>
   const row = (p: Person) => (
     <tr key={p.id} className="cursor-pointer hover:[&>td]:bg-panel2" onClick={() => nav({ to: '/people/$id', params: { id: p.id } })}>
       <td className="py-2"><span className="flex items-center gap-2.5"><Avatar p={p} size={30} />
-        <span className="min-w-0"><span className="flex items-center gap-1.5 font-semibold">{p.name}{p.status === 'me' && <span className="text-[11.5px] font-normal text-ink2">you</span>}{p.my_org && p.status !== 'me' && <span title="in your org" className="size-1.5 rounded-full bg-accent ring-1 ring-ink/20" />}</span>
+        <span className="min-w-0"><span className="flex items-center gap-1.5 font-semibold"><Link to="/people/$id" params={{ id: p.id }} data-row-open onClick={(e) => e.stopPropagation()} className="no-underline">{p.name}</Link>{p.status === 'me' && <span className="text-[12px] font-normal text-ink2">you</span>}{p.my_org && p.status !== 'me' && <span title="in your org" className="size-1.5 rounded-full bg-accent ring-1 ring-ink/20" />}</span>
           <span className="block max-w-[340px] truncate text-[12.5px] text-ink2">{p.affiliation === 'employee' ? p.title : <Kind p={p} />}</span></span></span></td>
       <td className="text-[13px] max-md:hidden">{p.department}</td>
       <td className="text-[13px] max-lg:hidden">{p.manager}</td>
@@ -188,7 +188,7 @@ export function People() {
           </select>
         </FilterRow>
       </FilterBar>
-      <Table head={<><Th k="name">Name</Th><Th k="dept" className="max-md:hidden">Department</Th><Th className="max-lg:hidden">Reports to</Th><Th className="max-xl:hidden">Location</Th><Th k="contact" className="max-md:hidden">Last contact</Th><Th k="meetings" right className="max-md:hidden">Meetings</Th><Th k="open" right>Open items</Th></>}>
+      <Table head={<>{th('name', 'Name')}{th('dept', 'Department', 'max-md:hidden')}<th className="whitespace-nowrap max-lg:hidden">Reports to</th><th className="whitespace-nowrap max-xl:hidden">Location</th>{th('contact', 'Last contact', 'max-md:hidden')}{th('meetings', 'Meetings', 'text-right max-md:hidden')}{th('open', 'Open items', 'text-right')}</>}>
         {grouped ? AFF.map(([k, l]) => { const rows = list.filter((p) => p.affiliation === k); if (!rows.length) return null; return [
           <GroupRow key={k} cols={7}>{l} <span className="font-normal text-ink2">· {rows.length}</span></GroupRow>, ...rows.map(row)] }) : list.map(row)}
       </Table>
@@ -211,7 +211,7 @@ export function Library({ id }: { id?: string }) {
   const docs = useQuery({ queryKey: ['docs'], queryFn: api.docs })
   const doc = useQuery({ queryKey: ['doc', id], queryFn: () => api.doc(id!), enabled: !!id })
   const [open, setOpen] = usePersisted('assist-v2-lib', { q: '' })
-  if (!docs.data) return <Loading />
+  if (!docs.data) return <Wait q={docs} />
   const re = open.q ? new RegExp(open.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null
   return (
     <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">

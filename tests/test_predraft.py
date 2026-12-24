@@ -1,6 +1,7 @@
 """Pre-drafted replies (assist/replies.py predraft): only mail waiting on Sam, one draft each, failures retried at most
 three times, the draft stored for the Inbox and recorded for the reply evaluation, and old ones cleared.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import sqlite3
 import unittest
@@ -27,13 +28,14 @@ REPLY = json.dumps({"subject": "Re: Pricing for Q1", "body": "Hi Quinn,\n\nYes, 
 
 
 class Predraft(unittest.TestCase):
-    def run_it(self, con, outs):
+    def run_it(self, con, outs, **kw):
         with mock.patch.object(replies, "inbox", lambda c: MAIL), \
                 mock.patch.object(replies, "prompt", lambda c, i, *a, **k: ("prompt", {"conversation_id": f"c{i}"})), \
                 mock.patch.object(replies, "team", lambda c: TEAM), mock.patch.object(replies, "response_triage", lambda *a, **k: 0), \
-                mock.patch.object(replies, "_run", side_effect=outs), \
+                mock.patch.object(replies, "research_run", side_effect=[(ok, json.loads(out) if out else {}, err) for ok, out, err in outs]), \
+                mock.patch.object(replies, "pictures", lambda *a, **k: ([], "")), \
                 mock.patch("assist.feedback.record_draft") as rec, mock.patch("assist.feedback.last_model", lambda c, p: "claude-opus-5-5"):
-            res = replies.predraft(con, ".", log=lambda *_: None)
+            res = replies.predraft(con, ".", log=lambda *_: None, **kw)
         return res, rec
 
     def test_drafts_only_mail_waiting_on_sam_and_stores_it(self):
@@ -56,6 +58,21 @@ class Predraft(unittest.TestCase):
         res, _ = self.run_it(con, [])
         self.assertEqual(res["drafted"] + res["failed"], 0)   # given up after three tries; 3 was drafted the first time
 
+    def test_after_a_prompt_change_each_draft_stays_until_its_new_one_is_there(self):
+        """24 Dec 2026: writing them again wiped every stored draft first, so the Inbox had none for minutes and a failed run lost one."""
+        con = _db()
+        self.run_it(con, [(True, REPLY, ""), (True, REPLY, "")])
+        con.execute("UPDATE reply_predrafts SET prompt_version='replies-old'")
+        self.assertEqual(self.run_it(con, [])[0]["drafted"], 0)   # an ordinary run leaves them
+        new = json.dumps({**json.loads(REPLY), "body": "Hi Quinn,\n\nThe new rules start on 4 January.\n\n-Sam"})
+        res, _ = self.run_it(con, [(True, new, ""), (False, "", "timeout")], redo=True)
+        self.assertEqual((res["drafted"], res["failed"], res["left"]), (1, 1, 1))
+        self.assertIn("4 January", replies.predraft_get(con, 1)["body"])
+        kept = replies.predraft_get(con, 3)
+        self.assertEqual((kept["status"], kept["prompt_version"]), ("ok", "replies-old"))
+        self.assertIn("use the new rules", kept["body"])
+        self.assertEqual(self.run_it(con, [(True, new, "")], redo=True)[0], {"drafted": 1, "failed": 0, "left": 0})   # only the one still old
+
     def test_old_predrafts_are_cleared(self):
         con = _db()
         old = (datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -75,11 +92,21 @@ class Response(unittest.TestCase):
         self.assertEqual((got["mode"], json.loads(got["recipients"]), got["why"]), ("forward", ["gray.selby@acme.example"], "engineering should patch"))
         self.assertEqual(replies.predraft_get(con, 3)["mode"], "reply")   # no response given: a plain reply
 
-    def test_a_forward_to_no_one_becomes_a_reply(self):
+    def test_a_forward_to_no_one_stays_a_forward(self):
+        """24 Dec 2026: its text is a note to a colleague; as a reply it went to the sender, word for word."""
         con = _db()
         fwd = json.dumps({"response": "forward", "to": [], "subject": "Fw: x", "body": "x\n\n-Sam", "notes": ""})
         Predraft.run_it(self, con, [(True, fwd, ""), (True, REPLY, "")])
-        self.assertEqual(replies.predraft_get(con, 1)["mode"], "reply")
+        got = replies.predraft_get(con, 1)
+        self.assertEqual((got["mode"], json.loads(got["recipients"])), ("forward", []))   # the composer asks who it goes to
+
+    def test_what_it_checked_is_kept_with_the_draft(self):
+        con = _db()
+        out = json.loads(REPLY)
+        out.update(checked=[{"point": "New rules agreed", "sure": "confirmed", "ref": "m-4", "quote": "use the new rules"}], stance="Yes")
+        Predraft.run_it(self, con, [(True, json.dumps(out), ""), (True, REPLY, "")])
+        self.assertEqual(replies.predraft_get(con, 1)["found"]["stance"], "Yes")
+        self.assertIsNone(replies.predraft_get(con, 3)["found"])
 
     def test_the_response_check_stores_forwards_to_the_team_only(self):
         con = _db()

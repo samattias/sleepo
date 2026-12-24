@@ -2,6 +2,7 @@
 the address they actually write from, and the current topics they are part of; where things stand with them
 (assist/person_summary.py): the pack, references checked, the latest summary kept and marked out of date.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -57,6 +58,12 @@ class PersonPage(unittest.TestCase):
                 "is_current": 1, "created_at": ago(0)}
         vals = {k: v for k, v in vals.items() if k in cols}
         self.con.execute(f"INSERT INTO doc_cards({','.join(vals)}) VALUES ({','.join('?' * len(vals))})", list(vals.values()))
+
+    def test_a_new_message_opens_a_colleagues_chat(self):
+        self.mail("pat.lee@acme.example", ["sam.doe@acme.example"]), self.mail("reese.prescott@contoso.example", ["sam.doe@acme.example"])
+        self.assertEqual(person_page.teams_chat(person_page.email_of(self.con, 3)), "https://teams.microsoft.com/l/chat/0/0?users=pat.lee@acme.example")
+        self.assertEqual(person_page.teams_chat(person_page.email_of(self.con, 2)), "")   # a partner writes from their own address
+        self.assertEqual((person_page.email_of(self.con, 99), person_page.teams_chat("")), ("", ""))
 
     def test_page(self):
         a = self.mail("reese.prescott@contoso.example", ["sam.doe@acme.example"], days=2)

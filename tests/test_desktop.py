@@ -1,5 +1,6 @@
 """Steps on the Mac that Ask SleePO asks to do and the user allows first (assist/desktop.py). Everything runs in a temporary
 home folder and job folder: nothing here touches the real Downloads, OneDrive or jobs/."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile
@@ -73,6 +74,16 @@ class Where(Base):
         with mock.patch.object(desktop, "_protected", lambda: [self.home / "Documents"]):
             with self.assertRaises(ValueError):
                 desktop.check(str(self.home / "Documents" / "x.txt"), must_exist=False)
+
+    def test_capitals_do_not_get_round_a_rule(self):
+        """The Mac's disk takes "library" for Library: the rules must too (23 Dec 2026)."""
+        for bad in ("library/Keychains", "LIBRARY/Preferences/x.plist"):
+            with self.assertRaises(ValueError, msg=bad):
+                desktop.check(str(self.home / bad), must_exist=False)
+        self.assertTrue(desktop.onedrive(self.home / "library/cloudstorage/onedrive-contoso/Board/Board deck.pptx"))
+        with mock.patch.object(desktop, "_protected", lambda: [self.home / "Documents"]):
+            with self.assertRaises(ValueError):
+                desktop.check(str(self.home / "documents" / "x.txt"), must_exist=False)
 
     def test_plain_words(self):
         self.assertEqual(desktop.where(self.home / "Downloads" / "Data room", self.ws), "Downloads › Data room")
@@ -339,13 +350,12 @@ class Cli(unittest.TestCase):
 
 
 class ChatWiring(unittest.TestCase):
-    def test_the_chat_may_run_ask_do_and_ask_sharepoint_and_labels_them(self):
-        from assist import chat
-        self.assertTrue(any("ask-do" in a for a in chat.ALLOWED))
-        self.assertTrue(any("ask-sharepoint" in a for a in chat.ALLOWED))
-        self.assertEqual(chat._tool_label("Bash", {"command": f"{chat.CLI} ask-do .plan.json"}), "Asking you to allow steps on your Mac")
-        self.assertIn("SharePoint", chat._tool_label("Bash", {"command": f'{chat.CLI} ask-sharepoint "filename:Demo"'}))
-        self.assertIn("ask-do", chat.SYSTEM)
+    def test_the_chat_may_ask_for_steps_and_search_sharepoint_and_labels_them(self):
+        from assist import chat, chat_prompt, guard
+        self.assertTrue({"mcp__sleepo__do_on_mac", "mcp__sleepo__sharepoint"} <= set(guard.CHAT_TOOLS))
+        self.assertEqual(chat._tool_label("mcp__sleepo__do_on_mac", {"title": "Gather the decks", "steps": []}), "Asking you to allow steps on your Mac")
+        self.assertIn("SharePoint", chat._tool_label("mcp__sleepo__sharepoint", {"q": "Demo"}))
+        self.assertIn("do_on_mac", chat_prompt.INSTRUCTIONS)
 
 
 if __name__ == "__main__":

@@ -8,14 +8,24 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .. import db
-from .. import profile
+from .. import mailtext, profile
 from ..web import ASSIST, _nocache, con, json_only
 
 router = APIRouter()
 
 
-MAIL_LIST = ("SELECT i.id, i.source_id, i.ts, i.from_name, i.subject, i.text, i.noise, i.url, m.from_address, m.to_json, m.cc_json, m.preview, "
-             "m.has_attachments, m.is_read, m.importance, m.conversation_id, m.web_link, (m.item_id IS NOT NULL) AS full "
+@router.get("/api/mail/frame")
+def api_mail_frame():
+    """The empty page an email is put into once its remote images are allowed (components/Email.tsx EmailFrame): the app's own
+    page forbids outside images, and a frame written in place inherits that. Images and inline styles only, never a script."""
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse("<!doctype html><title>Email</title>", headers={
+        "Cache-Control": "private, max-age=300", "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'; img-src 'self' data: https: http:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"})
+
+
+MAIL_LIST = ("SELECT i.id, i.ts, i.from_name, i.subject, substr(COALESCE(NULLIF(m.body_text, ''), NULLIF(m.preview, ''), i.text), 1, 1600) AS preview, i.noise, m.from_address, m.to_json, m.cc_json, "
+             "m.has_attachments, m.is_read, m.importance, m.conversation_id, (m.item_id IS NOT NULL) AS full "
              "FROM items i LEFT JOIN mail_messages m ON m.item_id=i.id WHERE i.source_id=? ORDER BY i.ts DESC LIMIT ?")
 
 
@@ -25,6 +35,8 @@ def _names(js):
 
 @router.get("/api/mail")
 def api_mail(folder: str = "inbox", limit: int = 5000):
+    """The Inbox's list: what a row shows, sorts, joins and searches by, nothing else, and no empty fields (23 Dec 2026: it is
+    read again on every database change). An email's link and body come with the email itself."""
     c = con()
     try:
         src = "outlook.sent" if folder in ("sent", "sentitems", "outlook.sent") else "outlook.inbox"
@@ -32,8 +44,7 @@ def api_mail(folder: str = "inbox", limit: int = 5000):
         for r in c.execute(MAIL_LIST, (src, limit)):
             d = dict(r)
             d["to"] = _names(d.pop("to_json")) + _names(d.pop("cc_json"))
-            d["web_link"] = d["web_link"] or d.pop("url")
-            d.pop("url", None)
+            d["preview"] = mailtext.snippet(d["preview"] or "")
             out.append(d)
         try:   # the task each email belongs to (assist/task_links.py), for the list's task mark
             from .. import task_links
@@ -48,7 +59,8 @@ def api_mail(folder: str = "inbox", limit: int = 5000):
                 d["task_proposed"] = d["id"] in proposed
         except Exception:
             pass
-        return _nocache(out)
+        # is_read 0 means unread and is kept; anything else that is empty or 0 is left out
+        return _nocache([{k: v for k, v in d.items() if v or (k == "is_read" and v == 0)} for d in out])
     finally:
         c.close()
 
@@ -63,7 +75,7 @@ def api_mail_conversation(item_id: int):
         if not m:
             raise HTTPException(404)
         to = ", ".join(_names(m["to_json"]))
-        msgs = threadparse.split(m["body_text"], m["from_name"] or m["from_address"] or "", m["received_at"] or m["sent_at"] or "", to)
+        msgs = threadparse.split(mailtext.readable(m["body_text"]), m["from_name"] or m["from_address"] or "", m["received_at"] or m["sent_at"] or "", to)
         for x in msgs:
             x["me"] = profile.mentions_me(x["from"] or "")
         return _nocache({"messages": msgs})
@@ -105,6 +117,8 @@ def api_mail_one(item_id: int):
             d["thread"] = replies.thread(c, item_id)   # received and sent, across Apple Mail and Microsoft 365 ids
             if m["body_type"] != "html" and m["internet_message_id"]:
                 d.update(_rich(m["internet_message_id"]))
+            if d["body_type"] != "html":   # shown as text: the words, not "[Company Logo]" and what a mail filter did to the links
+                d["body"] = mailtext.readable(d["body"])
         return _nocache(d)
     finally:
         c.close()
@@ -260,13 +274,9 @@ def api_replies_needs(item_id: int, body: NeedsReply, request: Request):
     c = con()
     try:
         out = {"ok": True, "loop": loops.mark_reply(c, item_id, body.needs)}
-        if body.needs:   # added to Needs reply: draft its recommended reply, and propose its task, now
-            from .. import replies, tasks as _tasks
+        if body.needs:   # added to Needs reply: draft its recommended reply now
+            from .. import replies
             replies.spawn_predraft(ASSIST)
-            try:
-                _tasks.spawn_preplan(ASSIST)
-            except Exception:
-                pass
         return out
     except ValueError as e:
         raise HTTPException(404, str(e))
@@ -291,6 +301,14 @@ class Compose(BaseModel):
     cc: list = []
     subject: str = ""
     body: str = ""
+
+
+@router.get("/api/outlook/font")
+def api_outlook_font():
+    """The user's default Outlook font, for Copy (assist/outlook_format.py). Reads only."""
+    from .. import outlook_format
+    family, size = outlook_format.font()
+    return {"family": family, "size": size}
 
 
 @router.post("/api/outlook/compose", dependencies=[Depends(json_only)])

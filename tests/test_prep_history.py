@@ -1,5 +1,6 @@
 """The meeting brief sees all recent communication with each person (assist/prep_history.py), in every channel and both
 directions. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

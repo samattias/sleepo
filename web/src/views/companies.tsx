@@ -10,7 +10,7 @@ import { Check, ChevronDown, ChevronRight, ExternalLink, Pencil, Search as Searc
 import { api, type CompanyDeal, type CompanyPage as Page, type CompanyRelation, type CompanyRow } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
 import { ago, day } from '@/lib/time'
-import { Avatar, Empty, inputClass, Loading, Markdown, PageTabs } from '@/components/ui'
+import { Avatar, Empty, inputClass, Loading, Markdown, PageTabs, Wait } from '@/components/ui'
 import { org } from '@/lib/profile'
 import { AssistPill } from '@/components/AssistPill'
 import { companyPill } from '@/lib/assistPills'
@@ -33,7 +33,7 @@ export function OursRedirect() {
   const nav = useNavigate()
   const ours = q.data?.companies.find((c) => c.relation === 'ours')
   useEffect(() => { if (ours) nav({ to: '/companies/$id', params: { id: String(ours.id) }, replace: true }) }, [ours]) // eslint-disable-line react-hooks/exhaustive-deps
-  return q.isError ? <Empty>Could not load the companies.</Empty> : <Loading />
+  return <Wait q={q} />
 }
 
 // a company's mark: its logo (Acme's from the app, the others from assist/logos.py on a white tile, as most are drawn for
@@ -41,7 +41,7 @@ export function OursRedirect() {
 function Mark({ name, ours, id, logo: v, px, size = 32 }: { name: string; ours?: boolean; id?: number; logo?: string | null; px?: number | null; size?: number }) {
   const meta = useQuery({ queryKey: ['meta'], queryFn: api.meta, enabled: !!ours })
   const [broken, setBroken] = useState(false)
-  const logo = ours ? meta.data?.logos?.acme : undefined
+  const logo = ours ? meta.data?.logos?.company : undefined
   const ini = name.replace(/\(.*?\)/g, '').split(/[\s.-]+/).filter((w) => /^[A-Za-z0-9]/.test(w)).slice(0, 2).map((w) => w[0]).join('').toUpperCase()
   const inner = size - 6, own = px && px < inner ? Math.max(16, px) : inner
   if (!logo && v && id && !broken) return (
@@ -49,7 +49,7 @@ function Mark({ name, ours, id, logo: v, px, size = 32 }: { name: string; ours?:
       <img src={`/api/companies/${id}/logo?v=${v}`} alt="" loading="lazy" onError={() => setBroken(true)} style={{ width: own, height: own }} className="object-contain" />
     </span>)
   return logo ? <img src={logo} alt="" style={{ width: size, height: size }} className="shrink-0 object-contain" />
-    : <span style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }} className="inline-flex shrink-0 items-center justify-center rounded-[7px] border border-line bg-panel2 font-semibold text-ink2">{ini || '?'}</span>
+    : <span aria-hidden data-initials style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }} className="inline-flex shrink-0 items-center justify-center rounded-[7px] border border-line bg-panel2 font-semibold text-ink2">{ini || '?'}</span>
 }
 
 // ---------------------------------------------------------------- the list
@@ -57,7 +57,7 @@ export function Companies() {
   const q = useQuery({ queryKey: ['companies'], queryFn: api.companies })
   const nav = useNavigate()
   const [f, setF] = usePersisted('assist-companies', { q: '', open: [] as string[] })
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const re = f.q.trim() ? new RegExp(f.q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null
   const list = q.data.companies.filter((c) => !re || re.test([c.name, ...c.merged, c.region ?? ''].join(' ')))
   const toggle = (k: string) => setF({ ...f, open: f.open.includes(k) ? f.open.filter((x) => x !== k) : [...f.open, k] })
@@ -97,7 +97,7 @@ function Row({ c, onOpen }: { c: CompanyRow; onOpen: () => void }) {
     <button onClick={onOpen} className="flex w-full items-center gap-3 border-b border-line2 px-3 py-2 text-left last:border-0 hover:bg-panel2">
       <Mark name={c.name} ours={c.relation === 'ours'} id={c.id} logo={c.logo} px={c.logo_px} size={28} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13.5px] font-medium">{c.name}{c.relation_by === 'you' && c.relation !== 'ours' && <span className="ml-1.5 text-[11px] font-normal text-ink3">set by you</span>}</span>
+        <span className="block truncate text-[13.5px] font-medium">{c.name}{c.relation_by === 'you' && c.relation !== 'ours' && <span className="ml-1.5 text-[12px] font-normal text-ink3">set by you</span>}</span>
         {(c.merged.length > 0 || c.region) && <span className="block truncate text-[12px] text-ink3">{[c.region, c.merged.length ? `also ${c.merged.join(', ')}` : ''].filter(Boolean).join(' · ')}</span>}
       </span>
       <span className="w-[120px] shrink-0 text-right text-[12.5px] text-ink2 max-md:hidden">{c.deals_open ? `${c.deals_open} open${c.open_usd ? ` · ${money(c.open_usd)}` : ''}` : ''}</span>
@@ -117,8 +117,8 @@ export function CompanyPage({ id }: { id: number }) {
   const rel = useMutation({ mutationFn: (r: string | null) => api.companyRelation(id, r), onSettled: reload })
   const moved = q.data && q.data.id !== id ? q.data.id : null   // a merged record opens the company it belongs to
   useEffect(() => { if (moved) nav({ to: '/companies/$id', params: { id: String(moved) }, replace: true }) }, [moved]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (q.isError) return <Empty>No such company.</Empty>
-  if (!q.data || moved) return <Loading />
+  if (!q.data) return <Wait q={q} gone="No such company." />
+  if (moved) return <Loading />
   const x = q.data, ours = x.relation === 'ours'
   const face = (name: string) => people.data?.find((p) => p.name === name) ?? { name, avatar: '' }
   return (
@@ -223,7 +223,7 @@ function Activity({ items }: { items: Page['activity'] }) {
         {list.map((a) => (
           <a key={a.id} href={a.url || undefined} target={a.url?.startsWith('http') ? '_blank' : undefined} rel="noopener"
             className="flex items-center gap-2.5 border-b border-line2 px-3 py-2 text-[13.5px] font-normal text-ink no-underline last:border-0 hover:bg-panel2">
-            <span className="w-[64px] shrink-0 text-[11.5px] text-ink3">{a.label}</span>
+            <span className="w-[64px] shrink-0 text-[12px] text-ink3">{a.label}</span>
             <span className="min-w-0 flex-1 truncate">{a.title || a.where || '(untitled)'}{a.from && !a.mine && <span className="text-ink3"> · {a.from}</span>}</span>
             {a.url?.startsWith('http') && <ExternalLink size={12} className="shrink-0 text-ink3" />}
             <span className="w-[52px] shrink-0 text-right text-[12px] tabular-nums text-ink3">{day(a.ts)}</span>
@@ -239,7 +239,7 @@ function Activity({ items }: { items: Page['activity'] }) {
 // Salesforce's name, which its deals are matched by.
 function Name({ x, onSaved }: { x: Page; onSaved: () => void }) {
   const [edit, setEdit] = useState<string | null>(null)
-  const save = useMutation({ mutationFn: (n: string) => api.companyName(x.id, n), onSuccess: () => { setEdit(null); onSaved() } })
+  const save = useMutation({ meta: { quiet: true }, mutationFn: (n: string) => api.companyName(x.id, n), onSuccess: () => { setEdit(null); onSaved() } })
   const can = x.kind !== 'account' && x.relation !== 'ours'
   if (edit !== null) return (
     <form onSubmit={(e) => { e.preventDefault(); if (edit.trim()) save.mutate(edit.trim()) }} className="flex items-center gap-1.5">
@@ -301,7 +301,7 @@ function Records({ x, onChange }: { x: Page; onChange: () => void }) {
           <div className="mt-1.5 space-y-0.5">{(s.data ?? []).filter((r) => !x.records.some((m) => m.id === r.id)).map((r) => (
             <button key={r.id} onClick={() => merge(r.id)} className="block w-full rounded-lg px-2 py-1 text-left hover:bg-panel2">
               <span className="text-ink">{r.name}</span><span className="text-ink3"> · {KIND[r.kind ?? ''] ?? r.kind}{r.company !== r.name ? ` · part of ${r.company}` : ''}</span></button>))}</div>
-          <p className="mt-1.5 text-[11.5px] text-ink3">{x.name} will show under the record you pick, with both records' people, deals and activity.</p>
+          <p className="mt-1.5 text-[12px] text-ink3">{x.name} will show under the record you pick, with both records' people, deals and activity.</p>
         </div>)}
     </section>
   )

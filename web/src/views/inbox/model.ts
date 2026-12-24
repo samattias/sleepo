@@ -1,4 +1,5 @@
 // The Inbox's shared pieces: the list's entries and threads, filters, modes and button styles (split from views/inbox.tsx, 22 Oct 2026).
+import { modalOpen } from '@/lib/a11y'
 import { type Addr, type InboxItem, type MailItem, type Person } from '@/lib/api'
 import { btnClass } from '@/components/ui'
 import { dayTime, TZ } from '@/lib/time'
@@ -12,7 +13,7 @@ export type Filter = 'all' | 'unread' | 'needs'   // narrows the Inbox; Sent has
 export type Mode = 'reply' | 'replyall' | 'forward' | 'followup'
 export type Panel = 'reply' | 'doc' | 'task'   // the briefing sits above the thread (Sam, 22 Oct 2026), not in this panel
 export type Who = (name: string) => Person | undefined
-export const typing = (e: KeyboardEvent) => { const t = e.target as HTMLElement; return e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable }
+export const typing = (e: KeyboardEvent) => { const t = e.target as HTMLElement; return modalOpen() || e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || t.isContentEditable }
 
 export const isMe = (s: string) => mentionsMe(s)   // the user's name or address in it (lib/profile)
 export const nm = (a: Addr) => a.name || a.address
@@ -38,10 +39,10 @@ export function entries(inbox: MailItem[], sent: MailItem[], flags: InboxItem[])
   for (const s of sent) if (s.conversation_id && s.ts > (lastSent.get(s.conversation_id) ?? '')) lastSent.set(s.conversation_id, s.ts)
   const mk = (m: MailItem, isSent: boolean): Entry => {
     const x = f.get(m.id)
-    return { id: m.id, sent: isSent, ts: m.ts, subject: m.subject || '(no subject)', from_name: m.from_name || '', from_address: m.from_address || '', to: m.to,
-      preview: m.preview || m.text || '', has_attachments: !!m.has_attachments, importance: m.importance, unread: !isSent && m.is_read === 0, noise: !!m.noise, full: !!m.full,
+    return { id: m.id, sent: isSent, ts: m.ts, subject: m.subject || '(no subject)', from_name: m.from_name || '', from_address: m.from_address || '', to: m.to ?? [],
+      preview: m.preview || '', has_attachments: !!m.has_attachments, importance: m.importance ?? null, unread: !isSent && m.is_read === 0, noise: !!m.noise, full: !!m.full,
       needs: !!x && x.needs_reply, why: x?.reply_why ?? '', answered: x ? x.answered : !isSent && !!m.conversation_id && (lastSent.get(m.conversation_id) ?? '') > m.ts,
-      automated: x ? x.automated : !!m.noise, conv: m.conversation_id, drafted: !!x?.drafted, response: x?.response ?? null, task: m.task ?? null, taskProposed: !!m.task_proposed }
+      automated: x ? x.automated : !!m.noise, conv: m.conversation_id ?? null, drafted: !!x?.drafted, response: x?.response ?? null, task: m.task ?? null, taskProposed: !!m.task_proposed }
   }
   return { inbox: inbox.map((m) => mk(m, false)), sent: sent.map((m) => mk(m, true)) }
 }

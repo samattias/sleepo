@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, X } from 'lucide-react'
 import { api, type ItemLink } from '@/lib/api'
+import { removed } from '@/lib/notice'
 import { viewEntity, type EntityType } from './EntityPanel'
 
 const ROLE: Record<string, string> = { from: 'sent it', author: 'wrote it', speaker: 'spoke', dm: 'DM', organizer: 'organised', to: 'to', cc: 'cc', attendee: 'attended',
@@ -20,10 +21,12 @@ export function ItemLinks({ itemId, collapsible = false, onClose }: { itemId: nu
   const rows = (q.data ?? []).filter((l) => l.name && (l.verdict === 'confirmed' || l.confidence >= 0.6))
   const close = onClose && <button onClick={onClose} aria-label="Close the links" title="Close" className="inline-flex items-center gap-1 text-ink2 hover:text-ink">Linked to<X size={12} aria-hidden /></button>
   if (!rows.length) return onClose && q.data ? <div className="mt-2 flex items-center gap-2 text-[12.5px]">{close}<span className="text-ink3">nothing yet</span></div> : null
+  const reload = () => { qc.invalidateQueries({ queryKey: ['itemLinks', itemId] }); qc.invalidateQueries({ queryKey: ['entity'] }) }
   const wrong = async (l: ItemLink) => {
     if (l.entity_type === 'person' || l.entity_type === 'org' || l.entity_type === 'initiative') await api.linkVerdict(itemId, l.entity_type, l.entity_id, 'rejected')
     else await api.linkVerdictAny(itemId, l.entity_type, l.entity_id, 'rejected')
-    qc.invalidateQueries({ queryKey: ['itemLinks', itemId] }); qc.invalidateQueries({ queryKey: ['entity'] })
+    reload()
+    removed(`No longer linked to ${l.name}`, () => api.linkVerdictAny(itemId, l.entity_type, l.entity_id, l.verdict ?? null), reload)
   }
   const groups = Object.keys(TYPE).map((t) => [t, rows.filter((r) => r.entity_type === t)] as const).filter(([, v]) => v.length)
   if (!open) {

@@ -39,8 +39,9 @@ def window(con, span=None, now=None):
     now = now or datetime.now(timezone.utc)
     if span:
         return f"{span[0]}T00:00:00Z", f"{span[1]}T00:00:00Z"
-    last = con.execute("SELECT MAX(finished_at) FROM pulls WHERE source_id='slack' AND complete=1").fetchone()[0]
-    start = (datetime.fromisoformat(last.replace("Z", "+00:00")) - timedelta(minutes=OVERLAP_MIN)) if last else now - timedelta(days=FIRST_DAYS)
+    from . import coverage
+    last = coverage.read_to(con, "slack")
+    start = last - timedelta(minutes=OVERLAP_MIN) if last else now - timedelta(days=FIRST_DAYS)
     return _iso(start), None
 
 
@@ -78,6 +79,7 @@ def run(claude, model_name, scope, span=None, env=None, log=print, on_result=Non
     folder = Path(tempfile.mkdtemp(prefix="slack-", dir=SCRATCH))
     path = folder / "bundle.json"
     t0 = time.time()
+    started = _iso(datetime.now(timezone.utc))
     try:
         cmd = [claude, "-p", prompt(win, scope, path), "--model", model_name, "--permission-mode", "default",
                "--setting-sources", "user,project", "--output-format", "stream-json", "--verbose",
@@ -106,7 +108,7 @@ def run(claude, model_name, scope, span=None, env=None, log=print, on_result=Non
         for x in pulls:
             x["source_id"] = "slack"
             x.setdefault("window_from", win[0])
-            x["window_to"] = win[1] or _iso(datetime.now(timezone.utc))
+            x["window_to"] = win[1] or started   # as far as it can be sure to have read
             x["note"] = f"{x.get('note') or ''} ({round(time.time() - t0)} s)".strip()
         out = {"agent": "assist:slack-pull", "prompt_version": "slack-pull-2026-11-17", "pulls": pulls,
                "chat_messages": [dict(m, source_id="slack") for m in msgs], "gaps": [g for g in b.get("gaps") or [] if isinstance(g, str)]}

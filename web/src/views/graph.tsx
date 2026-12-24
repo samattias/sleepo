@@ -13,7 +13,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Lock } from 'lucide-react'
 import { api, type GEdge, type GNode } from '@/lib/api'
 import { cn } from '@/lib/util'
-import { btnClass, Empty, inputClass, Loading, popoverClass, selectClass } from '@/components/ui'
+import { btnClass, inputClass, popoverClass, selectClass, Wait } from '@/components/ui'
 import { FilterBar, FilterRow, Opt } from '@/components/FilterBar'
 
 // suggested tasks (still waiting on Sam's yes) are shown and hidden on their own
@@ -200,8 +200,7 @@ const usd = (v?: number) => !v ? '' : v >= 1e6 ? `$${(v / 1e6).toFixed(1).replac
 
 export function Graph({ focus }: { focus?: string } = {}) {
   const q = useQuery({ queryKey: ['graph'], queryFn: api.graph })
-  if (q.isError) return <Empty>Could not load the graph.</Empty>
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   return <GraphCanvas data={q.data} focus={focus} />
 }
 
@@ -522,7 +521,7 @@ function Row({ m, colors, note, onPick }: { m: FNode; colors: Record<T, string>;
   return (
     <button onClick={() => onPick(m.id)} className={cn('flex w-full items-start gap-2 border-l-2 border-transparent px-2 py-1 text-left text-[13px] hover:border-accent hover:bg-panel2')}>
       <span className="mt-0.5"><Mark m={m} colors={colors} size={20} /></span>
-      <span className="min-w-0 flex-1"><span className="line-clamp-2">{m.label}</span>{note && <span className="block text-[11.5px] text-ink2">{note}</span>}</span>
+      <span className="min-w-0 flex-1"><span className="line-clamp-2">{m.label}</span>{note && <span className="block text-[12px] text-ink2">{note}</span>}</span>
     </button>
   )
 }

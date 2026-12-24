@@ -1,7 +1,8 @@
 // Text documents (Markdown, plain text, knowledge-base pages, text-only attachments) never open as a raw file:
 // they open here, rendered, in a pop-up that closes with Esc, the X or a click outside. viewText() can be called
 // from anywhere (plain functions included); <DocViewerHost /> in the layout shows it.
-import { useEffect, useState } from 'react'
+import { useModal } from '@/lib/a11y'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileText, X } from 'lucide-react'
 import type { DocItem } from '@/lib/api'
@@ -36,24 +37,24 @@ export function viewDoc(d: DocItem) {
 
 export function DocViewerHost() {
   const [v, setV] = useState<View | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useModal(box, !!v, () => setV(null))
   useEffect(() => {
     const on = (e: Event) => setV((e as CustomEvent<View>).detail)
     window.addEventListener('sleepo:view', on); return () => window.removeEventListener('sleepo:view', on)
   }, [])
   useEffect(() => {
     if (!v) return
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setV(null) }
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    window.addEventListener('keydown', esc)
-    return () => { window.removeEventListener('keydown', esc); document.body.style.overflow = prev }
+    return () => { document.body.style.overflow = prev }
   }, [v])
   const t = useQuery({ queryKey: ['viewtext', v?.textUrl], enabled: !!v?.textUrl, retry: false,
     queryFn: async () => { const r = await fetch(v!.textUrl!); if (!r.ok) throw new Error(String(r.status)); return v!.json ? ((await r.json()).md as string ?? '') : r.text() } })
   if (!v) return null
   const text = v.textUrl ? t.data : undefined
   return (
-    <div role="dialog" aria-modal="true" aria-label={v.title} onMouseDown={(e) => { if (e.target === e.currentTarget) setV(null) }}
+    <div ref={box} role="dialog" aria-modal="true" tabIndex={-1} aria-label={v.title} onMouseDown={(e) => { if (e.target === e.currentTarget) setV(null) }}
       className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/40 px-3 py-8 md:py-14">
       <div className="w-full max-w-[860px] overflow-clip rounded-xl border border-line bg-panel shadow-2xl">
         <header className="sticky top-0 flex items-start gap-3 border-b border-line bg-panel px-5 py-3">

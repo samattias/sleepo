@@ -36,8 +36,12 @@ def _prune():
             shutil.rmtree(d, ignore_errors=True)
 
 
+def folder(label=""):
+    return WORKSPACE / (date.today().isoformat() + (f" {_safe(label)[:60]}" if label else ""))
+
+
 def workspace(label=""):
-    d = WORKSPACE / (date.today().isoformat() + (f" {_safe(label)[:60]}" if label else ""))
+    d = folder(label)
     d.mkdir(parents=True, exist_ok=True)
     return d
 

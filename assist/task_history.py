@@ -37,7 +37,7 @@ from .retention import RETENTION_DAYS
 
 try:
     from zoneinfo import ZoneInfo
-    TZ = profile.zone()
+    TZ = profile.HERE
 except Exception:  # pragma: no cover
     TZ = timezone.utc
 

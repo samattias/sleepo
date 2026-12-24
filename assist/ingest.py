@@ -54,6 +54,10 @@ SF_FIELDS = {"id", "name", "account", "account_region", "target_region", "stage"
              "churn_reason", "auto_renewal", "is_open", "seen"}
 
 
+# "outlook.calendar" (16 Nov 2026) made a source of its own that nothing ever filled, and Sources said Outlook was not connected
+SOURCE_ALIASES = {"outlook.calendar": "calendar"}
+
+
 def _sf_clean(it):
     it = dict(it, from_name=None)
     if it.get("payload") is not None:  # no payload = a field update (e.g. noise); keep what is stored
@@ -72,6 +76,9 @@ def ingest_bundle(con, b, origin_file=None):
     run = db.start_run(con, b.get("agent", "unknown"), b.get("prompt_version"), b.get("model"),
                        {"file": str(origin_file) if origin_file else None, "pulls": len(b.get("pulls", [])), "items": len(b.get("items", []))})
     pull_ids = []
+    for x in [*(b.get("pulls") or []), *(b.get("items") or []), *(b.get("source_health") or [])]:   # a pull run's own name for a source
+        if isinstance(x, dict) and x.get("source_id") in SOURCE_ALIASES:
+            x["source_id"] = SOURCE_ALIASES[x["source_id"]]
     for p in b.get("pulls", []):
         pid = db.start_pull(con, p["source_id"], b.get("agent", "unknown"), p.get("window_from"), p.get("window_to"), p.get("note"))
         # complete only when the bundle says so: a pull that does not say it paginated to the end is retried and shown as stale
@@ -87,7 +94,12 @@ def ingest_bundle(con, b, origin_file=None):
         if it["source_id"] == "salesforce":
             it = _sf_clean(it)
         pid = pull_ids[it["pull"]] if isinstance(it.get("pull"), int) and it["pull"] < len(pull_ids) else None
-        _, created = db.upsert_item(con, it["source_id"], it["external_id"], it.get("kind", "mail"), it["ts"], pull_id=pid,
+        from . import lineage   # kinds from a fixed list (review of 14 Dec 2026, 4.8: free text gave 'mail' and 'sent' for sent mail)
+        kind = lineage.kind_for(it["source_id"], it.get("kind", "mail"))
+        if not kind:
+            counts["items_unknown_kind"] = counts.get("items_unknown_kind", 0) + 1
+            continue
+        _, created = db.upsert_item(con, it["source_id"], it["external_id"], kind, it["ts"], pull_id=pid,
                                     from_name=it.get("from_name"), subject=it.get("subject"), text=it.get("text"), thread=it.get("thread"),
                                     url=it.get("url"), payload=it.get("payload"), noise=it.get("noise"), retention=it.get("retention"),
                                     from_person_id=db.resolve_person(con, it.get("from_name")))

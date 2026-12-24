@@ -23,19 +23,32 @@ def _name(s):
     return re.sub(r"\s*\[mailto:[^\]]*\]", "", s).strip().strip('"') or s
 
 
+CLOSING = re.compile(r"[^\d.!?:]{2,40},")   # "Thanks," "Best regards," "Mit freundlichen Grüßen,"
+
+
 def clean(text, sender=""):
+    """What the person wrote: no separators, footer or signature, their paragraphs kept, and their name under "Thanks,"."""
     text = re.sub(r"^[ \t]*_{8,}[ \t]*$", "", text or "", flags=re.M)
     text = "\n".join(re.sub(r"^\s*>\s?", "", l) for l in text.splitlines())
     m = FOOTER.search(text)
     if m:
         text = text[:m.start()]
-    lines = [l.strip() for l in text.splitlines()]
-    lines = [l for l in lines if l]
+    lines, gap = [], 0   # (line, empty lines before it)
+    for l in (x.strip() for x in text.splitlines()):
+        if l:
+            lines.append((l, gap))
+        gap = 0 if l else gap + 1
     first = (sender or "").split(" ")[0].lower()
     # drop the signature block: trailing short lines that look like name / title / email / phone / web
-    while lines and len(lines) > 1 and len(lines[-1]) < 90 and (SIGLINE.search(lines[-1]) or lines[-1].lower() in {sender.lower(), first} or lines[-1].lower().startswith((first + " ") if first else "\0")):
-        lines.pop()
-    return "\n".join(lines).strip()
+    cut = None
+    while len(lines) > 1 and len(lines[-1][0]) < 90 and (SIGLINE.search(lines[-1][0]) or lines[-1][0].lower() in {sender.lower(), first} or lines[-1][0].lower().startswith((first + " ") if first else "\0")):
+        cut = lines.pop()
+    if cut and CLOSING.fullmatch(lines[-1][0]) and cut[0].lower() in {sender.lower(), first}:
+        lines.append(cut)
+    # Outlook's text has an empty line after every line, and more of them where the email shows a space; other mail has one there
+    gaps = [g for _, g in lines[1:]]
+    space = 2 if gaps and gaps.count(0) <= len(gaps) / 10 and sum(g > 1 for g in gaps) > len(gaps) / 10 else 1
+    return "".join(("\n\n" if g >= space else "\n") * bool(n) + l for n, (l, g) in enumerate(lines)).strip()
 
 
 def split(body_text, latest_from="", latest_date="", latest_to=""):

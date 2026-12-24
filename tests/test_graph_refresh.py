@@ -3,6 +3,7 @@ topics and next briefs that new material touched are read by one tool-free run p
 change citing a new item rewrites the record (a topic in place, a bet's status through its writer, a brief through prepgen),
 and every review is logged with the items it came from. The model is faked here.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import re
 import tempfile
@@ -74,11 +75,15 @@ class GraphRefresh(unittest.TestCase):
 
         def run(prompt):
             seen.append(prompt)
+            texts = dict(re.findall(r"^\[(N\d+)\] [^\n]*\n([^\n]*)", prompt, re.M))   # each new item's text, as the prompt shows it
             out = []
             for m in re.finditer(r"^## \[(R\d+)\] (Bet|Topic|Brief)[^\n]*\n(?:.*\n)*?New for it: ([^\n]*)", prompt, re.M):
                 kind = {"Bet": "initiative", "Topic": "topic", "Brief": "event"}[m.group(2)]
                 refs = re.findall(r"N\d+", m.group(3))
-                out.append({"ref": m.group(1), **verdicts.get(kind, lambda r: {"verdict": "no change", "changes": []})(refs)})
+                a = verdicts.get(kind, lambda r: {"verdict": "no change", "changes": []})(refs)
+                for c in a.get("changes") or []:   # a real model must quote its item now (graph_refresh._quoted)
+                    c.setdefault("quote", texts.get((c.get("refs") or [""])[0], ""))
+                out.append({"ref": m.group(1), **a})
             return answer(*out)
         run.seen = seen
         return run

@@ -54,8 +54,8 @@ def _clip(t, n):
 
 
 def _read(rel, n):
-    p = db.ASSIST / rel
-    return _clip(p.read_text(), n) if p.exists() else ""
+    from . import soul
+    return _clip(soul.read(rel), n)
 
 
 def context(con):

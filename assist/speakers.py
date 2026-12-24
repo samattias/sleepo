@@ -51,6 +51,28 @@ CREATE INDEX IF NOT EXISTS meeting_speakers_person ON meeting_speakers(person_id
 """
 
 
+def turn_at(turns, sec):
+    """The turn a cited second falls in (5 s of slack for rounding), else None: the one said at that second before one the slack
+    also reaches, and a bare "Yep." only when nothing beside it says more."""
+    near = [x for x in turns if sec is not None and x["t"] - 5 <= sec <= x["end"] + 5]
+    return min(near, key=lambda x: (len(" ".join(x["lines"]).split()) < 4,
+                                    0 if x["t"] <= sec <= x["end"] else min(abs(sec - x["t"]), abs(sec - x["end"])), x["t"])) if near else None
+
+
+# how a spoken turn opens before it says anything; never yes or no, which are answers
+OPENING = re.compile(r"^(?:(?:yeah|yep|yup|okay|ok|right|exactly|well|so|um+|uh+|hmm+|mm-?hmm|and|cool|great|perfect|alright|all right|i mean|you know|like|oh)"
+                     r"\b[\s,.!?;:–—-]*)+", re.I)
+
+
+def gist(text, n=240):
+    """A spoken turn as a quote: its opening "Yeah. Yeah. Well, exactly." is left out (shown by "…") when enough follows."""
+    s = re.sub(r"\s+", " ", text or "").strip()
+    rest = OPENING.sub("", s)
+    if rest != s and len(rest.split()) >= 5:
+        s = "… " + rest
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + "…"
+
+
 def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -254,7 +276,7 @@ def place_docs(con, mid, t, data, me_name):
         except (TypeError, ValueError, AttributeError):
             continue
         sec = _secs(e.get("t"))
-        turn = next((x for x in t["turns"] if sec is not None and x["t"] - 5 <= sec <= x["end"] + 5), None)
+        turn = turn_at(t["turns"], sec)
         if did not in ids or turn is None or not note:
             continue
         # the quote must be in the transcript within 90 s of the cited moment, and share a meaningful word with the
@@ -292,7 +314,7 @@ def place_items(con, mid, t, data, me_name):
         sec = _secs(e.get("t"))
         who = (e.get("who") or "").strip()
         spk = lambda x: me_name if x["me"] else (x.get("speaker") or "")
-        turn = next((x for x in t["turns"] if sec is not None and x["t"] - 5 <= sec <= x["end"] + 5), None)
+        turn = turn_at(t["turns"], sec)
         if turn is not None and who and spk(turn) != who:
             # the moment and the name disagree: take that speaker's nearest turn within 90 s, else leave it unplaced
             near = [x for x in t["turns"] if spk(x) == who and abs(x["t"] - sec) <= 90]
@@ -302,7 +324,7 @@ def place_items(con, mid, t, data, me_name):
         name = me_name if turn["me"] else (turn.get("speaker") or "")
         con.execute("UPDATE loops SET said_json=? WHERE id=?", (json.dumps({
             "meeting_id": mid, "name": name, "person_id": db.resolve_person(con, name) if name else None, "me": turn["me"],
-            "t": turn["t"], "clock": turn["clock"], "quote": " ".join(turn["lines"])[:300]}), lid))
+            "t": turn["t"], "clock": turn["clock"], "quote": gist(" ".join(turn["lines"]), 300)}), lid))
         n += 1
     return n
 

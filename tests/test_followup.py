@@ -2,6 +2,7 @@
 links to that moment, open items must be in the pack, recipients must be in the pack, and meetings that are not over, personal
 or have no transcript get none.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -70,6 +71,22 @@ class Turns(unittest.TestCase):
         self.assertIs(followup._turn_at(TURNS, 295), TURNS[2])   # 5 s slack before a turn starts
         self.assertIsNone(followup._turn_at(TURNS, 600))          # more than two minutes after the last line
         self.assertIsNone(followup._turn_at(TURNS, None))
+
+
+    def test_the_proof_is_the_turn_that_says_something(self):
+        """23 Dec 2026: a budget cut was proved by "Yep.", the other person's word next to what was said."""
+        turns = [{"t": 380, "end": 402, "lines": ["We will need to cut the budget by a few hundred thousand."], "me": True},
+                 {"t": 403, "end": 404, "lines": ["Yep."], "me": False}, {"t": 406, "end": 420, "lines": ["I will bring you in once I have the numbers."], "me": True}]
+        self.assertEqual([followup._turn_at(turns, s)["t"] for s in (402, 403, 405, 410)], [380, 380, 406, 406])
+        self.assertEqual(followup._turn_at([turns[1]], 403)["t"], 403)   # nothing else near: the word it is
+
+    def test_a_quote_leaves_out_how_it_opens(self):
+        g = followup.speakers.gist
+        self.assertEqual(g("Yeah. Yeah.  Yeah, well, exactly. I think it is just not good enough."), "… I think it is just not good enough.")
+        self.assertEqual(g("Yeah, okay."), "Yeah, okay.")                         # nothing after it: kept as said
+        self.assertEqual(g("No, we should not do that this year."), "No, we should not do that this year.")   # an answer stays
+        self.assertEqual(g("Sorry I am late today everyone"), "Sorry I am late today everyone")               # "so" is a word, not a start
+        self.assertTrue(g("word " * 100).endswith("word…"))
 
 
 class Eligible(unittest.TestCase):

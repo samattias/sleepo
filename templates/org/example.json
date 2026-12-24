@@ -16,8 +16,13 @@
   "products": [["core", "Example Core", "\\bExample Core\\b", false]],
   "jira": {"site": "example.atlassian.net", "projects": ["SUP"], "support_desk": ["SUP"]},
   "crm": {"system": "Salesforce", "instance": "", "history_start": "2026-01-01", "stage_order": [], "new_business": ["New Logo"], "fx": {"USD": 1.0},
-          "regions": ["Other"], "bands": [[null, "All"]], "expansion": ["Upsell"], "customer_sales": ["Renewal"], "connector": "", "connector_tools": []},
+          "regions": ["Other"], "region_labels": {"Other": "All regions"}, "base_note": "", "bands": [[null, "All"]], "expansion": ["Upsell"], "customer_sales": ["Renewal"], "connector": "", "connector_tools": []},
   "roadmap": {},
   "kb": {},
-  "presentation_template": ""
+  "presentation_template": "",
+  "brand": {"_about": "How the Word, PowerPoint and Excel files Ask SleePO makes look (assist/brand_docs.py). Leave out for plain files.",
+            "colors": {"primary": "#1F3A93", "text": "#1C1C1C", "muted": "#5F6670", "accents": ["#2BB3C0", "#7AC74F", "#8E5BC9"],
+                       "rule": "#D0D4DA", "band": "#F5F6F8", "callout": "#EEF0F3", "dark": "#1C1C1C", "on_primary": "#FFFFFF"},
+            "fonts": {"document": "Calibri", "deck": "Calibri", "sheet": "Calibri"},
+            "deck_template": "", "logo": "", "logo_dark": "", "page": "A4"}
 }

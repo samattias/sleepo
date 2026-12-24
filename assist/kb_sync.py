@@ -219,9 +219,8 @@ def remove(con, source, paths, doc_prefix):
     for p in paths:
         r = con.execute("SELECT id FROM items WHERE source_id=? AND external_id=?", (source, p)).fetchone()
         if r:
-            con.execute("DELETE FROM mentions WHERE ref_type='item' AND ref_id=?", (r["id"],))
-            con.execute("UPDATE fact_sources SET item_id=NULL WHERE item_id=?", (r["id"],))
-            con.execute("DELETE FROM items WHERE id=?", (r["id"],))
+            from . import lineage
+            lineage.forget_items(con, [r["id"]])   # with its links, cards and graph touches (assist/lineage.py)
         con.execute("DELETE FROM documents WHERE id=?", (doc_prefix + p,))
 
 
@@ -233,9 +232,8 @@ def note(b):
 
 def how(con, cfg):
     """Sources' line on how this repository is read, kept in step with this module (written only when it differs)."""
-    text = (f"The live '{cfg['repo']}' repository through the {org.section('kb', {}).get('connector') or 'knowledge-base'} connector, read "
-            f"only: every week the full refresh lists it and reads every note (assist kb-sync); records are built in code and a note "
-            f"no longer in the repository is removed.")
+    from . import source_status
+    text = source_status.about(cfg["source"]).get("how") or "Every note, read only, once a week."
     r = con.execute("SELECT how FROM sources WHERE id=?", (cfg["source"],)).fetchone()
     if r and r["how"] != text:
         con.execute("UPDATE sources SET how=? WHERE id=?", (text, cfg["source"]))

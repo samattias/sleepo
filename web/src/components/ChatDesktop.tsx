@@ -71,7 +71,7 @@ function DesktopCard({ r }: { r: DesktopReq }) {
           <button onClick={() => answer(true)} disabled={!!busy || !n} className={btnClass('primary', 'sm')}>
             {busy === 'allow' ? 'Allowing…' : n === r.steps.length ? (n === 1 ? 'Allow' : `Allow all ${n}`) : `Allow ${n} of ${r.steps.length}`}</button>
           <button onClick={() => answer(false)} disabled={!!busy} className={btnClass('ghost', 'sm')}>{busy === 'decline' ? 'Declining…' : "Don't allow"}</button>
-          <span className="text-[11.5px] text-ink3">Nothing happens until you allow it{r.steps.length > 1 ? '; untick a step to leave it out' : ''}.</span>
+          <span className="text-[12px] text-ink3">Nothing happens until you allow it{r.steps.length > 1 ? '; untick a step to leave it out' : ''}.</span>
         </div>)}
     </div>
   )
@@ -93,14 +93,14 @@ function Step({ s, i, waiting, on, toggle, show }: { s: DesktopStep; i: number; 
       <Icon size={14} className="mt-[2px] shrink-0 text-ink2" aria-hidden />
       <div className="min-w-0 flex-1 text-[12.5px] leading-snug">
         <div className="text-ink">{s.label}</div>
-        {s.detail.length > 0 && <div className="mt-0.5 flex flex-col text-[11.5px] text-ink3">
+        {s.detail.length > 0 && <div className="mt-0.5 flex flex-col text-[12px] text-ink3">
           {(many && !open ? s.detail.slice(0, 2) : s.detail).map((d, j) => <span key={j} className="truncate" title={d}>{d}</span>)}
           {many && <button onClick={() => setOpen(!open)} className="self-start text-ink2 hover:text-ink">{open ? 'Fewer' : `and ${s.detail.length - 2} more`}</button>}
         </div>}
-        {s.warn && <div className="mt-0.5 flex items-start gap-1 text-[11.5px] text-hot"><TriangleAlert size={12} className="mt-px shrink-0" aria-hidden />{s.warn}</div>}
-        {s.progress && s.state === 'running' && <div className="mt-0.5 text-[11.5px] text-ink2">{s.progress}</div>}
-        {s.state === 'done' && s.result && <div className="mt-0.5 text-[11.5px] text-ink2">{s.result[0].toUpperCase() + s.result.slice(1)}</div>}
-        {s.state === 'failed' && s.error && <div className="mt-0.5 text-[11.5px] text-hot">{s.error[0].toUpperCase() + s.error.slice(1)}</div>}
+        {s.warn && <div className="mt-0.5 flex items-start gap-1 text-[12px] text-hot"><TriangleAlert size={12} className="mt-px shrink-0" aria-hidden />{s.warn}</div>}
+        {s.progress && s.state === 'running' && <div className="mt-0.5 text-[12px] text-ink2">{s.progress}</div>}
+        {s.state === 'done' && s.result && <div className="mt-0.5 text-[12px] text-ink2">{s.result[0].toUpperCase() + s.result.slice(1)}</div>}
+        {s.state === 'failed' && s.error && <div className="mt-0.5 text-[12px] text-hot">{s.error[0].toUpperCase() + s.error.slice(1)}</div>}
       </div>
       {s.state === 'done' && !!s.out?.length && s.do !== 'show' && s.do !== 'open' &&
         <button onClick={show} title="Show in Finder" aria-label={`Show the result of step ${i + 1} in Finder`} className={btnClass('ghost', 'icon', 'text-ink2')}><FolderOpen size={14} /></button>}

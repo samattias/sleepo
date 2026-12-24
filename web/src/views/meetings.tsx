@@ -9,7 +9,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { api, type Meeting } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
 import { JoinButton } from '@/components/JoinButton'
-import { Empty, GroupRow, Loading, Table, Tag } from '@/components/ui'
+import { Empty, GroupRow, Loading, RowOpen, Table, Tag } from '@/components/ui'
 import { usePageTitle, useSearchSync } from '@/lib/nav'
 import { CalendarGrid, MeetingPanel, REPLY_LABEL, ViewSwitch, calViewKey, toolBtn, unconfirmed, useSlots, type Slot } from '@/views/calendar'
 
@@ -53,7 +53,7 @@ export function MeetingsPage({ event, open: openParam }: { event?: string; open?
   // It runs in the background on the server (assist/calrefresh.py): a run started before this page opened, or one this page
   // started before you left it, is picked up and followed, and the page reloads its data when it ends.
   const reload = () => { for (const k of ['calendar', 'meetings', 'prep', 'today', 'followups', 'transcript']) qc.invalidateQueries({ queryKey: [k] }) }
-  const refresh = useMutation({ mutationFn: api.calendarRefresh, onSuccess: (st) => { qc.setQueryData(['calendar-refresh'], st); reload() },   // the run it followed is the latest state
+  const refresh = useMutation({ meta: { quiet: true }, mutationFn: api.calendarRefresh, onSuccess: (st) => { qc.setQueryData(['calendar-refresh'], st); reload() },   // the run it followed is the latest state
     onError: () => qc.invalidateQueries({ queryKey: ['calendar-refresh'] }) })
   const calJob = useQuery({ queryKey: ['calendar-refresh'], queryFn: api.calendarRefreshState, retry: true, retryDelay: 2000,   // a check during a server restart is retried
     refetchInterval: (q) => (q.state.data?.running ? 2000 : false) })
@@ -137,12 +137,12 @@ function Row({ s, m, st, names, brief, actions, onOpen }: { s: Slot; m?: Meeting
     <tr className="cursor-pointer hover:[&>td]:bg-panel2" onClick={onOpen}>
       <td className="whitespace-nowrap tabular-nums text-ink2">{format(s.start, 'HH:mm')}–{format(s.end, 'HH:mm')}</td>
       <td>
-        <div className="flex items-start gap-1.5">{m && <Mic size={13} className="mt-1 shrink-0" aria-label="recorded" />}<b>{title}</b></div>
+        <div className="flex items-start gap-1.5">{m && <Mic size={13} className="mt-1 shrink-0" aria-label="recorded" />}<RowOpen className="font-bold">{title}</RowOpen></div>
         {names.length > 0 && <div className="text-[12.5px] text-ink2">with {names.slice(0, 6).join(', ')}{names.length > 6 ? ` +${names.length - 6}` : ''}</div>}
       </td>
       <td className="whitespace-nowrap">
         <Tag tone={STATUS[st]?.tone ?? 'plain'}>{STATUS[st]?.label ?? st}</Tag>
-        {unconfirmed(s.event) && <div className="mt-1 inline-flex items-center gap-1 text-[11.5px] text-ink2"><CircleDashed size={11} aria-hidden />{REPLY_LABEL[s.event!.reply!]}</div>}
+        {unconfirmed(s.event) && <div className="mt-1 inline-flex items-center gap-1 text-[12px] text-ink2"><CircleDashed size={11} aria-hidden />{REPLY_LABEL[s.event!.reply!]}</div>}
         {brief && s.event && s.end > new Date() && <div className="mt-1 text-[12px] font-medium">Brief ready</div>}
         {actions !== undefined && <div className="mt-1 text-[12px] font-medium">{actions ? `${actions} action${actions > 1 ? 's' : ''} to take` : 'Nothing to do'}</div>}
       </td>
@@ -165,7 +165,7 @@ function CalRefresh({ pulled, busy, error, onRun }: { pulled: string; busy: bool
         {busy ? 'Reading the calendar and Granola…' : last ? ago(last) : ''}</span>
       <button onClick={onRun} disabled={busy} title="Read the calendar from Calendar.app (moved meetings, declined ones, your replies) and Granola's new meeting notes now. Takes about half a minute."
         className={cn(toolBtn, 'px-2.5 disabled:opacity-60')}>
-        <RefreshCw size={13} aria-hidden className={cn(busy && 'animate-spin')} />Refresh</button>
+        <RefreshCw size={13} aria-hidden className={cn(busy && 'animate-spin')} />Check calendar</button>
       {error && <span role="alert" className="text-[12px] text-hot">{error}</span>}
     </span>
   )

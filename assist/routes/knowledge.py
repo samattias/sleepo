@@ -4,13 +4,24 @@ import re
 import subprocess
 
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from ..web import _nocache, con, snapshot
+from ..web import _nocache, con, json_only, snapshot
 
 router = APIRouter()
+
+
+@router.get("/api/knowledge/summary")
+def api_knowledge_summary():
+    """Knowledge › Summary (assist/knowledge_summary.py): everything SleePO holds, counted. Reads only."""
+    from .. import knowledge_summary
+    c = con()
+    try:
+        return _nocache(knowledge_summary.build(c))
+    finally:
+        c.close()
 
 
 @router.get("/api/initiatives")
@@ -22,6 +33,82 @@ def api_initiatives():
         return _nocache(initiatives.portfolio(c))
     finally:
         c.close()
+
+
+class BetIn(BaseModel):
+    name: Optional[str] = None
+    goal: Optional[str] = None
+    weight: Optional[int] = None
+    words: Optional[str] = None   # "churn, renewal"
+
+
+@router.post("/api/initiatives", dependencies=[Depends(json_only)])
+def api_bet_add(body: BetIn):
+    """Add a bet (assist/bets.py), then file under it what SleePO already holds on it, in the background."""
+    from .. import bets, initiatives
+    c = con()
+    try:
+        got = bets.save(c, [{k: v for k, v in body.dict(exclude_unset=True).items() if v is not None}])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        c.close()
+    if not got:
+        raise HTTPException(400, "A bet needs a name.")
+    return {"slug": got[0], "job": initiatives.start("fill", got[0])["id"]}
+
+
+@router.get("/api/initiatives/aside")
+def api_bets_aside():
+    """The bets set aside, to bring back. Reads only."""
+    from .. import bets
+    c = con()
+    try:
+        return _nocache(bets.aside(c))
+    finally:
+        c.close()
+
+
+@router.post("/api/initiatives/{slug}/edit", dependencies=[Depends(json_only)])
+def api_bet_edit(slug: str, body: BetIn):
+    """Change a bet's name, goal, weight or search words: only what is sent. When what it is found by changes, SleePO looks
+    through what it holds again, in the background."""
+    from .. import bets, initiatives
+    c = con()
+    try:
+        was = initiatives.by_slug(c, slug)
+        bets.save(c, [{**{k: v for k, v in body.dict(exclude_unset=True).items() if v is not None}, "slug": slug}])
+        now = initiatives.by_slug(c, slug)
+        look = bool(now["active"]) and (now["match_regex"] != was["match_regex"] or ((now["name"], now["goal"]) != (was["name"], was["goal"]) and bets.needs_words(c, now)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        c.close()
+    return {"ok": True, "job": initiatives.start("fill", slug)["id"] if look else None}
+
+
+class AsideIn(BaseModel):
+    aside: bool = True
+
+
+@router.post("/api/initiatives/{slug}/aside", dependencies=[Depends(json_only)])
+def api_bet_aside(slug: str, body: AsideIn):
+    """Take a bet off the list, or bring it back. Nothing filed under it is lost."""
+    from .. import bets
+    c = con()
+    try:
+        if not bets.set_aside(c, slug, body.aside):
+            raise HTTPException(404, "That bet is no longer there.")
+    finally:
+        c.close()
+    return {"ok": True}
+
+
+@router.post("/api/initiatives/{slug}/fill", dependencies=[Depends(json_only)])
+def api_bet_fill(slug: str):
+    """Look through what SleePO holds for what belongs to this bet (one tool-free run); followed as an initiative job."""
+    from .. import initiatives
+    return {"job": initiatives.start("fill", slug)["id"]}
 
 
 @router.get("/api/initiatives/jobs/{jid}")

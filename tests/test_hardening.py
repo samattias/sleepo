@@ -1,6 +1,7 @@
 """Fixes from the 13 Oct 2026 code review: what pull runs may do (assist/api.py), previews and file routes, pulls that do not
 say they are complete, bundles loaded once, actions that come back, Sam's chat answers, the calendar merge.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import sqlite3
@@ -34,7 +35,8 @@ class PullPermissions(unittest.TestCase):
         self.assertIn("Edit(inbox/**)", api.ALLOWED)
         self.assertEqual(api.PULL_MODE, "default")   # acceptEdits would accept any edit in the folder
         self.assertIn("Edit(.git/**)", api.PROTECTED)
-        self.assertEqual(api.PULL_SETTINGS, ["--setting-sources", "user,project"])   # not settings.local.json ("pnpm build *")
+        self.assertEqual(api.PULL_SETTINGS[:2], ["--setting-sources", "user,project"])   # not settings.local.json ("pnpm build *")
+        self.assertIn("guard.py", api.PULL_SETTINGS[3])   # every command and file is checked first (tests/test_guard.py)
 
     def test_prompts_merge_the_calendar_through_the_cli(self):
         self.assertIn("assist.cli calendar-merge", api.PULL_PROMPTS["chat"])

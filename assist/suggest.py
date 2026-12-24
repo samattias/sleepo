@@ -14,12 +14,10 @@ from zoneinfo import ZoneInfo
 
 from . import db
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
-from . import profile
-
-from . import pipeline
+from . import pipeline, profile, soul
 from .person_page import _shown
 
-LONDON = profile.zone()
+LONDON = profile.HERE
 PERSONAL = profile.PERSONAL   # the user's personal meetings are out of scope (the profile)
 SAM = db.ME_ADDRESS   # the one definition, assist/db.py
 ONE_TO_ONE = profile.ONE_TO_ONE   # "Sam <> Ann 1:1" → "Ann" (the user's first name: assist/profile.py)
@@ -62,9 +60,8 @@ def build(con, now=None):
     names = {a.lower(): n for a, n in con.execute("SELECT a.alias, p.name FROM people_aliases a JOIN people p ON p.id=a.person_id WHERE a.alias LIKE '%@%'")}
 
     # ---- today: focus, the next meeting, the last one
-    actions = con.execute("SELECT COUNT(*) FROM todo WHERE status='open'").fetchone()[0]
     add("today", "focus", "What should I focus on today?", "What should I focus on today, and why? Rank the few things that matter most.",
-        f"{_plural(actions, 'action')} ranked" if actions else None, 90, "focus")
+        None, 90, "focus")
     for r in con.execute("SELECT ts, payload FROM items WHERE kind='event' AND noise=0 AND ts >= ? AND ts <= ? ORDER BY ts",
                          (iso(now - timedelta(minutes=10)), iso(now + timedelta(days=3)))):
         p = json.loads(r["payload"] or "{}")
@@ -113,7 +110,10 @@ def build(con, now=None):
         "Which of my key people have I been in touch with less than usual lately, and who should I reach out to this week?", None, 24, "reach")
 
     # ---- open items: replies, promises due, pending decisions, the stale ones
-    replies = con.execute("SELECT COUNT(*) FROM loops WHERE kind='reply' AND status='open' AND dup_of IS NULL").fetchone()[0]
+    # the Inbox's own count (one definition: it said 8 while this said 13, 23 Dec 2026), and the chat messages owed an answer
+    from . import replies as mail
+    replies = sum(1 for m in mail.inbox(con) if m["needs_reply"])
+    replies += con.execute("SELECT COUNT(*) FROM loops WHERE kind='reply' AND fact_type='chat' AND status='open' AND dup_of IS NULL").fetchone()[0]
     add("open", "reply", "Which emails need a reply from me?",
         "Which emails and messages need a reply from me, most important first, with a one-line suggested answer for each?",
         f"{_plural(replies, 'reply', 'replies')} owed" if replies else None, 44 + replies * 3 if replies else 14, "replies")
@@ -141,13 +141,14 @@ def build(con, now=None):
     q = (today.month - 1) // 3 + 1
     last_q, last_y = (q - 1, today.year) if q > 1 else (4, today.year - 1)
     prev_q, prev_y = (last_q - 1, last_y) if last_q > 1 else (4, last_y - 1)
-    add("numbers", "numbers", f"How did Q{last_q} go by region versus Q{prev_q}?",
-        f"How did Q{last_q} {last_y} go by region versus Q{prev_q} {prev_y}? New business, renewals and win rate, with what stands out.",
-        None, 34, "quarter")
     try:
         deals = pipeline.listing(con)["opportunities"]
     except Exception:   # no Salesforce pull yet
         deals = []
+    if deals:   # nothing to compare without a CRM
+        add("numbers", "numbers", f"How did Q{last_q} go by region versus Q{prev_q}?",
+            f"How did Q{last_q} {last_y} go by region versus Q{prev_q} {prev_y}? New business, renewals and win rate, with what stands out.",
+            None, 34, "quarter")
     month = today.strftime("%Y-%m")
     closing = [d for d in deals if (d["close_date"] or "").startswith(month)]
     overdue = [d for d in deals if d["overdue"]]
@@ -171,8 +172,11 @@ def build(con, now=None):
             f"weight {bets['weight']} · {_plural(bets['n'], 'item')} in 14 days", 30 + (bets["weight"] or 0) * 2, "bet")
 
     # ---- reflect: the plan, the ideas, the time
-    add("reflect", "v2mom", "How am I doing against my V2MOM?",
-        "How am I doing against my V2MOM measures? Be candid: where am I on track, behind, or without evidence either way?", None, 26, "v2mom")
+    plan = "plan" if USER.plan_title == "Plan" else re.sub(r"\s*\b20\d\d\b", "", USER.plan_title).strip() or "plan"   # by the name they gave it: V2MOM, OKRs
+    f = db.ASSIST / USER.plan_file
+    if f.is_file() and any(x.strip() and not x.startswith("#") for x in soul.filled(f.read_text(errors="replace")).splitlines()):
+        add("reflect", "v2mom", f"How am I doing against my {plan}?",
+            f"How am I doing against my {plan} measures? Be candid: where am I on track, behind, or without evidence either way?", None, 26, "v2mom")
     meetings = con.execute("SELECT COUNT(*) FROM meetings WHERE status != 'personal' AND starts_at >= ?", (iso(now - timedelta(days=14)),)).fetchone()[0]
     add("reflect", "idea", "What new ideas came up in my meetings?",
         "What new product ideas or innovation topics came up in my meetings over the last two weeks, who raised them, and which are worth pursuing?",
@@ -181,8 +185,8 @@ def build(con, now=None):
         "Where has my time gone over the last two weeks (meetings, mail, chat) compared with the weights of my bets? Where am I over- or under-invested?",
         None, 21, "time")
     add("reflect", "doc", "Write my weekly update as a Word document",
-        f"Write my weekly update for {USER.manager_first} as a Word document: what moved on each bet this week, what is at risk, the decisions "
-        "I need from him, and what I am doing next. Short, in my voice.", "makes a .docx", 23, "weekly-docx")
+        f"Write my weekly update{f' for {USER.manager_first}' if profile.get()['manager'] else ''} as a Word document: what moved on each bet this week, what is at "
+        "risk, the decisions I need, and what I am doing next. Short, in my voice.", "makes a .docx", 23, "weekly-docx")
 
     out.sort(key=lambda x: -x["score"])
     return {"groups": [{"key": k, "label": v} for k, v in GROUPS], "items": out}

@@ -1,6 +1,7 @@
 """The chat's file tools (assist/chat_tools.py) and its workspace guard: Office files read with their numbers, files made only
 inside the conversation's folder, originals never edited, paths outside the allowed places refused.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import os
 import tempfile
 import time
@@ -24,14 +25,63 @@ class ChatTools(unittest.TestCase):
         chat_tools.FILE_ROOTS = [self.docs, self.space]
         claude_open.WORKSPACE = self.space
         os.environ["ASSIST_CHAT_WORKSPACE"] = str(self.ws)
+        self.no_brand = mock.patch("assist.brand_docs.brand", return_value=None)   # never the user's org pack
+        self.no_brand.start()
 
     def tearDown(self):
+        self.no_brand.stop()
         chat_tools.FILE_ROOTS, claude_open.WORKSPACE, env = self.saved
         if env is None:
             os.environ.pop("ASSIST_CHAT_WORKSPACE", None)
         else:
             os.environ["ASSIST_CHAT_WORKSPACE"] = env
         self.tmp.cleanup()
+
+    def test_hidden_key_and_private_files_are_not_read(self):
+        for n in (".env", ".ssh/id_rsa", "server.pem", "Internal Investigation/a.txt", "Enque\u0302te/a.txt"):
+            f = self.docs / n
+            f.parent.mkdir(exist_ok=True)
+            f.write_text("private")
+            self.assertIsNone(chat_tools.allowed_path(str(f)), n)
+        (self.ws / ".plan.json").write_text("{}")   # its own working files are
+        self.assertIsNotNone(chat_tools.allowed_path(str(self.ws / ".plan.json")))
+
+    def test_a_personal_meeting_is_not_read_as_a_file(self):
+        d = self.docs / "Granola Export" / "transcripts"
+        d.mkdir(parents=True)
+        for n in ("a [abc123].md", "b [def456].md"):
+            (d / n).write_text("words")
+        with mock.patch.object(chat_tools, "personal_notes", lambda: ["abc123"]):
+            self.assertIsNone(chat_tools.allowed_path(str(d / "a [abc123].md")))
+            self.assertIsNotNone(chat_tools.allowed_path(str(d / "b [def456].md")))
+
+    def test_a_page_turned_into_word_fetches_nothing(self):
+        """An image address in it could carry text out."""
+        (self.ws / "x.html").write_text("<p>Hello</p><img src='https://example.org/?q=secret'>")
+        with mock.patch.object(chat_tools.subprocess, "run", wraps=chat_tools.subprocess.run) as run:
+            self.assertIn("Made", chat_tools.ask_make("x.html", "docx"))
+        self.assertIn("-noload", run.call_args[0][0])
+
+    def test_only_documents_open_from_the_chat(self):
+        from assist import chat
+        for n in ("a.docx", "run.terminal", "page.html", "book.xlsm"):
+            (self.ws / n).write_text("x")
+        with mock.patch.object(chat, "thread", lambda tid: {"workspace": str(self.ws)}), mock.patch.object(chat.subprocess, "run") as run:
+            self.assertTrue(chat.open_file("t", "a.docx")["ok"])
+            for n in ("run.terminal", "page.html", "book.xlsm"):
+                with self.assertRaises(ValueError, msg=n):
+                    chat.open_file("t", n)
+                chat.open_file("t", n, reveal=True)
+            self.assertEqual([c[0][0][1] == "-R" for c in run.call_args_list], [False, True, True, True])
+
+    def test_the_pages_policy(self):
+        from assist import api
+        rule = dict((x.strip().split(" ", 1) + [""])[:2] for x in api.PAGE_CSP.split(";"))
+        self.assertEqual((rule["script-src"], rule["connect-src"], rule["img-src"]), ("'self'", "'self'", "'self' data: blob:"))
+        from assist.routes.mail import api_mail_frame
+        frame = api_mail_frame().headers["content-security-policy"]
+        self.assertIn("default-src 'none'", frame)
+        self.assertNotIn("script-src", frame)
 
     def test_excel_round_trip_keeps_numbers(self):
         (self.ws / "deals.csv").write_text('Account,ACV\nKnapp,120000\n"Sun, Planning",45000.5\n')
@@ -83,6 +133,19 @@ class ChatTools(unittest.TestCase):
         self.assertEqual([f["name"] for f in chat._made(self.ws, t0)], ["brief.docx"])
         answer = "Done.\n\n```changes\n[{\"type\": \"loop\", \"id\": 1, \"status\": \"done\"}]\n```\n\n```followups\n[\"Next?\"]\n```\n"
         self.assertEqual(chat.FOLLOWUPS.sub("", answer).strip(), "Done.")
+
+
+class WriteRule(unittest.TestCase):
+    def test_a_plain_folder_is_named_as_it_is(self):
+        self.assertEqual(chat._write_rule(Path("/Users/x/SleePO Workspace/2026-12-22 chat plan")),
+                         "Edit(//Users/x/SleePO Workspace/2026-12-22 chat plan/**)")
+
+    def test_brackets_in_the_title_do_not_break_the_rule(self):
+        for name in ("the document (word) Milo shared", "ELT meeting (la", "[draft] plan, v2"):
+            rule = chat._write_rule(f"/Users/x/SleePO Workspace/{name}")
+            inner = rule[len("Edit("):-1]
+            self.assertFalse(set("()[],") & set(inner), rule)
+            self.assertEqual(len(inner), len(f"//Users/x/SleePO Workspace/{name}/**"))   # one "?" per character, no wider
 
 
 class ReadByLink(unittest.TestCase):

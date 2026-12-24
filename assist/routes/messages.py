@@ -1,11 +1,9 @@
 """The Messages page: Teams and Slack conversations and drafting a reply in one (moved from api.py, 22 Oct 2026)."""
-import json
-
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from ..web import ASSIST, _nocache, con, json_only
+from ..web import ASSIST, _nocache, _versions, con, json_only
 
 router = APIRouter()
 
@@ -48,28 +46,47 @@ def api_messages_recent(days: int = 7):
         c.close()
 
 
-@router.get("/api/chat")
-def api_chat(source: str = None, limit: int = 5000):
-    """Full message text, links and attachment metadata for Teams/Slack items that have them (last 30 days by policy)."""
+# ---- the page's list and the one conversation it shows (assist/conversations.py; 23 Dec 2026). Read only; declared before
+# /api/messages/{item_id}.
+@router.get("/api/messages/conversations")
+def api_conversations(noise: int = 0, q: str = ""):
+    """The conversation list, without message text; q narrows it to those whose name or messages hold it."""
+    from .. import conversations
     c = con()
     try:
-        where = "WHERE m.source_id=?" if source else ""
-        rows = c.execute("SELECT m.item_id, m.body_text, m.links_json, m.conversation_name, m.conversation_kind, m.author, m.sent_at FROM chat_messages m "
-                         f"{where} ORDER BY m.sent_at DESC LIMIT ?", ([source] if source else []) + [limit]).fetchall()
-        from .. import links
-        att, h = {}, links.held(c)
-        for a in c.execute("SELECT id, item_id, name, content_type, size, url FROM chat_attachments"):
-            att.setdefault(a["item_id"], []).append({"id": a["id"], "name": a["name"], "content_type": a["content_type"], "size": a["size"], "url": a["url"],
-                                                     "read": links.is_held(h, a["url"])})   # SleePO holds its text
-        from .. import file_review   # a file reviewed in its conversation shows folded there (components/InlineReview.tsx)
-        done = file_review.summaries([a["id"] for xs in att.values() for a in xs])
-        for xs in att.values():
-            for a in xs:
-                a["review"] = done.get(a["id"])
-        return {str(r["item_id"]): {"body": r["body_text"], "links": json.loads(r["links_json"] or "[]"), "attachments": att.get(r["item_id"], []),
-                                    "sent_at": r["sent_at"]} for r in rows}
+        return _nocache(conversations.listing(c, bool(noise), q[:200], _versions()[0]))
     finally:
         c.close()
+
+
+@router.get("/api/messages/conversation")
+def api_conversation(key: str, noise: int = 0, q: str = "", app: str = "", limit: int = 80, include: Optional[int] = None):
+    """The newest messages of one conversation, in full with their links and files."""
+    from .. import conversations
+    if app and app not in conversations.APPS:
+        raise HTTPException(400, "app is teams or slack")
+    c = con()
+    try:
+        t = conversations.thread(c, key, bool(noise), q[:200], app, limit, include, _versions()[0])
+    finally:
+        c.close()
+    if not t:
+        raise HTTPException(404, "No such conversation.")
+    return _nocache(t)
+
+
+@router.get("/api/messages/find/{item_id}")
+def api_find_message(item_id: int, noise: int = 0):
+    """The conversation a message is in, for a link to it (?open=)."""
+    from .. import conversations
+    c = con()
+    try:
+        at = conversations.find(c, item_id, bool(noise), _versions()[0])
+    finally:
+        c.close()
+    if not at:
+        raise HTTPException(404, "No such message.")
+    return _nocache(at)
 
 
 # ---- reviewing a file shared in a conversation (assist/file_review.py; Sam, 29 Oct 2026). Nothing is sent.
@@ -223,6 +240,19 @@ def api_message_chat(item_id: int):
         return message_chat.start(c, item_id)
     except ValueError as e:
         raise HTTPException(404, str(e))
+    finally:
+        c.close()
+
+
+@router.get("/api/messages/to")
+def api_message_to(name: str):
+    """Where a new message to a colleague goes, for one the chat wrote to someone SleePO holds no conversation with
+    (```teams to=<name>): their name and the link that opens their Teams chat, "" when it cannot be told. Reads only."""
+    from .. import person_page, relevance
+    c = con()
+    try:
+        p = relevance.resolve(c, name[:200])
+        return {"name": p["name"] if p else name[:200], "link": person_page.teams_chat(person_page.email_of(c, p["id"])) if p else ""}
     finally:
         c.close()
 

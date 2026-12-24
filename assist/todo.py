@@ -19,11 +19,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import db
+from .promptkit import untrusted
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
 
 SAM = db.ME_STRICT   # the user's address (assist/profile.py)
 MAX_ITEMS = 12
-PROMPT_VERSION = "todo-2026-10-13c"   # + soul rules in full (were cut off) and the CPO soul; earlier: deliverables as create actions
+PROMPT_VERSION = "todo-2026-12-24"   # 24 Dec: the user's sign-off; + soul rules in full (were cut off) and the CPO soul; earlier: deliverables as create actions
 
 
 def _clip(t, n):
@@ -32,8 +33,8 @@ def _clip(t, n):
 
 
 def _read(rel, n):
-    p = db.ASSIST / rel
-    return _clip(p.read_text(), n) if p.exists() else ""
+    from . import soul
+    return _clip(soul.read(rel), n)
 
 
 def context(con):
@@ -260,7 +261,7 @@ One message action = one recipient: its "label", "to"/"user" and greeting name t
 messages to several people (ask Finley for the draft, then tell Milo the date), give one message action per person,
 in the order {USER.first} should send them; never address one person's message to someone else.
 Only use email addresses that appear in the context; otherwise leave "to" empty and write [FILL: recipient]. Write drafts in
-{USER.first}'s voice: short, direct, decision-first, no filler. Use [FILL: …] for anything you do not know. For a "check" or "decide"
+{USER.first}'s voice: short, direct, decision-first, no filler, an email signed "{USER.signoff}". Use [FILL: …] for anything you do not know. For a "check" or "decide"
 item an action may be a draft prompt. Never invent facts; never promise dates on {USER.first}'s behalf without [FILL: date].
 The [E12]/[L45]-style codes are for "refs" only: never write them in titles, "why" or drafts — name the thing instead (e.g. "your commitment to send the deck").
 """
@@ -272,6 +273,13 @@ def _parse(text):
         raise ValueError("no JSON array in the model output")
     items = json.loads(m.group(0))
     return [x for x in items if isinstance(x, dict) and x.get("title")][:MAX_ITEMS]
+
+
+def signed(body):
+    """An email a model wrote, closed the way the user signs: 21 of 129 suggested ones ended with the bare first name (24 Dec 2026)."""
+    head, nl, last = (body or "").rstrip().rpartition("\n")
+    bare = last.strip().lower() in (USER.first.lower(), USER.name.lower())
+    return f"{head}{nl}{USER.signoff}" if nl and bare and USER.signoff and "\n" not in USER.signoff else body
 
 
 def _clean_actions(acts, known_urls=None, known_docs=None):
@@ -387,7 +395,7 @@ def generate(con, log=print):
     run = db.start_run(con, "assist:todo", PROMPT_VERSION, None, {"chars": len(text), "refs": len(refs)})
     con.commit()   # never hold a write transaction while the model runs (minutes): it would lock the database
     try:
-        out = _run_model(INSTRUCTIONS + "\n\n# CONTEXT\n" + text, db.ASSIST, purpose="todo")
+        out = _run_model(INSTRUCTIONS + "\n\n# CONTEXT\n" + untrusted("context", text), db.ASSIST, purpose="todo")   # fenced (review of 14 Dec 2026, 4.7)
         items = _parse(out)
     except Exception as e:
         db.finish_run(con, run, output_json={"error": str(e)[-400:]})

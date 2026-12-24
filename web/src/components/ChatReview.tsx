@@ -39,7 +39,7 @@ function Src({ k, refs }: { k: string; refs: ReviewRecord['refs'] }) {
   const Icon = ICON[r.kind] ?? CircleDot
   return (
     <a href={r.url ? `#${r.url}` : undefined} title={[r.title, r.label, r.date].filter(Boolean).join(' · ')}
-      className="mx-0.5 inline-flex max-w-[15rem] items-center gap-1 rounded-full border border-line bg-panel px-1.5 py-px align-baseline text-[11.5px] font-medium text-ink no-underline hover:border-ink hover:bg-accent hover:text-onaccent">
+      className="mx-0.5 inline-flex max-w-[15rem] items-center gap-1 rounded-full border border-line bg-panel px-1.5 py-px align-baseline text-[12px] font-medium text-ink no-underline hover:border-ink hover:bg-accent hover:text-onaccent">
       <Icon size={11} className="shrink-0" aria-hidden /><span className="truncate">{r.label}</span></a>)
 }
 const Cited = ({ text, refs }: { text: string; refs: ReviewRecord['refs'] }) =>
@@ -64,8 +64,8 @@ function Tracked({ c, text, on, onKeep, onDrop, onReword }: {
         {c.before && <span className="text-ink2">{c.before}</span>}
         <del className={cn(kept ? 'text-ink3 decoration-hot' : 'text-ink no-underline')}>{c.find}</del>
         {editing
-          ? <textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={Math.min(5, Math.max(1, Math.ceil(draft.length / 60)))} autoFocus
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(draft) } if (e.key === 'Escape') { setDraft(text); setEditing(false) } }}
+          ? <textarea aria-label="The new wording" value={draft} onChange={(e) => setDraft(e.target.value)} rows={Math.min(5, Math.max(1, Math.ceil(draft.length / 60)))} autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(draft) } if (e.key === 'Escape') { e.preventDefault(); setDraft(text); setEditing(false) } }}
               onBlur={() => done(draft)} className="my-0.5 block w-full resize-y rounded-md border border-ink bg-bg px-1.5 py-0.5 text-[13px] outline-none" />
           : <ins onDoubleClick={() => { if (onReword) { setDraft(text); setEditing(true) } }} title={onReword ? 'Double-click to reword' : undefined}
               className={cn('rounded px-0.5 no-underline', kept ? 'bg-accent/45' : 'text-ink3 line-through')}>{text}</ins>}
@@ -105,7 +105,7 @@ export function ReviewCard({ attId, focus = '', live = false, onReply }: { attId
   const [making, setMaking] = useState(false)
   const askRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['review', attId] }); qc.invalidateQueries({ queryKey: ['chat'] }) }
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['review', attId] }); qc.invalidateQueries({ queryKey: ['msgs'] }) }
   // written on the server and kept with the file: a review the server started (Review in Messages) is followed here too
   const run = useJob(`assist-review:${attId}`, api.reviewJob, { onDone: () => { refresh(); setAsk(''); setAgain(false) }, onError: (m) => setErr(m || 'No review came back. Try again.'), every: 3000 })
   const st = q.data
@@ -132,7 +132,7 @@ export function ReviewCard({ attId, focus = '', live = false, onReply }: { attId
       <div className="flex items-center gap-2 border-b border-line2 px-3 py-2">
         <FileText size={15} aria-hidden className="shrink-0" />
         <div className="min-w-0 flex-1"><div className="truncate font-semibold" title={name}>{name}</div>
-          <div className="truncate text-[11.5px] text-ink2">Review{st?.shared_by && ` · shared by ${st.shared_by}`}{rec && !run.busy && ` · ${ago(rec.created_at)}`}
+          <div className="truncate text-[12px] text-ink2">Review{st?.shared_by && ` · shared by ${st.shared_by}`}{rec && !run.busy && ` · ${ago(rec.created_at)}`}
             {rec && ` · ${rec.review.comments.length} comment${rec.review.comments.length === 1 ? '' : 's'}`}</div></div>
         {st?.url && <a href={st.url} target="_blank" rel="noopener" title="Open the file in SharePoint" className="rounded-full p-1 text-ink2 hover:bg-panel2 hover:text-ink"><ExternalLink size={13} aria-hidden /></a>}
         <button onClick={() => setFolded(!folded)} aria-label={folded ? 'Show the review' : 'Fold the review'} className="rounded-full p-1 text-ink2 hover:bg-panel2 hover:text-ink">
@@ -154,7 +154,7 @@ export function ReviewCard({ attId, focus = '', live = false, onReply }: { attId
           {live && !rec && !run.busy && <p className="text-ink2">The review starts when this answer is done.</p>}
           {(!rec || again) && !run.busy && !(live && !rec) && <div className="mb-1">
             <div className="relative" data-dictate>
-              <textarea ref={askRef} value={ask} onChange={(e) => setAsk(e.target.value)} rows={1}
+              <textarea ref={askRef} aria-label="Ask for a change" value={ask} onChange={(e) => setAsk(e.target.value)} rows={1}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go() } }}
                 placeholder={`Anything to look for beyond what ${first} asked? (optional)`}
                 className="w-full resize-none rounded-lg border border-line bg-bg px-2.5 py-1.5 pr-8 text-[13px] outline-none focus:border-ink" />
@@ -205,7 +205,7 @@ export function ReviewCard({ attId, focus = '', live = false, onReply }: { attId
 function CommentRow({ c, rec, save }: { c: Comment; rec: ReviewRecord; save: (b: { decisions?: Record<string, boolean>; replace?: Record<string, string> }) => void }) {
   const [copied, setCopied] = useState(false)
   const made = rec.output?.applied[c.id]
-  const tag = (t: string, cls = '') => <span className={cn('rounded-full border border-line px-1.5 text-[10.5px] leading-[17px] text-ink2', cls)}>{t}</span>
+  const tag = (t: string, cls = '') => <span className={cn('rounded-full border border-line px-1.5 text-[12px] leading-[17px] text-ink2', cls)}>{t}</span>
   return (
     <li className="py-2 first:pt-0 last:pb-0">
       <div className="mb-0.5 flex flex-wrap items-center gap-1">
@@ -217,7 +217,7 @@ function CommentRow({ c, rec, save }: { c: Comment; rec: ReviewRecord; save: (b:
       {c.find && <Tracked c={c} text={rec.replace[c.id] ?? c.replace} on={!!rec.decisions[c.id]}
         onKeep={() => save({ decisions: { [c.id]: true } })} onDrop={() => save({ decisions: { [c.id]: false } })} onReword={(t) => save({ replace: { [c.id]: t } })} />}
       {c.suggested && <div className="mt-1.5 rounded-lg border border-dashed border-line px-2.5 py-1.5">
-        <div className="mb-0.5 flex items-center gap-1.5 text-[11.5px] text-ink3">Suggested text: SleePO could not find where it goes, so put it in yourself
+        <div className="mb-0.5 flex items-center gap-1.5 text-[12px] text-ink3">Suggested text: SleePO could not find where it goes, so put it in yourself
           <button onClick={async () => { try { await navigator.clipboard.writeText(c.suggested); setCopied(true) } catch { /* no clipboard */ } }}
             className={cn(pill, 'ml-auto text-ink2')}>{copied ? <Check size={12} aria-hidden /> : <ClipboardCopy size={12} aria-hidden />}{copied ? 'Copied' : 'Copy'}</button></div>
         {c.suggested}</div>}

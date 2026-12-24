@@ -8,7 +8,7 @@ import { Compass, Eye, Loader2, MessageCircleQuestion, Pin, RefreshCw, Scale, Sh
 import { api, type StrategyThought } from '@/lib/api'
 import { useAgents } from '@/lib/agents'
 import { cn } from '@/lib/util'
-import { Loading } from '@/components/ui'
+import { Wait } from '@/components/ui'
 import { FilterBar, FilterRow, Opt } from '@/components/FilterBar'
 import { TZ, LOCALE } from '@/lib/time'
 
@@ -27,7 +27,7 @@ function Thought({ t, i, mark, onMark }: { t: StrategyThought; i: number; mark?:
   return (
     <article className={cn('border bg-panel', mark === 'pinned' ? 'border-ink shadow-[4px_4px_0_0_var(--ink)]' : 'border-line', mark === 'dismissed' && 'opacity-50')}>
       <header className="flex items-start gap-3 px-5 pt-4">
-        <span className={cn('mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] font-medium', T.cls)}><T.icon size={12} />{T.label}</span>
+        <span className={cn('mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] font-medium', T.cls)}><T.icon size={12} />{T.label}</span>
         <button onClick={() => setOpen(!open)} className="min-w-0 flex-1 text-left">
           <h2 className="text-[16.5px] font-semibold leading-snug">{t.title}</h2>
           <div className="mt-0.5 text-[12px] text-ink2">{t.horizon} · {t.confidence} confidence{mark === 'discussed' ? ' · discussed' : ''}</div>
@@ -69,7 +69,7 @@ export function Strategy({ head }: { head?: ReactNode } = {}) {
   const running = agents.data?.running.some((r) => r.key === 'strategy')
   const [pick, setPick] = useState(0)
   const [filter, setFilter] = useState('')
-  const run = useMutation({ mutationFn: () => api.agentRun('strategy'), onSettled: () => qc.invalidateQueries({ queryKey: ['agents'] }) })
+  const run = useMutation({ meta: { quiet: true }, mutationFn: () => api.agentRun('strategy'), onSettled: () => qc.invalidateQueries({ queryKey: ['agents'] }) })
   const mark = useMutation({
     mutationFn: ({ id, index, m }: { id: number; index: number; m: string }) => api.strategyMark(id, index, m),
     onSettled: () => qc.invalidateQueries({ queryKey: ['strategy'] }),
@@ -78,7 +78,7 @@ export function Strategy({ head }: { head?: ReactNode } = {}) {
   const [wasRunning, setWasRunning] = useState(false)
   if (running && !wasRunning) setWasRunning(true)
   if (!running && wasRunning) { setWasRunning(false); qc.invalidateQueries({ queryKey: ['strategy'] }); setPick(0) }
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const memos = q.data.memos
   const cur = memos[pick]
   const thoughts = (cur?.memo.thoughts ?? []).map((t, i) => ({ t, i, mark: cur.marks[String(i)] }))

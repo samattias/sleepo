@@ -31,7 +31,8 @@ QUICKLOOK = {"doc", "docx", "rtf", "ppt", "pptx", "xls", "xlsx", "csv", "key", "
 OFFICE_WEB = {"doc", "docx", "ppt", "pptx", "xls", "xlsx"}
 TEXT_EXT = {"md", "markdown", "mdx", "txt", "text"}   # read as text, Markdown rendered (the app's DocViewer), never Quick Look's raw view
 MISS_SECS = 300   # an original that is not there, or a preview that could not be made, is not looked for again for 5 minutes
-_MISSES = {}
+HUNG_SECS = 86400   # a file Quick Look never finishes with: not for a day
+_MISSES = {}   # key -> when it may be asked again
 
 
 def _ext(name):
@@ -60,15 +61,25 @@ def _attachment_row(con, doc_id):
 
 def _missed(key):
     """True while a miss recorded for this key is recent (a list's thumbnails and live reloads ask again and again)."""
-    t = _MISSES.get(key)
-    return t is not None and time.time() - t < MISS_SECS
+    return time.time() < _MISSES.get(key, 0)
 
 
-def _miss(key):
+def _miss(key, secs=MISS_SECS):
     now = time.time()
-    for k in [k for k, t in _MISSES.items() if now - t >= MISS_SECS]:
+    for k in [k for k, t in _MISSES.items() if now >= t]:
         _MISSES.pop(k, None)
-    _MISSES[key] = now
+    _MISSES[key] = now + secs
+
+
+def _quick_look(args, d, timeout):
+    """Run Quick Look into the folder d. True unless it never finished (24 Dec 2026: one deck kept it for the whole 30 s, the
+    request failed, and every visit to Documents waited for it again)."""
+    try:
+        subprocess.run(["qlmanage", *args], capture_output=True, timeout=timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        _miss(("made", str(d)), HUNG_SECS)
+        return False
 
 
 def attachment_mode(name, has_source):
@@ -203,7 +214,8 @@ def thumbnail(con, doc_id, size=480):
             return None
         d.mkdir(parents=True, exist_ok=True)
         _prune()
-        subprocess.run(["qlmanage", "-t", "-s", str(size), "-o", str(d), str(p)], capture_output=True, timeout=30)
+        if not _quick_look(["-t", "-s", str(size), "-o", str(d), str(p)], d, 12):
+            return None
     hit = list(d.glob("*.png"))
     if not hit:
         _miss(("made", str(d)))
@@ -226,7 +238,8 @@ def quicklook(con, doc_id):
             return None
         d.mkdir(parents=True, exist_ok=True)
         _prune()
-        subprocess.run(["qlmanage", "-p", "-o", str(d), str(p)], capture_output=True, timeout=60)
+        if not _quick_look(["-p", "-o", str(d), str(p)], d, 60):
+            return None
     hit = list(d.glob("*.qlpreview"))
     if not (hit and (hit[0] / "Preview.html").exists()):
         _miss(("made", str(d)))

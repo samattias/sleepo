@@ -63,13 +63,13 @@ export function AssistPill({ target, actions, quick = [], field, onAction, busy,
   const Icon = ({ a }: { a: PillAction }) => spins(a) ? <RefreshCw size={14} className="animate-spin" aria-hidden /> : a.icon ? <a.icon size={14} aria-hidden /> : null
   const meta = actions.find((a) => a.meta)
   const noteEl = note && <span className="text-[12px] text-ink3 max-sm:hidden">{note}</span>
-  return (
-    <div className={className}>
+  return (   // with a field, a narrow pill (a phone, a slim panel) gives the field a row of its own: beside two actions it shrank to nothing (24 Dec 2026)
+    <div className={cn(field && '@container/pill', className)}>
       <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1.5', field && 'flex-nowrap')}>
         <div role="group" aria-label="Ask SleePO" data-dictate={field ? true : undefined}
-          className={cn('inline-flex items-center gap-0.5 rounded-[22px] bg-accent p-1 pl-1.5 text-onaccent shadow-[0_2px_10px_-6px_rgba(0,0,0,0.35)]', field ? 'min-w-0 flex-1' : 'flex-wrap')}>
+          className={cn('inline-flex items-center gap-0.5 rounded-[22px] bg-accent p-1 pl-1.5 text-onaccent shadow-[0_2px_10px_-6px_rgba(0,0,0,0.35)]', field ? 'min-w-0 flex-1 @max-[27rem]/pill:flex-wrap @max-[27rem]/pill:justify-end @max-[27rem]/pill:gap-y-1' : 'flex-wrap')}>
           <Logo size={24} animate={working !== null || actions.some((a) => a.busy)} className="mr-1 shrink-0 rounded-full" />
-          {field && <div className="mr-0.5 flex min-w-0 flex-1 items-center rounded-[18px] bg-bg pr-1">
+          {field && <div className="mr-0.5 flex min-w-0 flex-1 items-center rounded-[18px] bg-bg pr-1 @max-[27rem]/pill:basis-[calc(100%-2.5rem)]">
             <textarea ref={box} rows={1} value={details} aria-label={field.label} placeholder={field.placeholder}
               onChange={(e) => setDetails(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go((e.metaKey || e.ctrlKey) && meta ? meta : actions[0]) } }}

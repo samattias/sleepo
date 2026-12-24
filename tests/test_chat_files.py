@@ -1,6 +1,7 @@
 """Files shared in Teams chats (assist/chat_files.py): which ones are read (direct and group chats, a readable format, not held
 yet, never one person's HR matters, three tries) and how what the run read is stored, so the attachment counts as read.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

@@ -147,15 +147,38 @@ def similar(a, b):
     return _alike(_words(a), _words(b))
 
 
+# what the reading runs write where a name should be: "source" was the only name 302 of 450 sources had (24 Dec 2026)
+NAMELESS = {"", "source", "src", "mail", "email", "e-mail", "slack", "teams", "granola", "meeting", "notes", "note", "invite", "calendar", "chat",
+            "message", "page", "reminder", "link", "document", "doc", "file"}
+
+
+def source_name(con, label, r=None):
+    """What a source is called where the user sees it: the name it was given, or, when that says only what it is, its own: the
+    meeting, the email's subject, the chat. r: its item (id, kind, subject, meeting title as title)."""
+    if (label or "").strip().lower() not in NAMELESS or not r:
+        return (label or "").strip() or "source"
+    if r["kind"] == "note":
+        return r["title"] or r["subject"] or "Meeting"
+    if r["kind"] in ("mail", "sent"):
+        return f"Mail: {r['subject'] or '(no subject)'}"
+    if r["kind"] in ("chat", "channel"):
+        from . import conversations
+        c = conversations.describe(con, r["id"]) or {}
+        name = c.get("person") or c.get("title")
+        app = "Slack" if r["source_id"] == "slack" else "Teams"
+        return f"{app}: {name}" if name else f"{app} message"
+    return r["subject"] or (label or "").strip() or r["kind"]
+
+
 def _links(con, fact_type, fact_id):
     from .entities import item_link
     out, first = [], None
-    for r in con.execute("SELECT f.url, f.label, i.id, i.kind, i.ts, i.url AS iurl, i.subject, m.id AS meeting_id FROM fact_sources f "
+    for r in con.execute("SELECT f.url, f.label, i.id, i.kind, i.source_id, i.ts, i.url AS iurl, i.subject, m.id AS meeting_id, m.title FROM fact_sources f "
                          "LEFT JOIN items i ON i.id=f.item_id LEFT JOIN meetings m ON m.note_item_id=i.id WHERE f.fact_type=? AND f.fact_id=?",
                          (fact_type, fact_id)):
         if r["id"]:
             first = min(first, r["ts"]) if first else r["ts"]
-            out.append({"label": r["label"] or r["subject"] or r["kind"], "url": item_link({"id": r["id"], "kind": r["kind"], "url": r["iurl"], "meeting_id": r["meeting_id"]}),
+            out.append({"label": source_name(con, r["label"], r), "url": item_link({"id": r["id"], "kind": r["kind"], "url": r["iurl"], "meeting_id": r["meeting_id"]}),
                         "item_id": r["id"], "ts": r["ts"]})
         elif r["url"]:
             out.append({"label": r["label"] or "source", "url": r["url"]})
@@ -331,7 +354,7 @@ def sync(con, log=print):
                            origin_at=r["sent_at"], origin_basis="source", last_activity_at=r["sent_at"],
                            links=[{"label": f"{r['source_id'].title()}: {r['conversation_name']}", "url": r["web_link"] or f"#/messages?open={r['item_id']}", "item_id": r["item_id"]}])
         n_new += new
-    for l in con.execute("SELECT l.id, l.fact_id, c.source_id, c.conversation_id, c.conversation_name, c.conversation_kind, c.sent_at, c.body_text FROM loops l "
+    for l in con.execute("SELECT l.id, l.fact_id, c.source_id, c.conversation_id, c.conversation_name, c.conversation_kind, c.author, c.sent_at, c.body_text FROM loops l "
                          "JOIN chat_messages c ON c.item_id=l.fact_id WHERE l.fact_type='chat' AND l.status IN ('open','snoozed')").fetchall():
         if l["fact_id"] in asked:
             continue
@@ -486,13 +509,15 @@ def flag(con):
     """Suggestions on open items: possible duplicates first, then decide-or-drop for promises and waits older than 14 days,
     decisions older than 7 (by the date they started), and anything whose due date, stated or named in it, has passed."""
     duplicates(con)
-    for l in con.execute("SELECT id, kind, origin_at, due, suggestion FROM loops WHERE status='open'").fetchall():
+    for l in con.execute("SELECT id, kind, origin_at, due, suggestion, suggestion_note FROM loops WHERE status='open'").fetchall():
         age = _days(l["origin_at"])
         overdue = l["due"] and l["due"] < _now()[:10]
         if l["suggestion"] in (None, "decide_or_drop"):
             if (age is not None and age > AGE_LIMIT.get(l["kind"], 14)) or overdue:
-                note = f"Open {age} days" + (f", due {l['due']} has passed" if overdue else "") + "."
-                con.execute("UPDATE loops SET suggestion='decide_or_drop', suggestion_note=? WHERE id=?", (note, l["id"]))
+                due = datetime.fromisoformat(l["due"][:10]).strftime("%-d %b") if overdue else ""   # "23 Dec", as the app writes dates
+                note = f"Open {age} day{'' if age == 1 else 's'}" + (f"; it was due {due}" if due else "") + "."
+                if (l["suggestion"], l["suggestion_note"]) != ("decide_or_drop", note):   # a write on every pass reloaded every open tab
+                    con.execute("UPDATE loops SET suggestion='decide_or_drop', suggestion_note=? WHERE id=?", (note, l["id"]))
             elif l["suggestion"] == "decide_or_drop":
                 con.execute("UPDATE loops SET suggestion=NULL, suggestion_note=NULL WHERE id=?", (l["id"],))
 
@@ -547,16 +572,40 @@ def listing(con, include_closed_days=7):
     return [_row(con, r) for r in rows]
 
 
+INBOX_DAYS = 14   # how far back the Inbox lists what needs a response (replies.inbox)
+
+
+def worth_raising():
+    """SQL for the open items a brief, a draft or a summary raises. An answer to an email older than the Inbox's own 14 days
+    is not one: he never gave it, nobody asked again, and it is on no page he works from (24 Dec 2026: an October
+    "URGENT: last changes today" was still an open item in every brief with that person). It stays on Open items under
+    "decide or drop"; an email he put on the list himself stays everywhere."""
+    old = (datetime.now(timezone.utc) - timedelta(days=INBOX_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"(kind != 'reply' OR added_by_sam IS NOT NULL OR COALESCE(last_activity_at, origin_at) >= '{old}')"
+
+
 def open_for_people(con, person_ids, limit=12):
     if not person_ids:
         return []
-    q = f"SELECT * FROM loops WHERE status='open' AND person_id IN ({','.join('?' * len(person_ids))}) ORDER BY origin_at LIMIT ?"
+    # due first (soonest), then the most recently active: oldest-first with a cap meant a person with many open items had
+    # only their oldest reach a pack (review of 14 Dec 2026, DESIGN-MEMORY-REVIEW.md 4.6)
+    q = (f"SELECT * FROM loops WHERE status='open' AND {worth_raising()} AND person_id IN ({','.join('?' * len(person_ids))}) "
+         "ORDER BY (due IS NULL OR due=''), due, COALESCE(last_activity_at, origin_at) DESC LIMIT ?")
     return [_row(con, r) for r in con.execute(q, [*person_ids, limit])]
 
 
 def closed_since(con, since_iso, auto_only=True):
     q = "SELECT * FROM loops WHERE closed_at >= ?" + (" AND closed_by LIKE 'auto:%'" if auto_only else "") + " ORDER BY closed_at DESC"
     return [_row(con, r) for r in con.execute(q, (since_iso,))]
+
+
+def fact(con, ref):
+    """What an open item's reference stands for, (fact type, its id): l-7 is a row here, t-44 a commitment. None for any other."""
+    m = re.fullmatch(r"([lt])-(\d+)", str(ref or ""))
+    if not m:
+        return None
+    r = con.execute("SELECT fact_type, fact_id FROM loops WHERE id=?", (int(m.group(2)),)).fetchone() if m.group(1) == "l" else ("commitment", int(m.group(2)))
+    return tuple(r) if r else None
 
 
 def line(l, ref):

@@ -6,6 +6,7 @@ import { api } from './api'
 export type Profile = {
   full_name: string; first_name: string; emails: string[]; aliases: string[]; names: string[]; speaker_label: string
   role: string; role_short: string; pronouns: string; timezone: string; locale: string; signoff: string; spelling: string
+  timezone_follows?: boolean   // no zone picked on Personalisation: times follow this Mac, travel included
   second_timezone: string; second_timezone_label: string; manager: string; meeting_days: string; meeting_hours: string
   plan_file: string; plan_title: string; role_soul_file: string; manager_pronouns: string
 }

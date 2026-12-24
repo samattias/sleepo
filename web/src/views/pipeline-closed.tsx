@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, type ClosedDeal } from '@/lib/api'
 import { cn, usePersisted } from '@/lib/util'
-import { Card, Empty, Loading, Muted, Section, Tile } from '@/components/ui'
+import { Card, Empty, Muted, Section, Tile, Wait } from '@/components/ui'
 import { FilterBar, FilterRow, Opt, Segmented } from '@/components/FilterBar'
 import { viewEntity } from '@/components/EntityPanel'
 import { LOCALE } from '@/lib/time'
@@ -75,7 +75,7 @@ export function ClosedDeals() {
     return [...l].sort(by[sort])
   }, [scoped, f.outcome, f.kind, search, sort])
 
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   if (!deals.length) return <Empty>No closed deals yet. Run /salesforce.</Empty>
 
   const s = stats(scoped)
@@ -124,7 +124,7 @@ export function ClosedDeals() {
                     <button key={qq} onClick={() => setF({ ...f, period: f.period === qq ? 'ytd' : qq, region: r })}
                       title={`${REGION_LABEL[r] ?? r} · ${toDate(qq)}: ${usd(v)} won\nNew business ${usd(sp.nbV)} from ${sp.nb.length} deals (${pct(sp.nbV, v)})\nRenewals ${usd(sp.rnV)} from ${sp.rn.length} deals (${pct(sp.rnV, v)})`}
                       className="group flex h-full flex-1 flex-col items-center justify-end">
-                      <span className="mb-1 text-[11.5px] tabular-nums text-ink">{v ? usd(v) : '—'}</span>
+                      <span className="mb-1 text-[12px] tabular-nums text-ink">{v ? usd(v) : '—'}</span>
                       {v > 0 && <span className={cn('flex w-full max-w-10 flex-col-reverse border border-ink/40 group-hover:border-ink', !on && 'opacity-30')}>
                         <span className={NEW_BAR} style={{ height: `${barH(sp.nbV)}px` }} />
                         <span className={RENEWAL_BAR} style={{ height: `${barH(sp.rnV)}px` }} />
@@ -132,7 +132,7 @@ export function ClosedDeals() {
                     </button>)
                 })}
               </div>
-              <div className="mt-1 flex gap-2">{quarters.map((qq) => <span key={qq} className="flex-1 text-center text-[11.5px] text-ink3">{qq.slice(0, 2)}</span>)}</div>
+              <div className="mt-1 flex gap-2">{quarters.map((qq) => <span key={qq} className="flex-1 text-center text-[12px] text-ink3">{qq.slice(0, 2)}</span>)}</div>
               <div className="mt-2 text-[12px] text-ink3">New business {usd(rs.nbValue)} ({rs.nbWon}) · renewals {usd(rnValue)} ({rs.renewals.length}) · win rate {rs.winRate}</div>
             </Card>)
         })}

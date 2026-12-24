@@ -5,6 +5,7 @@ import path from 'node:path'
 
 const api = 'http://127.0.0.1:8765'
 export default defineConfig({
+  base: './',   // relative, so the same built files work at the server's root and in the website's demo folder
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
   server: {

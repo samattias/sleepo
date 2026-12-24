@@ -1,4 +1,5 @@
 """What Ask SleePO's floating button starts a chat with (assist/page_context.py, 16 Nov 2026): the thing open on the page."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile
@@ -33,6 +34,12 @@ class PageContext(unittest.TestCase):
         for path in ("/", "/tasks", "/messages", "/initiatives/nope", "/people/p-99", "/inbox?open=abc"):
             self.assertIsNone(P.resolve(self.con, path), path)
 
+    def test_an_open_draft_is_not_the_email_behind_it(self):
+        """24 Dec 2026: Drafts kept the Inbox's newest email in its address, and the assistant's button opened a chat about that."""
+        with mock.patch.object(P, "chip", lambda con, kind, ref, **k: {"kind": kind, "ref": ref}):
+            self.assertEqual(P.resolve(self.con, "/inbox?open=5"), {"kind": "email", "ref": "5"})
+            self.assertIsNone(P.resolve(self.con, "/inbox?draft=t-1349-0&open=5"))
+
     def test_a_direct_message_is_named_by_the_person_with_the_app(self):
         iid, _ = db.upsert_item(self.con, "slack", "msg:1", "message", "2026-11-16T10:00:00Z", subject="DM Jordan Noel")
         self.con.execute("INSERT INTO chat_messages (item_id, source_id, external_id, conversation_name, conversation_kind, author, sent_at, body_text)"
@@ -50,7 +57,7 @@ class PageContext(unittest.TestCase):
             with fake:
                 ok = chat._page_chip(self.con, {"path": "/initiatives/platform", "context": {"kind": "initiative", "ref": "platform"}}, ws)
                 self.assertEqual(ok["label"], "Platform")
-                self.assertIn(str(ws), ok["note"])
+                self.assertIn("“Page context.md” holds it in full", ok["note"])
                 self.assertEqual((ws / P.FILE).read_text(), "# Platform\n")
                 # a pill can name something the address does not hold: built from the database by kind and id
                 self.assertEqual(chat._page_chip(self.con, {"path": "/tasks", "context": {"kind": "person", "ref": "7"}}, ws)["label"], "Jordan Noel")

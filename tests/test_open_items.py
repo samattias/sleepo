@@ -1,5 +1,6 @@
 """Open items and Actions agree (assist/loops.py, assist/todo.py), replies have one definition (assist/replies.py), and
 people are matched by identity (assist/relevance.py). Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -21,9 +22,9 @@ class Base(unittest.TestCase):
         c = self.con
         c.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('outlook.inbox', 'outlook', 'i'), ('outlook.sent', 'outlook', 's')")
         c.executemany("INSERT INTO people(id, name) VALUES (?, ?)",
-                      [(1, "Rowan Lowell"), (2, "Sam Doe"), (3, "Pat Noel"), (4, "Glen Yardley"), (5, "Hollis Collins"), (6, "Gray Selby")])
+                      [(1, "Rowan Lowell"), (2, "Sam Doe"), (3, "Pat Noel"), (4, "Dana Talbot"), (5, "Dana Quill"), (6, "Gray Selby")])
         c.executemany("INSERT INTO people_aliases VALUES (?, ?)",
-                      [("rowan.lowell@acme.example", 1), ("rowan", 1), ("pat", 3), ("pat lee", 3), ("glen", 4), ("gray", 6)])
+                      [("rowan.lowell@acme.example", 1), ("rowan", 1), ("pat", 3), ("pat lee", 3), ("dana", 4), ("gray", 6)])
         c.commit()
         self.n = 0
 
@@ -104,6 +105,34 @@ class Duplicates(Base):
         loops.set_status(self.con, lid, "dropped")
         loops.set_status(self.con, lid, "open")
         self.assertEqual(self.con.execute("SELECT status FROM loops WHERE id=?", (lid,)).fetchone()[0], "open")
+
+
+class SourceNames(Base):
+    """A source is named by what it is, not "source" (24 Dec 2026)."""
+    def test_a_meeting_an_email_and_a_name_that_was_given(self):
+        i = self.mail("inbox", "rowan.lowell@acme.example", ["sam@acme.example"], "2027 budget", 2)
+        self.con.execute("UPDATE items SET subject='2027 budget' WHERE id=?", (i or self.n + 500,))
+        r = dict(self.con.execute("SELECT i.*, NULL AS title FROM items i ORDER BY id DESC LIMIT 1").fetchone())
+        self.assertEqual(loops.source_name(self.con, "source", r), "Mail: 2027 budget")
+        self.assertEqual(loops.source_name(self.con, "Budget sheet v2", r), "Budget sheet v2")
+        self.assertEqual(loops.source_name(self.con, "Granola", {**r, "kind": "note", "title": "Budget review with Rowan"}), "Budget review with Rowan")
+        self.assertEqual(loops.source_name(self.con, "", None), "source")
+
+    def test_an_old_unanswered_email_is_not_raised_again(self):
+        old = self.loop("reply", "Reply to Rowan: URGENT, last changes today", days=60, person=1, fact_type="mail")
+        new = self.loop("reply", "Reply to Rowan: the budget", days=3, person=1, fact_type="mail")
+        kept = self.loop("reply", "Reply to Rowan: the contract", days=60, person=1, fact_type="mail")
+        promise = self.loop("promise", "Send Rowan the scope note", days=60, person=1)
+        self.con.execute("UPDATE loops SET added_by_sam=? WHERE id=?", (ago(50), kept))
+        self.assertEqual({l["id"] for l in loops.open_for_people(self.con, [1])}, {new, kept, promise})
+        self.assertEqual(self.con.execute("SELECT status FROM loops WHERE id=?", (old,)).fetchone()[0], "open")   # still his to drop
+
+    def test_an_unchanged_flag_is_not_written_again(self):
+        self.loop("promise", "Send the scope note", days=20)
+        loops.flag(self.con)
+        n = self.con.total_changes
+        loops.flag(self.con)
+        self.assertEqual(self.con.total_changes, n)
 
 
 class ActionsAndOpenItems(Base):
@@ -187,7 +216,7 @@ class RepliesAndPeople(Base):
         self.assertIsNone(relevance.resolve(self.con, "pat@vendor.example"))
         self.assertEqual(relevance.resolve(self.con, "rowan.lowell@acme.example")["name"], "Rowan Lowell")
         self.assertEqual(relevance.resolve(self.con, "gray@acme.example")["name"], "Gray Selby")
-        self.assertIsNone(relevance.resolve(self.con, "glen@acme.example"))    # two Daniels: do not guess
+        self.assertIsNone(relevance.resolve(self.con, "dana@acme.example"))    # two Danas: do not guess
 
     def test_one_definition_of_needs_reply(self):
         self.mail("inbox", "rowan.lowell@acme.example", ["sam.doe@acme.example"], "Roadmap sign-off", 1)

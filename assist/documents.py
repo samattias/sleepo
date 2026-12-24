@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import db
+from . import entities
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
 from . import profile
 
@@ -127,7 +128,7 @@ def folders(con, docs):
     active = {r["slug"] for r in con.execute("SELECT slug FROM initiatives WHERE COALESCE(active, 1)=1")}
     links = {}   # item id -> [slugs], confirmed or shown links only (not keyword suggestions)
     for r in con.execute("SELECT m.ref_id, i.slug FROM mentions m JOIN initiatives i ON i.id=m.entity_id WHERE m.ref_type='item' AND m.entity_type='initiative' "
-                         "AND (m.verdict='confirmed' OR (m.verdict IS NULL AND m.confidence >= 0.6))"):
+                         f"AND {entities.shown_sql('m')}"):
         links.setdefault(r["ref_id"], []).append(r["slug"])
     for d in docs:
         f, c = filed.get(d["id"]), d.get("card")

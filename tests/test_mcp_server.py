@@ -1,6 +1,7 @@
 """SleePO's MCP server (assist/mcp_server.py): the protocol handshake and errors, read-only connections, Actions and open
 items read without the app's housekeeping writes, refs from app links, decide-or-drop ages, and memory kept inside memory/.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import os
 import sqlite3
 import tempfile

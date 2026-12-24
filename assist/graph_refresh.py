@@ -32,7 +32,7 @@ from . import db, graph_memory
 from .promptkit import USER, untrusted
 from .retention import RETENTION_DAYS
 
-PROMPT_VERSION = "graph-refresh-2026-11-17"
+PROMPT_VERSION = "graph-refresh-2026-12-14"   # 14 Dec: each change quotes its item; a quote not in the item drops the change
 STATE = db.db_path().parent / "jobs" / "graph_refresh.json"
 SCRATCH = Path("/tmp/assist-pull/graph-refresh")   # the review runs here: outside the Assist folder, whose long CLAUDE.md every run there reads
 LOCK = "graph-refresh"
@@ -43,6 +43,7 @@ MAX_RECORDS = 12          # per run
 BATCH = 6                 # records per review call
 MAX_ITEMS = 8             # new items shown per record (the rest count as read)
 STATUS_MIN_HOURS = 2      # a bet's status younger than this waits for the next run
+RECHECK_DAYS = {"initiative": 7, "topic": 3}   # a quiet record not reviewed for this long has its own sources read again
 BRIEF_SOON_HOURS = 4      # briefs are kept current for meetings starting within this
 MAX_BRIEFS = 2            # per run
 DAILY_USD = 5.0
@@ -235,6 +236,7 @@ def queue(con, now=None, limit=MAX_RECORDS):
             score = 6 + BRIEF_SOON_HOURS - hours
         out.append({"kind": kind, "id": eid, "name": name, "score": round(score + (2 if ceo else 0), 2), "record_at": rec,
                     "items": new, "event": soon.get(eid) if kind == "event" else None})
+    out += _rechecks(con, now, {(x["kind"], x["id"]) for x in out}, bets, tops)
     out.sort(key=lambda x: -x["score"])
     kept, briefs_n = [], 0
     for x in out:
@@ -244,6 +246,45 @@ def queue(con, now=None, limit=MAX_RECORDS):
             briefs_n += 1
         kept.append(x)
     return kept[:limit]
+
+
+def _rechecks(con, now, queued, bets, tops):
+    """Quiet records to check again against what they cite (review of 14 Dec 2026, DESIGN-MEMORY-REVIEW.md 4.3: a record
+    was reviewed only when new material arrived, so a wrong sentence in a quiet one stayed; Anthropic's "dreaming" and
+    Letta's sleep-time compute re-verify memory offline). A bet or topic last reviewed (or written) more than RECHECK_DAYS
+    ago gets its cited items read again; they rank below every record with new material, so they use spare room only."""
+    out = []
+    last = {}
+    if db.has_table(con, "graph_changes"):
+        for t, i, at in con.execute("SELECT entity_type, entity_id, MAX(reviewed_at) FROM graph_changes GROUP BY 1, 2"):
+            last[(t, i)] = at or ""
+    for kind, recs in (("initiative", bets), ("topic", tops)):
+        old = _iso(now - timedelta(days=RECHECK_DAYS[kind]))
+        for eid, r in recs.items():
+            if (kind, eid) in queued:
+                continue
+            rec = graph_memory.record_time(con, kind, eid, {})
+            if not rec or rec > old or last.get((kind, eid), "") > old:
+                continue
+            ids = []
+            if kind == "initiative":
+                u = con.execute("SELECT sources FROM initiative_updates WHERE initiative_id=? AND COALESCE(discarded,0)=0 ORDER BY drafted_at DESC LIMIT 1",
+                                (eid,)).fetchone()
+                ids = [x.get("ref_id") for x in json.loads((u["sources"] if u else None) or "[]") if x.get("ref_type") == "item"]
+            else:
+                for x in json.loads(r["sources_json"] or "[]"):
+                    if x.get("kind") in ("email", "mail", "chat", "message") and str(x.get("id", "")).isdigit():
+                        ids.append(int(x["id"]))
+            items = []
+            for iid in [i for i in ids if i][:MAX_ITEMS]:
+                it = con.execute("SELECT ts, from_name FROM items WHERE id=? AND noise=0", (iid,)).fetchone()
+                if it:
+                    items.append({"item_id": iid, "hop": 1, "via_type": None, "via_id": None, "reason": "re-check", "seen_at": _iso(now),
+                                  "arrived": None, "ts": it["ts"], "from_name": it["from_name"]})
+            if items:
+                out.append({"kind": kind, "id": eid, "name": r["name"] if kind == "initiative" else r["title"], "score": 0.5,
+                            "record_at": rec, "items": items, "event": None, "recheck": True})
+    return out
 
 
 # ---------------------------------------------------------------- 2. the review
@@ -327,7 +368,8 @@ Rules:
   a customer, a partner, revenue or the bet, a change of scope or owner. Material that repeats what the record says, scheduling,
   thanks, FYIs, newsletters and automated notices change nothing.
 - Each change is one sentence of at most 30 words that says who said or did it, citing the N reference(s) it comes from, only
-  references listed as new for that record. Mark it confirmed (written by the person who decides or does it, or by {USER.first}),
+  references listed as new for that record, with "quote": the words in that item that show it, copied exactly (at most 20 words).
+  A change no item's own words show is not a change: leave it out. Mark it confirmed (written by the person who decides or does it, or by {USER.first}),
   likely (reported by someone involved) or unverified (second hand, or a transcript that may have misheard a name or number).
 - For a topic that changed, also give its new "summary" (where it stands now, one sentence of at most 30 words) and "ask" (what is
   open on {USER.first} now, at most 18 words, or null when nothing is).
@@ -336,7 +378,7 @@ Rules:
 - {USER.spelling} spelling, plain words, no em dashes.
 
 Return ONLY JSON, one entry per record above:
-{{{{"records": [{{{{"ref": "R1", "verdict": "no change" | "changed", "changes": [{{{{"text": "...", "refs": ["N2"], "certainty": "confirmed" | "likely" | "unverified"}}}}],
+{{{{"records": [{{{{"ref": "R1", "verdict": "no change" | "changed", "changes": [{{{{"text": "...", "refs": ["N2"], "quote": "exact words from N2", "certainty": "confirmed" | "likely" | "unverified"}}}}],
 "summary": "topics only, when changed", "ask": "topics only, when changed"}}}}]}}}}"""
 
 
@@ -361,11 +403,28 @@ def prompt(con, batch):
             via = graph_memory._via(con, x["via_type"], x["via_id"]) if x["hop"] == 2 else ""
             lines.append(n + (f" ({via})" if via else ""))
         more = len(rec["items"]) - MAX_ITEMS
-        recs.append(f"## [{r}] {head}\nWhat it says now (written {_when(rec['record_at'])}): {now}"
+        recs.append(f"## [{r}] {head}" + (" (re-check: nothing new arrived; the items listed are the ones it cites. Change only "
+                                            "what they do not show, or what they show differently)" if rec.get("recheck") else "")
+                    + f"\nWhat it says now (written {_when(rec['record_at'])}): {now}"
                     + (f"\nNext to it: {near}" if near else "")
                     + f"\nNew for it: {', '.join(lines)}" + (f" (and {more} older not shown)" if more > 0 else ""))
     mat = "\n\n".join(f"[{n}] {_when(it['ts'])} · {it['type']} · {it['who'] or 'unknown'} · {it['title']}\n{it['text']}" for n, it in refs.items())
     return PROMPT.format(records="\n\n".join(recs), material=untrusted("material", mat), soul=soul.block("graph")), refs, allowed
+
+
+def _norm_words(t):
+    return " ".join(re.findall(r"[^\W_]+", (t or "").lower()))
+
+
+def _quoted(quote, texts):
+    """The quote appears in one of the cited items' texts, ignoring case, punctuation and spacing: at least four words of it,
+    or the whole of a shorter item."""
+    q = _norm_words(quote)
+    if not q:
+        return False
+    if len(q.split()) < 4:
+        return any(q == _norm_words(t) for t in texts)
+    return any(q in _norm_words(t) for t in texts)
 
 
 def clean(data, batch, refs, allowed):
@@ -386,6 +445,8 @@ def clean(data, batch, refs, allowed):
             cited = [n for n in dict.fromkeys(str(x) for x in c.get("refs") or []) if n in allowed[r]]
             if not cited:
                 continue   # a change must come from an item new for this record
+            if not _quoted(c.get("quote"), [refs[n].get("text") or "" for n in cited] + [refs[n].get("title") or "" for n in cited]):
+                continue   # and the item must say it: its quote, word for word (37% of facts were fully supported on 14 Dec 2026)
             facts.append({"text": _clip(re.sub(r"\s*\[N\d+\]", "", c["text"]), 240),
                           "certainty": c.get("certainty") if c.get("certainty") in CERTAINTY else "likely",
                           "items": [refs[n]["item_id"] for n in cited]})
@@ -472,6 +533,11 @@ def _apply_topic(con, rec, res, at, cache):
         sets["last_ts"] = newest
     sets["updated_at"] = at   # the record was rewritten from this review, even when only its sources grew
     con.execute(f"UPDATE topics SET {', '.join(k + '=?' for k in sets)} WHERE id=?", (*sets.values(), rec["id"]))
+    if sets.get("summary"):   # the topic's summary as a fact with time and its sources (assist/claims.py)
+        from . import claims
+        weakest = max((CERTAINTY.index(f["certainty"]) for f in res["facts"] if f["certainty"] in CERTAINTY), default=1)
+        claims.put(con, "topic", rec["id"], "summary", sets["summary"], sources=[{"ref_type": "item", "ref_id": i} for i in cited],
+                   said_by="SleePO", label=CERTAINTY[weakest])   # as sure as its least sure change
     return "topic"
 
 

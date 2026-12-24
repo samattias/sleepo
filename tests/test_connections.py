@@ -3,6 +3,7 @@ pull failed, and the Sources page still said Up to date. Now the sign-in state o
 `claude mcp list` (and any pull's init event), stored only when it changes, shown with what it stopped and what to do,
 and the sources it stopped are marked on Sources.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import subprocess
 import tempfile

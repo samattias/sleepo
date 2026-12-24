@@ -1,5 +1,6 @@
 """Teams and Slack reply drafts (assist/chat_reply.py): the prompt carries the conversation in order, Sam's chat voice for the
 right app, his own chat messages as style, and no email sign-off. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import tempfile
 import unittest
 from pathlib import Path

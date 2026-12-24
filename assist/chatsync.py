@@ -90,13 +90,18 @@ def _chat_name(con, names):
 
 
 NAME_SPLIT = re.compile(r"\s*(?:[,/+&;:]|\band\b)\s*", re.I)
+FULL_NAME = re.compile(r"^[^\W\d_][\w.'’-]*(?:\s+[^\W\d_][\w.'’-]*){1,3}$")
+MEETING_NAME = re.compile(r"^meeting chat\s*:?\s+(?!\()(.+)$", re.I)
 NAME_FILLER = {"group", "chat", "dm", "meeting", "teams", "slack", "channel", "with", "others", "other", "the", "you"}
 
 
 def _people_only(text, known, cid=""):
     """True when a name a pull gave a chat only lists people (known: lowercased words of people's names), counts, ids or
-    filler ("Gray Selby chat", "Rowan Lowell + 4", "Sam / Gray / Harper", "6db63e", a piece of the chat's id "AbCdEfGh")."""
+    filler ("Gray Selby chat", "Rowan Lowell + 4", "Sam / Gray / Harper", "6db63e", a piece of the chat's id "MThlNjBk")."""
     cid = (cid or "").lower()
+    parts = [x.strip() for x in text.split(",") if x.strip()]
+    if len(parts) > 1 and all(FULL_NAME.match(x) for x in parts) and any(all(w in known for w in re.findall(r"[\w'-]+", x.lower())) for x in parts):
+        return True   # a list of full names with someone SleePO does not know among them
     for part in NAME_SPLIT.split(text):
         for w in re.findall(r"[\w'-]+", part.lower()):
             if w not in known and w not in NAME_FILLER and not w.isdigit() and not re.fullmatch(r"[0-9a-f]{6,}", w) \
@@ -119,6 +124,23 @@ def _topic(name, known, cid=""):
     return None
 
 
+def _meeting(names, known, cid):
+    """A meeting chat's title, from the names the pulls gave it, newest first: the meeting's own title where one has it
+    ("Meeting chat: Sam <> Rowan 1:1"), else a topic; not a piece of the chat's id ("Meeting chat AbCdEf")."""
+    for n in names:
+        m = MEETING_NAME.match(PAREN.sub("", n or "").strip())
+        t = m.group(1).strip() if m else ""
+        if t and not PLAIN.match(t) and t.lower() not in cid.lower() and not ("," in t and _people_only(t, known, cid)):
+            return t
+    return next((t for t in (_topic(n, known, cid) for n in names) if t), None)
+
+
+def _members(name, known):
+    """The people a chat's name lists ("Group chat: Logan Ashby, Arden Foster"), without the user."""
+    n = CHAT_PREFIX.sub("", PAREN.sub("", re.sub(r"^teams\s+", "", (name or "").strip(), flags=re.I))).strip()
+    return [x.strip() for x in n.split(",") if FULL_NAME.match(x.strip()) and not _sam(x)] if "," in n else []
+
+
 def _first_name(author):
     """An author's first name; "Butler, Tom" is Tom Butler."""
     a = (author or "").strip()
@@ -138,6 +160,7 @@ def chat_titles(con, ids):
     if not ids:
         return {}
     known = {w for (n,) in con.execute("SELECT name FROM people WHERE COALESCE(name, '') != ''") for w in re.findall(r"[\w'-]+", n.lower())}
+    known |= {w for (n,) in con.execute("SELECT alias FROM people_aliases WHERE alias NOT LIKE '%@%'") for w in re.findall(r"[\w'-]+", n.lower())}
     q = ",".join("?" * len(ids))
     rows = con.execute(f"SELECT conversation_id, conversation_name, conversation_kind, author, sent_at FROM chat_messages "
                        f"WHERE conversation_id IN ({q}) ORDER BY sent_at DESC", ids).fetchall()
@@ -148,15 +171,16 @@ def chat_titles(con, ids):
     for cid, msgs in by.items():
         authors = [m["author"] for m in msgs if m["author"]]
         known_here = known | {w for a in authors for w in re.findall(r"[\w'-]+", a.lower())}
-        topic = _topic(msgs[0]["conversation_name"], known_here, cid)
+        meeting = cid.startswith("19:meeting_") or any(m["conversation_kind"] == "meeting" for m in msgs) \
+            or (msgs[0]["conversation_name"] or "").lower().startswith("meeting")
+        topic = _meeting(list(dict.fromkeys(m["conversation_name"] for m in msgs)), known_here, cid) if meeting \
+            else _topic(msgs[0]["conversation_name"], known_here, cid)
         counts = {}
         for a in authors:
             if not _sam(a):
                 counts[a] = counts.get(a, 0) + 1
-        firsts = list(dict.fromkeys(_first_name(a) for a in sorted(counts, key=lambda a: -counts[a])))
+        firsts = list(dict.fromkeys(_first_name(a) for a in [*sorted(counts, key=lambda a: -counts[a]), *_members(msgs[0]["conversation_name"], known_here)]))
         people = ", ".join(firsts[:4]) + (f" +{len(firsts) - 4}" if len(firsts) > 4 else "")
-        meeting = cid.startswith("19:meeting_") or any(m["conversation_kind"] == "meeting" for m in msgs) \
-            or (msgs[0]["conversation_name"] or "").lower().startswith("meeting")
         # one person so far reads like a direct message: say it is a group chat
         out[cid] = topic or (f"Meeting chat · {people}" if meeting and people else "Meeting chat" if meeting
                              else f"Group chat · {people}" if len(firsts) == 1 else people or "Group chat")
@@ -332,11 +356,9 @@ def purge(con, days, log=print):
         con.execute("DELETE FROM chat_fts WHERE rowid=?", (iid,))
         con.execute("DELETE FROM chat_messages WHERE item_id=?", (iid,))
         row = con.execute("SELECT retention FROM items WHERE id=?", (iid,)).fetchone()
-        if row and row["retention"] == FULL:
-            if con.execute("SELECT 1 FROM fact_sources WHERE item_id=? UNION SELECT 1 FROM mentions WHERE ref_type='item' AND ref_id=?", (iid, iid)).fetchone():
-                con.execute("UPDATE items SET text=NULL, subject='(message older than the retention period)' WHERE id=?", (iid,))
-            else:
-                con.execute("DELETE FROM items WHERE id=?", (iid,))
+        if row and row["retention"] == FULL:   # the message and what was derived from it alone (review of 14 Dec 2026: an
+            from . import lineage                # emptied shell was kept whenever a link pointed at it, 596 of them)
+            lineage.forget_items(con, [iid])
     if old:
         log(f"chat retention: purged {len(old)} full messages older than {days} days")
     return len(old)

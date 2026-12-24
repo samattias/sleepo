@@ -1,6 +1,7 @@
 """What SleePO remembers from what Sam tells it (assist/remember.py; Sam, 28 Oct 2026): only his own words, every memory
 quoting them, a newer statement replacing an older one, memories about other people expiring with RETENTION_DAYS, and the
 prompt block putting the people involved first. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -75,7 +76,7 @@ class Remember(unittest.TestCase):
         remember.add(self.con, "Gray prefers written agendas.", "preference", [5], ["briefs"])
         remember.add(self.con, "Lead briefs with the outcome.", "preference", [], ["briefs"])
         blk = remember.block(self.con, "drafts", "update for Glen", [4])
-        self.assertLess(blk.index(f"[M{a}]"), blk.index(f"[M{b}]"))
+        self.assertLess(blk.index(f"[U{a}]"), blk.index(f"[U{b}]"))
         self.assertNotIn("Gray", blk)          # another scope
         self.assertNotIn("Lead briefs", blk)
         self.assertNotIn("Glen", remember.block(self.con, "drafts", "pricing sheet", [5]))   # about someone not involved

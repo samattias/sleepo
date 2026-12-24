@@ -194,7 +194,19 @@ def text_for_context(con, doc_id, raw):
         return raw
     if c["sensitivity"] in ("hr-legal", "personal"):
         return f"[{c['kind']}, {c['sensitivity']}: not quoted] {c['title']}"
-    parts = [f"{c['title']} ({c['kind']}{', superseded by a newer version' if c.get('is_current') == 0 else ''}). {c['summary']}"]
+    if c.get("is_current") == 0:   # an old version: its facts may be out of date, so name the current one instead (review of 14 Dec 2026, 4.3)
+        cur = None
+        try:
+            vk = con.execute("SELECT version_key FROM doc_cards WHERE doc_id=?", (doc_id,)).fetchone()
+            if vk and vk[0]:
+                cur = con.execute("SELECT doc_id, title, doc_date FROM doc_cards WHERE version_key=? AND is_current=1 AND doc_id<>? LIMIT 1",
+                                  (vk[0], doc_id)).fetchone()
+        except Exception:
+            cur = None
+        return (f"{c['title']} ({c['kind']}): an older version, superseded"
+                + (f" by {cur['title']} [doc:{cur['doc_id']}]{' of ' + cur['doc_date'] if cur['doc_date'] else ''}" if cur else "")
+                + ". Its figures and decisions may be out of date: rely on the current version.")
+    parts = [f"{c['title']} ({c['kind']}). {c['summary']}"]
     if c["facts"]:
         parts.append("Facts: " + "; ".join(c["facts"]))
     if c["decisions"]:

@@ -7,15 +7,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Loader2, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import { api, type Memory, type MemoryKind } from '@/lib/api'
 import { cn } from '@/lib/util'
-import { Button, Loading, Segmented } from '@/components/ui'
-import { LOCALE } from '@/lib/time'
+import { Button, Segmented, Wait } from '@/components/ui'
+import { LOCALE, TZ } from '@/lib/time'
 import {  } from '@/lib/profile'
 
 const KIND: Record<MemoryKind, string> = { preference: 'Preference', fact: 'Fact', correction: 'Correction' }
 const SCOPES: [string, string][] = [['all', 'Everywhere'], ['drafts', 'Drafts'], ['briefs', 'Briefs'], ['tasks', 'Tasks'], ['chat', 'Ask SleePO']]
 const SOURCE: Record<string, string> = { chat: 'Ask SleePO', revise: 'What should change?', reply: 'Draft request', notes: 'Brief notes', ask: 'Request', sam: 'Typed here' }
-const day = (s: string | null) => (s ? new Date(s).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short' }) : '')
-const time = (s: string | null) => (s ? new Date(s).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never')
+const day = (s: string | null) => (s ? new Date(s).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', timeZone: TZ }) : '')
+const time = (s: string | null) => (s ? new Date(s).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: TZ }) : 'never')
 
 function ScopePicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const toggle = (k: string) => {
@@ -47,7 +47,7 @@ function Row({ m, onDeleted }: { m: Memory; onDeleted: (m: Memory) => void }) {
   const soon = m.expires_at && new Date(m.expires_at).getTime() - Date.now() < 7 * 86400000
   return (
     <li className="group border-b border-line2 px-4 py-3 last:border-b-0">
-      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+      <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[12px]">
         <span className={cn('rounded-full px-2 py-px font-medium', m.kind === 'correction' ? 'bg-hot/15 text-hot' : m.kind === 'fact' ? 'bg-ink text-bg' : 'bg-accent text-onaccent')}>{KIND[m.kind]}</span>
         <span className="text-ink2">{scopes}</span>
         {m.people.map((p) => <span key={p} className="rounded-full bg-panel2 px-2 py-px text-ink">{p}</span>)}
@@ -59,7 +59,7 @@ function Row({ m, onDeleted }: { m: Memory; onDeleted: (m: Memory) => void }) {
       </div>
       {edit ? (
         <div className="space-y-2">
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} autoFocus
+          <textarea aria-label="The memory" value={text} onChange={(e) => setText(e.target.value)} rows={2} autoFocus
             className="w-full resize-y rounded-xl border border-line bg-panel px-2.5 py-1.5 text-[14px] outline-none focus:border-ink" />
           <div className="flex flex-wrap items-center gap-2">
             <Segmented value={kind} onChange={setKind} options={[['preference', 'Preference'], ['fact', 'Fact'], ['correction', 'Correction']] as const} label="Kind" />
@@ -105,7 +105,7 @@ function AddBox() {
     <div className="mb-5 rounded-xl border border-line bg-panel p-3">
       <div className="flex items-start gap-2">
         <Plus size={16} className="mt-2 shrink-0 text-ink3" />
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={1} placeholder="Tell SleePO something to remember…" title="For example: never copy Jordan on partner pricing; Priya is back on 8 Nov"
+        <textarea aria-label="Something for SleePO to remember" value={text} onChange={(e) => setText(e.target.value)} rows={1} placeholder="Tell SleePO something to remember…" title="For example: never copy Jordan on partner pricing; Priya is back on 8 Nov"
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && text.trim()) { e.preventDefault(); add.mutate() } }}
           className="min-h-[36px] w-full resize-none bg-transparent py-1.5 text-[14px] outline-none placeholder:text-ink3" />
       </div>
@@ -115,7 +115,7 @@ function AddBox() {
           <ScopePicker value={scope} onChange={setScope} />
           <span className="flex flex-wrap items-center gap-1">
             {about.map((a) => <button key={a.id} onClick={() => setAbout(about.filter((x) => x.id !== a.id))} className="rounded-full bg-panel2 px-2 py-0.5 text-[12px]" title="Remove">{a.name} ×</button>)}
-            <input list="memory-people" value={who} onChange={(e) => { setWho(e.target.value); if ((people.data ?? []).some((p) => p.name === e.target.value)) pick(e.target.value) }}
+            <input aria-label="Who it is about" list="memory-people" value={who} onChange={(e) => { setWho(e.target.value); if ((people.data ?? []).some((p) => p.name === e.target.value)) pick(e.target.value) }}
               placeholder="About someone?" className="w-[150px] rounded-full bg-panel2 px-2.5 py-0.5 text-[12px] outline-none placeholder:text-ink3" />
             <datalist id="memory-people">{(people.data ?? []).filter((p) => p.status !== 'me').map((p) => <option key={p.id} value={p.name} />)}</datalist>
           </span>
@@ -133,7 +133,7 @@ export function MemoryPage() {
   const learn = useMutation({ mutationFn: api.memoryLearn, onSettled: () => qc.invalidateQueries({ queryKey: ['memory'] }) })
   const restore = useMutation({ mutationFn: (id: number) => api.memoryOp(id, 'restore'), onSuccess: () => { setGone(null); qc.invalidateQueries({ queryKey: ['memory'] }) } })
   const list = useMemo(() => (q.data?.memories ?? []).filter((m) => m.status === 'active' && (filter === 'all' || m.kind === filter)), [q.data, filter])
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const { learning, retention_days } = q.data
   const active = q.data.memories.filter((m) => m.status === 'active')
   const count = (k: MemoryKind) => active.filter((m) => m.kind === k).length

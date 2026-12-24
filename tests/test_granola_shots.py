@@ -1,6 +1,7 @@
 """Granola screenshots (assist/granola_shots.py): parsing the MCP's answers, placing a screenshot at its second of the
 recording, the pull (new screenshots only, personal meetings skipped, images saved) and the 30-day deletion.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import base64
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from assist import granola_shots as gs
+from assist import profile
 from assist.retention import RETENTION_DAYS
 
 G1 = "7354dbf2-0c05-534e-ddd4-320d81400c92"
@@ -63,6 +65,17 @@ class Parse(unittest.TestCase):
 
 
 class Place(unittest.TestCase):
+    def setUp(self):
+        profile.use({"timezone": "Europe/London"})
+
+    def tearDown(self):
+        profile.use(None)
+
+    def test_a_transcript_written_in_london_read_in_paris(self):
+        profile.use({"timezone": "Europe/Paris"})
+        start = 16 * 3600 + 2 * 60 + 50   # [16:02:50] on the London clock
+        self.assertEqual(gs.rel_seconds("2026-10-07T15:39:24.348Z", start, "2026-10-07T15:02:40Z"), 36 * 60 + 34)
+
     def test_capture_time_becomes_seconds_from_the_first_line(self):
         start = 16 * 3600 + 2 * 60 + 50   # first transcript line [16:02:50] London time (BST)
         self.assertEqual(gs.rel_seconds("2026-10-07T15:39:24.348Z", start), 36 * 60 + 34)

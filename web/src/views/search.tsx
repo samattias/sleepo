@@ -1,11 +1,11 @@
 // Search across everything: one ranked list with snippets, filters by kind, and every result opens the exact thing.
 // Query syntax: "exact phrase", type:email|meeting|transcript|doc|person|commitment|chat|attachment|event|library,
-// from:gray, after:2026-09-01, before:2026-10-01. Acronyms expand from the glossary (PLT ↔ Agentic Platform).
+// from:name, after:2026-09-01, before:2026-10-01. Acronyms expand from the glossary (PLT ↔ Agentic Platform).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { BookOpen, CalendarDays, CircleCheck, FileText, Mail, MessageSquare, Mic, Monitor, Paperclip, Map as MapIcon, Search as SearchIcon, Target, User, Video, type LucideIcon } from 'lucide-react'
-import { api, type SearchHit, type SearchResult } from '@/lib/api'
+import { api, type DocItem, type SearchHit, type SearchResult } from '@/lib/api'
 import { cn } from '@/lib/util'
 import { Empty, Loading, Muted } from '@/components/ui'
 import { Opt } from '@/components/FilterBar'
@@ -35,10 +35,12 @@ export function Hl({ text }: { text: string }) {
 
 export function useOpenHit() {
   const nav = useNavigate()
-  const docs = useQuery({ queryKey: ['documents'], queryFn: api.documents, staleTime: 300_000 })
-  return (h: SearchHit, q?: string) => {
-    if (h.url.startsWith('doc:')) { const d = docs.data?.find((x) => x.id === h.url.slice(4)); if (d) openDoc(d); return }
-    if (h.url.startsWith('http') && isTextName(h.url)) { const d = docs.data?.find((x) => x.url === h.url); if (d) { viewDoc(d); return } }
+  const qc = useQueryClient()
+  // the documents list (1.6 MB) is read when a document is opened: the search box is on every page and loaded it on each
+  const doc = async (test: (d: DocItem) => boolean) => (await qc.ensureQueryData({ queryKey: ['documents'], queryFn: api.documents, staleTime: 300_000 })).find(test)
+  return async (h: SearchHit, q?: string) => {
+    if (h.url.startsWith('doc:')) { const d = await doc((x) => x.id === h.url.slice(4)); if (d) openDoc(d); return }
+    if (h.url.startsWith('http') && isTextName(h.url)) { const d = await doc((x) => x.url === h.url); if (d) { viewDoc(d); return } }
     if (h.url.startsWith('http')) { window.open(h.url, '_blank', 'noopener'); return }
     if (h.kind === 'transcript' && q) { window.location.hash = `${h.url}?q=${encodeURIComponent(q.replace(/\b\w+:\S+/g, '').replace(/"/g, '').trim())}`; return }
     window.location.hash = h.url
@@ -67,9 +69,10 @@ export function SearchPage({ q }: { q: string }) {
       if (e.key === 'ArrowUp') { e.preventDefault(); setCur((c) => Math.max(c - 1, 0)) }
       if (e.key === 'Enter' && hits[cur]) open(hits[cur], q)
     }}>
+      <h1 className="sr-only">Search</h1>
       <form onSubmit={go} className="relative mb-3">
         <SearchIcon size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink2" />
-        <input autoFocus value={text} onChange={(e) => setText(e.target.value)} placeholder="Search people, meetings, emails, documents…"
+        <input autoFocus aria-label="Search everything SleePO holds" value={text} onChange={(e) => setText(e.target.value)} placeholder="Search people, meetings, emails, documents…"
           className="w-full rounded-full border border-line bg-panel py-2.5 pl-10 pr-4 text-[16px] text-ink outline-none placeholder:text-ink3 focus:border-ink focus:ring-2 focus:ring-accent" />
       </form>
       {q.trim().length < 2 ? <Tips /> : !data ? <Loading /> : <>
@@ -112,7 +115,7 @@ function Row({ h, i, on, onOpen, onHover }: { h: SearchHit; i: number; on: boole
 function Tips() {
   return (
     <div className="text-[12.5px] leading-relaxed text-ink3">
-      <code>"exact phrase"</code> · <code>type:email</code> · <code>from:gray</code> · <code>after:2026-09-01</code> · <code>before:…</code> · acronyms expand from the glossary
+      <code>"exact phrase"</code> · <code>type:email</code> · <code>from:name</code> · <code>after:2026-09-01</code> · <code>before:…</code> · acronyms expand from the glossary
     </div>
   )
 }

@@ -22,7 +22,7 @@ from . import db, entities
 from . import profile
 from .retention import RETENTION_DAYS
 
-CLIENT_ID = os.environ.get("ASSIST_GRAPH_CLIENT_ID", "78d54dbb-520b-2b5a-d3a4-336c38ccf41b")  # Microsoft Graph Command Line Tools (public client)
+CLIENT_ID = os.environ.get("ASSIST_GRAPH_CLIENT_ID", "14d82eec-204b-4c2f-b7e8-296a70dab67e")  # Microsoft Graph Command Line Tools (public client)
 AUTHORITY = "https://login.microsoftonline.com/" + os.environ.get("ASSIST_TENANT", "organizations")
 SCOPES = ["Mail.Read"]
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -196,7 +196,7 @@ def store(con, g, folder, m, pull_id):
     to, cc, bcc = _people(m.get("toRecipients")), _people(m.get("ccRecipients")), _people(m.get("bccRecipients"))
     sender_name = frm.get("name") or frm.get("address") or ""
 
-    pat = any(f.lower() in (p.get("address") or p.get("name") or "").lower() for p in to + cc for f in profile.get()["forwarded_mailboxes"] if f)   # a forwarded mailbox (the profile)
+    forwarded = any(f.lower() in (p.get("address") or p.get("name") or "").lower() for p in to + cc for f in profile.get()["forwarded_mailboxes"] if f)   # a forwarded mailbox (the profile)
     iid = _find_item(con, source_id, m)
     if iid:  # keep the gist / triage note and noise flag Claude wrote; fill what was missing
         con.execute("UPDATE items SET external_id=?, url=COALESCE(url, ?), from_name=COALESCE(NULLIF(from_name,''), ?), subject=COALESCE(NULLIF(subject,''), ?), "
@@ -205,7 +205,7 @@ def store(con, g, folder, m, pull_id):
     else:
         iid, _ = db.upsert_item(con, source_id, "mail:" + m["id"], "mail" if folder == "inbox" else "sent", ts, pull_id=pull_id,
                                 from_name=sender_name, subject=m.get("subject"), text=None, thread=m.get("conversationId"),
-                                url=m.get("webLink"), noise=pat, from_person_id=db.resolve_person(con, frm.get("address")) or db.resolve_person(con, frm.get("name")))
+                                url=m.get("webLink"), noise=forwarded, from_person_id=db.resolve_person(con, frm.get("address")) or db.resolve_person(con, frm.get("name")))
     # every address seen becomes an alias of a known person with the same name
     for p in [{"name": frm.get("name"), "address": frm.get("address")}] + to + cc:
         if p.get("address") and p.get("name") and entities.personal_address(p["address"]):   # not jira@ "from" whoever acted

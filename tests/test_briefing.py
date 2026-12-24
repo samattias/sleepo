@@ -2,6 +2,7 @@
 briefing keeps only sources that are in the pack, and "Ask about this in chat" starts a conversation whose first answer is
 the briefing and whose first question carries it (chat.seed).
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile
@@ -75,7 +76,7 @@ class Briefings(Base):
         self.assertIsNone(b["needs"])
         self.assertEqual(b["timeline"], [{"date": "2026-10-01", "what": "Asked", "ref": "E1"}])   # date from the source
         self.assertEqual([(p["name"], p["id"], p["title"]) for p in b["people"]], [("Rowan Lowell", "p-1", "Director")])
-        self.assertEqual(b["open"], [{"what": "Resourcing", "owner": "Sam", "ref": None}])      # kept, shown without a source
+        self.assertEqual(b["open"], [])      # an open point citing nothing in the pack is dropped (review of 14 Dec 2026, 4.7)
         self.assertEqual(b["read"], [{"doc": "sp-4", "why": "the old plan"}])
         self.assertEqual(b["watch"], ["Date unverified (unverified)"])
         self.assertEqual(b["questions"], ["What about resourcing?"])
@@ -111,15 +112,16 @@ class Briefings(Base):
 
         asked = []
 
-        def stream(message, session=None, page=None, workspace=None, thread=None):
+        def stream(message, session=None, page=None, workspace=None, thread=None, again=None, *rest):
             asked.append(message)
             yield {"type": "text", "text": "Friday."}
             yield {"type": "done", "session": "s-1", "secs": 1, "cost": 0}
-        with mock.patch.object(chat, "stream", stream):
+        with mock.patch.object(chat, "stream", stream), mock.patch.object(chat, "_sessions", lambda s: ["held"]):   # its session is still there
             list(chat.turn("When is it due?", out["thread"]))
             list(chat.turn("And who else?", out["thread"]))
         self.assertIn("<briefing>", asked[0])                                    # the first question carries the briefing
-        self.assertIn(str(Path(t["workspace"]) / "Briefing context.md"), asked[0])
+        self.assertIn('file="Briefing context.md"', asked[0])                    # and the material it was written from, in full
+        self.assertIn("# Context for a briefing", asked[0])
         self.assertTrue(asked[0].endswith("Sam's question: When is it due?"))
         self.assertEqual(asked[1], "And who else?")                              # then the session holds it
         self.assertEqual(chat.thread(out["thread"])["turns"][2]["text"], "When is it due?")

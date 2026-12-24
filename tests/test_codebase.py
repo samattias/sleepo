@@ -2,6 +2,7 @@
 base page and Ask SleePO's ask-code. Everything here runs on throwaway repositories in a temporary folder: never the real
 clones, the live database or the live jobs/ folder.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import os
 import sqlite3
 import subprocess
@@ -10,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from assist import chat, codebase, jobs
+from assist import codebase, guard, jobs
 
 ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
            GIT_COMMITTER_EMAIL="t@example.com", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
@@ -67,7 +68,7 @@ class Base(unittest.TestCase):
 class Urls(unittest.TestCase):
     def test_web_and_ssh_forms(self):
         self.assertEqual(codebase.web_url("git@gitlab.com:acme/nova-app.git"), "https://gitlab.com/acme/nova-app")
-        self.assertEqual(codebase.web_url("https://token@example.org/acme/main-app.git"), "https://gitlab.com/acme/main-app")
+        self.assertEqual(codebase.web_url("https://token@gitlab.com/acme/main-app.git"), "https://gitlab.com/acme/main-app")
         self.assertEqual(codebase.ssh_url("https://gitlab.com/acme/main-app.git"), "git@gitlab.com:acme/main-app.git")
         self.assertIsNone(codebase.ssh_url("git@gitlab.com:acme/x.git"))
 
@@ -124,8 +125,7 @@ class Reading(Base):
         self.assertIn("RoleManager.java", codebase.ask(["files", "roles", "java"]))
         self.assertIn("lines 1-4 of 4", codebase.ask(["read", "widget", "src/roles/RoleManager.java"]))
         self.assertIn("ask-code repos", codebase.ask(["nonsense"]))
-        self.assertIn("ask-code", chat.TOOLS)
-        self.assertTrue(any("ask-code" in a for a in chat.ALLOWED))
+        self.assertIn("mcp__sleepo__code", guard.CHAT_TOOLS)
 
 
 class Updating(Base):

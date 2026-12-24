@@ -2,6 +2,7 @@
 accepted, a step's close carries to its open item and back, the register's new items become suggestions that expire after
 30 days, the start-clean cutover archives what was open, and the Next view ranks by the scoring frame.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -44,6 +45,100 @@ class Base(unittest.TestCase):
 
     def get(self, tid):
         return self.con.execute("SELECT * FROM tasks WHERE id=?", (tid,)).fetchone()
+
+
+class RegisterWords(Base):
+    """A promise is suggested with what was said and where, not "You said you would (source)" (24 Dec 2026)."""
+    def register(self, **kw):
+        self.con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tasks_cutover_at', '2020-01-01T00:00:00Z')")
+        lid = self.loop("promise", "Decide where to cut the 2027 budget", person=1)
+        if "said_json" not in {r["name"] for r in self.con.execute("PRAGMA table_info(loops)")}:
+            self.con.execute("ALTER TABLE loops ADD COLUMN said_json TEXT")
+        for k, v in kw.items():
+            self.con.execute(f"UPDATE loops SET {k}=? WHERE id=?", (v, lid))
+        tasks._from_register(self.con, lambda *_: None)
+        return lid, self.con.execute("SELECT * FROM tasks WHERE loop_id=?", (lid,)).fetchone()
+
+    def test_it_says_what_was_said_and_where(self):
+        links = json.dumps([{"label": "Budget review with Rowan", "url": "#/meetings/m-7", "item_id": 71}])
+        lid, t = self.register(detail="Raised on 23 Dec: a cut of about 400K is likely.", links_json=links)
+        self.assertEqual(t["why"], "Raised on 23 Dec: a cut of about 400K is likely.")
+        src = json.loads(t["sources_json"])
+        self.assertEqual([(s["ref"], s["label"], s["url"], s["closes"]) for s in src],
+                         [("E71", "Budget review with Rowan", "#/meetings/m-7", False), (f"L{lid}", "Open item: Decide where to cut the 2027 budget", f"#/loops?open={lid}", True)])
+        # the moment is found later: the source then opens there, and a pass with nothing new writes nothing
+        self.con.execute("UPDATE loops SET said_json=? WHERE id=?", (json.dumps({"meeting_id": 7, "t": 409, "clock": "15:07", "quote": "we need to cut"}), lid))
+        tasks._from_register(self.con, lambda *_: None)
+        src = json.loads(self.get(t["id"])["sources_json"])
+        self.assertEqual((src[0]["ref"], src[0]["label"], src[0]["url"]), ("G7", "Budget review with Rowan · at 15:07", "#/meetings/m-7?t=409"))
+        n = self.con.total_changes
+        tasks._from_register(self.con, lambda *_: None)
+        self.assertEqual(self.con.total_changes, n)
+
+    def test_without_a_detail_it_says_who_and_where(self):
+        _, t = self.register(detail=None, links_json=json.dumps([{"label": "Mail: 2027 budget", "url": "#/mail?open=5", "item_id": 5}]))
+        self.assertEqual(t["why"], "You said you would: Mail: 2027 budget.")
+
+    def test_an_older_suggestion_gets_the_words(self):
+        lid, t = self.register(detail="Agreed with Rowan on 3 Dec.", links_json="[]")
+        self.con.execute("UPDATE tasks SET why='You said you would (source).' WHERE id=?", (t["id"],))
+        tasks._from_register(self.con, lambda *_: None)
+        self.assertEqual(self.get(t["id"])["why"], "Agreed with Rowan on 3 Dec.")
+
+
+class RegisterDecisions(Base):
+    """"Decide on X" from a meeting is the decision of the task about X, when it has one open (24 Dec 2026)."""
+    def go(self, *steps, title="Decide on Flowpilot launch"):
+        self.con.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tasks_cutover_at', '2020-01-01T00:00:00Z')")
+        t = tasks.create(self.con, {"title": "Decide what ships in Flowpilot launch", "subtasks": list(steps)})
+        lid = self.loop("promise", title)
+        tasks._from_register(self.con, lambda *_: None)
+        return t, lid, [(r["title"], r["status"], r["loop_id"]) for r in self.con.execute("SELECT * FROM tasks WHERE parent_id=? ORDER BY id", (t,))]
+
+    def test_it_joins_the_open_decision(self):
+        _, lid, steps = self.go({"title": "Ask Rafael for the cost", "kind": "chase", "owner": "Rafael"}, {"title": "Everyone, or partners first", "kind": "decide"})
+        self.assertEqual(steps, [("Ask Rafael for the cost", "open", None), ("Everyone, or partners first", "open", lid)])
+
+    def test_with_no_decision_or_two_it_is_suggested(self):
+        _, lid, steps = self.go({"title": "Read the notes"})
+        self.assertEqual(steps[-1], ("Decide on Flowpilot launch", "suggested", lid))
+
+    def test_two_decisions(self):
+        _, lid, steps = self.go({"title": "Everyone, or partners first", "kind": "decide"}, {"title": "Price or bundle", "kind": "decide"})
+        self.assertEqual(steps[-1], ("Decide on Flowpilot launch", "suggested", lid))
+
+    def test_other_work_on_the_subject_is_still_suggested(self):
+        _, lid, steps = self.go({"title": "Everyone, or partners first", "kind": "decide"}, title="Send what ships in Flowpilot launch")
+        self.assertEqual(steps[-1], ("Send what ships in Flowpilot launch", "suggested", lid))
+
+
+class UndoDismissal(Base):
+    """Every removal can be taken back (24 Dec 2026): a dismissed suggestion too, with its steps, its holder and its open item."""
+    def test_a_task_comes_back_with_the_steps_that_went_with_it(self):
+        t = tasks.create(self.con, {"title": "Plan the offsite", "subtasks": [{"title": "Pick the dates"}, {"title": "Book the room"}]}, status="suggested")
+        a, b = [r["id"] for r in self.con.execute("SELECT id FROM tasks WHERE parent_id=? ORDER BY position", (t,))]
+        self.con.execute("UPDATE tasks SET status='dismissed', closed_at='2026-10-01T09:00:00Z', closed_by='sam' WHERE id=?", (a,))   # left out earlier
+        tasks.set_status(self.con, t, "dismissed")
+        tasks.set_status(self.con, t, "suggested")
+        self.assertEqual([self.get(x)["status"] for x in (t, a, b)], ["suggested", "dismissed", "suggested"])
+        self.assertIsNone(self.get(t)["closed_at"])
+
+    def test_a_step_brings_back_the_task_that_only_held_it_and_its_open_item(self):
+        lid = self.loop("promise", "Send Rowan the scope note", person=1)
+        t = tasks.create(self.con, {"title": "Follow up: roadmap review", "subtasks": [{"title": "Send Rowan the scope note"}]}, status="suggested", origin="meeting")
+        s = self.con.execute("SELECT id FROM tasks WHERE parent_id=?", (t,)).fetchone()["id"]
+        self.con.execute("UPDATE tasks SET loop_id=? WHERE id=?", (lid, s))
+        tasks.set_status(self.con, s, "dismissed")
+        self.assertEqual((self.get(t)["status"], self.con.execute("SELECT status FROM loops WHERE id=?", (lid,)).fetchone()[0]), ("expired", "dropped"))
+        tasks.set_status(self.con, s, "suggested")
+        self.assertEqual((self.get(s)["status"], self.get(t)["status"]), ("suggested", "suggested"))
+        self.assertEqual(self.con.execute("SELECT status FROM loops WHERE id=?", (lid,)).fetchone()[0], "open")
+
+    def test_only_a_dismissal_goes_back(self):
+        t = tasks.create(self.con, {"title": "Ship the release notes"})
+        with self.assertRaises(ValueError):
+            tasks.set_status(self.con, t, "suggested")
+        self.assertEqual(self.get(t)["status"], "open")
 
 
 class Hierarchy(Base):
@@ -224,6 +319,91 @@ class FromMeetings(Base):
         self.assertEqual(self.get(own)["status"], "expired")         # its own task, now empty, went
         self.assertIsNone(tasks._meeting_target(self.con, 901, "Quarterly marketing review", "x"))   # no shared words: no target
 
+    def test_a_step_he_already_has_is_not_proposed_again_once_the_notes_are_linked(self):
+        """24 Dec 2026: with a meeting's notes linked to a task, opening the meeting again proposed the steps the task had."""
+        from unittest import mock
+        lid = self.loop("promise", "Name the product to stop")
+        t = tasks.create(self.con, {"title": "Board pre-read: the product section", "subtasks": [{"title": "Name what product stops in 2027"}]})
+        step = self.con.execute("SELECT id FROM tasks WHERE parent_id=?", (t,)).fetchone()[0]
+        self.con.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('granola', 'granola', 'g')")
+        self.con.execute("INSERT INTO items(id, source_id, external_id, kind, ts, pulled_at) VALUES (903, 'granola', 'n3', 'note', '2026-10-22', '2026-10-22')")
+        self.con.execute("INSERT INTO meetings(id, title, note_item_id) VALUES (11, 'Leadership forum', 903)")
+        self.con.commit()
+        md = "```actions\n" + json.dumps([{"type": "draft", "label": "Name what product stops", "why": "for the board pre-read", "prompt": "x", "loop": lid}]) + "\n```"
+        with mock.patch("assist.followup.latest", lambda con, mid: {"md": md}):
+            for linked in ([], [{"task_id": t, "suggested": False}]):
+                with mock.patch("assist.task_links.for_item", lambda con, i, linked=linked: linked):
+                    self.assertEqual(tasks.propose_from_meeting(self.con, 11), 0)
+        self.assertEqual(self.get(step)["loop_id"], lid)   # the promise it finishes is tied to the step he has
+        self.assertEqual(tasks._similar_open(self.con, "Name what product stops in 2027"), (t, step))
+
+    def test_a_task_and_its_step_that_read_alike_give_the_step(self):
+        t = tasks.create(self.con, {"title": "Draft the board pre-read section", "subtasks": [{"title": "Draft the board pre-read section"}]})
+        self.assertEqual(tasks._similar_open(self.con, "Draft the board pre-read section"),
+                         (t, self.con.execute("SELECT id FROM tasks WHERE parent_id=?", (t,)).fetchone()[0]))
+
+    def test_a_meeting_on_several_subjects_files_each_step_by_its_own(self):
+        """23 Dec 2026: a 1:1 with Gray (Q4, budget, SKUs) had all its follow-ups filed under "Talk to Gray about ... budget"."""
+        from unittest import mock
+        self.con.execute("UPDATE people SET name='Gray Selby' WHERE id=1")
+        room = tasks.create(self.con, {"title": "Talk to Gray about the 2027 budget before it goes further", "initiative": 2}, "suggested", "room")
+        cuts = tasks.create(self.con, {"title": "Settle the budget with Gray", "initiative": 2})
+        self.con.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('granola', 'granola', 'g')")
+        self.con.execute("INSERT INTO items(id, source_id, external_id, kind, ts, pulled_at) VALUES (903, 'granola', 'n3', 'note', '2026-12-23', '2026-12-23')")
+        self.con.execute("INSERT OR IGNORE INTO mentions(ref_type, ref_id, entity_type, entity_id, confidence) VALUES ('item', 903, 'person', 1, 1.0), "
+                         "('item', 903, 'initiative', 2, 0.9), ('task', ?, 'person', 1, 1.0)", (cuts,))
+        self.con.execute("INSERT INTO meetings(id, title, note_item_id) VALUES (12, 'Q4 close, budget cuts and priorities with Gray', 903)")
+        self.con.commit()
+        md = "```actions\n" + json.dumps([{"type": "create", "label": "Build the budget cut scenarios", "prompt": "x"},
+                                          {"type": "draft", "label": "Draft the SKU wording", "why": "Gray wants orders in Salesforce", "prompt": "x"}]) + "\n```"
+        with mock.patch("assist.followup.latest", lambda con, mid: {"md": md}):
+            tasks.propose_from_meeting(self.con, 12)
+        where = {s["title"]: s["parent_title"] for s in tasks.steps_from(self.con, "G12")}
+        self.assertEqual(where, {"Build the budget cut scenarios": "Settle the budget with Gray",
+                                 "Draft the SKU wording": "Follow up: Q4 close, budget cuts and priorities with Gray"})
+        self.assertFalse(self.con.execute("SELECT 1 FROM tasks WHERE parent_id=?", (room,)).fetchone())   # a nudge holds nothing
+        sku = next(s["id"] for s in tasks.steps_from(self.con, "G12") if s["title"].startswith("Draft"))
+        tasks.update(self.con, sku, {"parent_id": room})   # as filed before that day: it comes back, once
+        before = self.con.total_changes
+        with mock.patch("assist.followup.latest", lambda con, mid: {"md": md}):
+            self.assertEqual(tasks.propose_from_meeting(self.con, 12), 0)
+            self.assertEqual({s["title"]: s["parent_title"] for s in tasks.steps_from(self.con, "G12")}, where)
+            self.assertGreater(self.con.total_changes, before)
+            before = self.con.total_changes
+            tasks.propose_from_meeting(self.con, 12)
+            self.assertEqual(self.con.total_changes, before)   # nothing changed, nothing written
+
+    def test_a_suggested_email_is_signed_as_he_signs(self):
+        from assist import todo
+        mail = lambda end: [{"type": "email", "label": "Write to Gray", "to": ["gray.selby@acme.example"], "body": f"Hi Gray,\n\nCan you send it?\n\nThanks,\n{end}"}]
+        body = lambda tid: json.loads(self.con.execute("SELECT actions_json FROM tasks WHERE id=?", (tid,)).fetchone()[0])[0]["body"]
+        a = tasks.create(self.con, {"title": "Ask Gray for the plan", "actions": mail("Sam")}, "suggested", "assistant")
+        self.assertTrue(body(a).endswith("Thanks,\n-Sam"))
+        b = tasks.create(self.con, {"title": "Ask Gray for the budget", "actions": mail("Sam")}, "open", "sam")
+        self.assertTrue(body(b).endswith("Thanks,\nSam"))            # his own words stay as he wrote them
+        self.assertEqual(todo.signed("Sam"), "Sam")
+        self.assertEqual(todo.signed("Ask Sam\nabout Sam's plan"), "Ask Sam\nabout Sam's plan")
+
+    def test_a_lapsed_follow_up_stays_in_the_meeting_and_off_the_list(self):
+        """24 Dec 2026: opening an old meeting's panel put its expired follow-ups back under Suggested and on Actions."""
+        from unittest import mock
+        self.con.execute("INSERT INTO meetings(id, title, note_item_id) VALUES (13, 'Data residency for Example Bank', NULL)")
+        md = "```actions\n" + json.dumps([{"type": "draft", "label": "Draft the residency answer", "prompt": "x"},
+                                          {"type": "draft", "label": "Ask legal about the addendum", "prompt": "x"}]) + "\n```"
+        with mock.patch("assist.followup.latest", lambda con, mid: {"md": md}):
+            tasks.propose_from_meeting(self.con, 13)
+            a, b = [s["id"] for s in tasks.steps_from(self.con, "G13")]
+            tasks.set_status(self.con, a, "expired", by="archive:expired")
+            tasks.set_status(self.con, b, "expired", by="auto:sent")      # his mail did it
+            before = self.con.total_changes
+            self.assertEqual(tasks.propose_from_meeting(self.con, 13), 0)
+            self.assertEqual(self.con.total_changes, before)
+        self.assertEqual([(s["id"], s["status"]) for s in tasks.steps_from(self.con, "G13")], [(a, "expired")])
+        self.assertFalse([t for t in tasks.listing(self.con)["suggestions"] if t["title"] == "Draft the residency answer"])
+        tasks.set_status(self.con, a, "open")                             # taken up from the meeting after all
+        s = tasks.steps_from(self.con, "G13")[0]
+        self.assertEqual((s["status"], s["parent_status"]), ("open", "open"))
+
     def test_a_meeting_task_with_no_steps_left_goes(self):
         p = tasks.create(self.con, {"title": "Follow up: X"}, "suggested", "meeting")
         a = tasks.create(self.con, {"title": "a"}, "suggested", "meeting", parent_id=p)
@@ -264,6 +444,21 @@ class Closing(Base):
         tasks.set_status(self.con, t, "open")
         self.assertEqual(self.get(b)["status"], "open")
         self.assertEqual(self.get(a)["status"], "done")   # Sam's own tick stays
+
+    def test_reopening_a_task_gives_back_each_step_as_it_was(self):
+        """24 Dec 2026: the suggestions under a task closed by mistake came back as the user's own steps."""
+        for how in ("done", "dropped", "deleted"):
+            t = tasks.create(self.con, {"title": f"Close the renewal ({how})", "subtasks": [{"title": "Agree the ceiling"}, {"title": "Write the terms"}]})
+            mine, later = [r[0] for r in self.con.execute("SELECT id FROM tasks WHERE parent_id=? ORDER BY position", (t,))]
+            idea = tasks.create(self.con, {"title": "Ask finance for the margin floor"}, status="suggested", origin="assistant", parent_id=t)
+            tasks.set_status(self.con, later, "snoozed", "2999-01-01T08:00:00Z")
+            was = lambda: {r[0]: (r[1], r[2]) for r in self.con.execute("SELECT id, status, snooze_until FROM tasks WHERE parent_id=?", (t,))}   # noqa: E731
+            before = was()
+            self.assertEqual({k: v[0] for k, v in before.items()}, {mine: "open", later: "snoozed", idea: "suggested"})
+            tasks.set_status(self.con, t, how)
+            self.assertFalse({"open", "snoozed", "suggested"} & {v[0] for v in was().values()})
+            tasks.set_status(self.con, t, "open")
+            self.assertEqual(was(), before)
 
     def test_evidence_in_the_register_closes_the_step(self):
         lid = self.loop("waiting", "Quinn sends the budget template", person=3)
@@ -321,6 +516,42 @@ class Suggestions(Base):
         data = tasks.listing(self.con)
         self.assertEqual({s["id"] for s in data["suggestions"]}, {a["id"], b["id"]})
         self.assertEqual([x["id"] for x in data["tasks"]], [t])
+
+    def test_a_suggestion_reads_without_its_marks(self):
+        why = "Scope is still open [0:12](#/meetings/m-3?t=12). Check the PDF (#doc:sp-202) , it answers Theo's mail (L20). See [the deck](https://x.example/d). Q1 (E3) stays."
+        t = tasks.create(self.con, {"title": "Give Theo a call (L20)", "why": why}, "suggested", "meeting")
+        self.assertEqual((self.get(t)["title"], self.get(t)["why"]),
+                         ("Give Theo a call", "Scope is still open. Check the PDF, it answers Theo's mail. See the deck. Q1 (E3) stays."))
+        heard = tasks.create(self.con, {"title": "Cut scenarios for the review (15:30)", "why": "Priya accepted [09:27]. Two teams are named [06:49, 1:14:23], Friday at 14:00.",
+                                        "actions": [{"type": "draft", "label": "Think it through", "prompt": "Start from what Priya said [09:27].", "why": "Theo asked for it [00:59]."}]}, "suggested", "meeting")
+        r = self.get(heard)   # when it was said is on its source; a time of day stays, and so do the marks in what Claude is asked
+        act = json.loads(r["actions_json"])[0]
+        self.assertEqual((r["title"], r["why"]), ("Cut scenarios for the review (15:30)", "Priya accepted. Two teams are named, Friday at 14:00."))
+        self.assertEqual((act["why"], act["prompt"]), ("Theo asked for it.", "Start from what Priya said [09:27]."))
+        mine = tasks.create(self.con, {"title": "Ask about (L20)", "why": "As I typed it , (L20)"})   # the user's own words stay
+        self.assertEqual((self.get(mine)["title"], self.get(mine)["why"]), ("Ask about (L20)", "As I typed it , (L20)"))
+
+    def test_a_promise_joins_the_suggestion_it_is_part_of(self):
+        """24 Dec 2026: "Send the partner the product answers and slide" and the promise "Answer the partner's product questions"
+        stood side by side. Three specific words in common make them one; the idea's expiry leaves the promise."""
+        quiet = lambda *a: None
+        tasks.cutover(self.con, log=quiet)
+        idea = tasks.create(self.con, {"title": "Send Kestrel the product answers and slide", "subtasks": [{"title": "Confirm the Enterprise API limits"}]}, "suggested", "assistant")
+        part = self.loop("promise", "Answer the Kestrel product questions, including the Enterprise API rate limits", days=0)
+        other = self.loop("promise", "Send Rowan the travel policy with the hotel limits", days=0)
+        tasks.sync(self.con, log=quiet)
+        at = lambda lid: self.con.execute("SELECT * FROM tasks WHERE loop_id=?", (lid,)).fetchone()
+        self.assertEqual((at(part)["parent_id"], at(other)["parent_id"]), (idea, None))
+        late = tasks.create(self.con, {"title": "Travel policy ready, hotel limits agreed"}, "suggested", "assistant")   # suggested after the promise was
+        tasks.sync(self.con, log=quiet)
+        self.assertEqual(at(other)["parent_id"], late)
+        before = self.con.total_changes
+        tasks.sync(self.con, log=quiet)   # nothing new, nothing moves
+        self.assertEqual({x["id"]: x["parent_id"] for x in (at(part), at(other))}, {at(part)["id"]: idea, at(other)["id"]: late})
+        self.assertEqual(self.con.total_changes, before)
+        tasks.set_status(self.con, idea, "expired", by="archive:expired")
+        self.assertEqual((at(part)["status"], at(part)["parent_id"]), ("suggested", None))
+        self.assertEqual(self.con.execute("SELECT status FROM loops WHERE id=?", (part,)).fetchone()["status"], "open")
 
     def test_accepting_and_dismissing(self):
         lid = self.loop("promise", "Write the ORC one-pager", days=0)

@@ -33,7 +33,7 @@ export function blockText(n: Node): string {
 export const htmlText = (html: string) => blockText(new DOMParser().parseFromString(html, 'text/html').body)
 const flat = (s: string | null | undefined) => (s ?? '').replace(/[\s ]+/g, ' ').trim()
 
-// "Ann Lee <a@x.com>", "Lee, Ann [mailto:a@x.com]", "a@x.com"
+// "Ann Noel <a@x.com>", "Noel, Ann [mailto:a@x.com]", "a@x.com"
 function person(v: string): { name: string; address: string } {
   const m = v.match(/^\s*"?(.*?)"?\s*(?:<([^>]*)>|\[mailto:([^\]]*)\])\s*$/)
   if (m) return { name: m[1].trim() || m[2] || m[3] || '', address: (m[2] || m[3] || '').trim() }

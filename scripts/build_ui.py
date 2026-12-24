@@ -22,8 +22,7 @@ from assist.db import ASSIST  # noqa: E402  (the user's data folder: ASSIST_HOME
 GRANOLA = ASSIST.parent / "Granola Export"
 OUT = ASSIST / "Assist.html"
 try:
-    from zoneinfo import ZoneInfo
-    TZ = ZoneInfo("Europe/London")
+    from assist.profile import HERE as TZ   # the user's zone as it is now
 except Exception:  # pragma: no cover
     TZ = None
 
@@ -41,6 +40,17 @@ def _personal():
 
 
 PERSONAL = _personal()
+
+
+def _is_me(who):
+    """The user, by name or address (the profile): left out of a meeting's people."""
+    try:
+        from assist import profile
+        return profile.is_me(who or "")
+    except Exception:
+        return False
+
+
 def _legacy_tags():
     """(name, pattern) pairs the legacy parsers tag records with: legacy_tags in the user's memory/context/initiatives.json."""
     try:
@@ -228,7 +238,7 @@ def load_calendar():
             continue
         if TZ:
             st, en = st.astimezone(TZ), en.astimezone(TZ)
-        att = [name_of(a) for a in (e.get("attendees") or []) if a and "sam.doe" not in a.lower()]
+        att = [name_of(a) for a in (e.get("attendees") or []) if a and not _is_me(a)]
         out.append({"id": e["id"], "subject": e.get("subject") or "(no subject)", "date": st.strftime("%Y-%m-%d"),
                     "day": st.strftime("%a %d %b"), "time": st.strftime("%H:%M") + "–" + en.strftime("%H:%M"),
                     "minutes": int((en - st).total_seconds() // 60), "organizer": name_of(e.get("organizer")),
@@ -268,7 +278,7 @@ def meetings():
         except Exception:
             when, date = created, created[:10]
         title = (n.get("title") or "Untitled").replace("|", "/")
-        names = [a.get("name") for a in (n.get("attendees") or []) if a.get("name") and a.get("name") != "Sam Doe"]
+        names = [a.get("name") for a in (n.get("attendees") or []) if a.get("name") and not _is_me(a.get("name"))]
         cal = cal_matched.get(nid)
         cal_subject = cal["subject"] if cal else ""
         if cal and not names:

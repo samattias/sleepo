@@ -13,6 +13,7 @@ import { RefreshButton } from './RefreshButton'
 import { DocViewerHost } from './DocViewer'
 import { ChatHost, ChatProvider } from './Chat'
 import { EntityPanelHost } from './EntityPanel'
+import { NoticeHost } from './Notice'
 import { ArrowLeft, Menu, Sun, Moon } from 'lucide-react'
 import { NAV, NavRail, isSub, navLinks, useSection, type NavSub } from './NavRail'
 import { profile } from '@/lib/profile'
@@ -61,6 +62,7 @@ function useCrumbs(path: string, search: Record<string, unknown>): Crumb[] {
     if (id) out.push({ label: company.data?.name ?? '…' })
     return out
   }
+  if (seg[0] === 'knowledge') return [root, { label: 'Knowledge' }]   // Knowledge › Summary, the section's own page
   if (seg[0] === 'search') return [root, { label: 'Search' }, { label: `“${String(search.q ?? '')}”` }]
   if (seg[0] === 'topics') return [root, { label: 'Work' }, { label: 'Initiatives', to: '/initiatives' }, { label: 'Top of mind', to: '/initiatives' }, { label: topic.data?.title ?? '…' }]   // a topic's page (29 Oct 2026)
   if (seg[0] === 'explore') {
@@ -79,7 +81,10 @@ function useCrumbs(path: string, search: Record<string, unknown>): Crumb[] {
   const top = '/' + (seg[0] ?? '')
   const g = NAV.find((x) => navLinks(x).some((i) => i.to === top))
   const item = g && navLinks(g).find((i) => i.to === top)
-  if (!g || !item) return [root]
+  // pages reached by a link, not from the sidebar: the tab and a screen reader still name them (they said "Actions")
+  if (seg[0] === 'links') return [root, { label: 'Knowledge' }, { label: 'Relationships', to: '/people' }, { label: 'Check links' }]
+  const other = ({ live: 'Live call', loops: 'Open items', prep: 'Meetings' } as Record<string, string>)[seg[0] ?? '']
+  if (!g || !item) return other ? [root, { label: other }] : [root]
   const out: Crumb[] = [root]
   if (g.group !== 'Overview') out.push({ label: g.group })
   const sub = g.items.find((e): e is NavSub => isSub(e) && e.items.includes(item))
@@ -170,7 +175,8 @@ export function Layout({ children }: { children?: ReactNode }) {
   const section = useSection(path)
   const side = section.open ? 'md:ml-[300px]' : 'md:ml-[80px]'
   useEffect(() => { setMenu(false) }, [path])
-  useEffect(() => { const page = crumbs.length > 1 ? crumbs[crumbs.length - 1].label : 'Actions'; document.title = `${page} · ${APP}` }, [crumbs])
+  const page = crumbs.length > 1 ? crumbs[crumbs.length - 1].label : 'Actions'
+  useEffect(() => { document.title = `${page} · ${APP}` }, [page])
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement
@@ -182,8 +188,12 @@ export function Layout({ children }: { children?: ReactNode }) {
   return (
     <ChatProvider>
       <div className="min-h-screen pt-12">
+        {/* for the keyboard and a screen reader (23 Dec 2026): straight to the page, and the page's name when it changes. A button, not a
+            link: the address after the # is the app's own page */}
+        <button onClick={() => document.getElementById('main')?.focus()} className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-2 focus:z-[110] focus:rounded-full focus:bg-ink focus:px-4 focus:py-1.5 focus:text-[13px] focus:font-medium focus:text-bg">Skip to the page</button>
+        <div aria-live="polite" className="sr-only">{page}</div>
         <header className="fixed inset-x-0 top-0 z-40 grid h-12 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-line bg-panel px-3 md:grid-cols-[1fr_minmax(0,560px)_1fr] md:px-4">
-          <div className="flex items-center gap-3"><button className="grid size-8 place-items-center rounded-full text-ink2 hover:bg-panel2 hover:text-ink md:hidden" aria-label="Menu" onClick={() => setMenu(!menu)}><Menu size={16} aria-hidden /></button>
+          <div className="flex items-center gap-3"><button className="grid size-8 place-items-center rounded-full text-ink2 hover:bg-panel2 hover:text-ink md:hidden" aria-label="Menu" aria-expanded={menu} aria-controls="sidebar" onClick={() => setMenu(!menu)}><Menu size={16} aria-hidden /></button>
           <Link to="/" className="flex shrink-0 items-center gap-2 text-ink no-underline">
             <Logo size={28} className="shrink-0" />
             <span className="hidden font-brand text-[16px] font-semibold tracking-[-0.02em] sm:inline">{APP}</span>
@@ -205,17 +215,18 @@ export function Layout({ children }: { children?: ReactNode }) {
           </aside>
           {/^\/(inbox|messages|documents|assistant|live)(\/|$)/.test(path)
             // Mail-client pages, the Assistant and a live call fill the whole area beside the sidebar: their own panes scroll, the page does not.
-            ? <main className={cn('flex h-[calc(100dvh-3rem)] min-w-0 flex-col overflow-hidden', side)}><BackLine flush /><SetupBar />{children ?? <Outlet />}</main>
+            ? <main id="main" tabIndex={-1} className={cn('flex h-[calc(100dvh-3rem)] min-w-0 flex-col overflow-hidden', side)}><BackLine flush /><SetupBar />{children ?? <Outlet />}</main>
             // Meetings has no breadcrumb trail (Sam, 22 Oct 2026: superfluous; its toolbar is the top of the page). A transcript keeps it.
             // Meetings uses the width a wide window has (Sam, 22 Oct 2026): the mini calendar sits beside the grid
             // Meetings and the Explore graph are a fixed canvas with margins (Sam, 22 Oct 2026): the page does not scroll at all (no
             // fallback scroll either: a few pixels over made it bounce), the calendar or graph fills the window and scrolls inside
             // itself. Other pages are documents and scroll as a whole, without the rubber-band bounce (index.css).
-            : <main className={cn('min-w-0 px-3 pt-3 md:px-7 md:pt-4', /^\/(meetings|prep|explore\/graph)\/?$/.test(path) ? 'flex h-[calc(100dvh-3rem)] flex-col overflow-hidden pb-3 md:pb-4' : 'pb-24',
+            : <main id="main" tabIndex={-1} className={cn('min-w-0 px-3 pt-3 md:px-7 md:pt-4', /^\/(meetings|prep|explore\/graph)\/?$/.test(path) ? 'flex h-[calc(100dvh-3rem)] flex-col overflow-hidden pb-3 md:pb-4' : 'pb-24',
               /^\/(meetings|prep)\/?$/.test(path) ? 'max-w-[1800px]' : 'max-w-[1490px] md:max-w-[1240px]', side)}>{/^\/(account|settings)\/?$/.test(path) ? null : !/^\/(meetings|prep)\/?$/.test(path) ? <Breadcrumbs crumbs={crumbs} /> : <BackLine />}{/^\/settings\/?$/.test(path) ? null : <SetupBar />}{children ?? <Outlet />}</main>}
           <DocViewerHost />
           <ChatHost />
           <EntityPanelHost />
+          <NoticeHost />
         </div>
       </div>
     </ChatProvider>

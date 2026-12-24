@@ -16,6 +16,8 @@ KNOWN = {k: tuple(v) for k, v in orgpack.section("known_people", {}).items()}   
 def classify(con):
     n = 0
     for r in con.execute("SELECT id, name, org_source, is_me FROM people").fetchall():
+        if r["org_source"] == "contacts" and r["name"] not in KNOWN:
+            continue   # an outside person made from mail (assist/contacts.py): its company and affiliation come from there
         if r["is_me"]:
             aff, org, note = "employee", orgpack.name() or None, profile.get(con)["role"] or None
         elif r["name"] in KNOWN:
@@ -34,5 +36,8 @@ def classify(con):
         if aff == "former employee":
             con.execute("UPDATE people SET active=0, org_source=NULL, manager_id=NULL WHERE id=?", (r["id"],))
         n += 1
+    from . import claims   # work facts with time: a changed title, manager or company supersedes the old one (assist/claims.py)
+    for (pid,) in con.execute("SELECT id FROM people WHERE is_me=0").fetchall():
+        claims.record_person(con, pid)
     con.commit()
     return n

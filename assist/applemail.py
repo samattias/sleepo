@@ -41,6 +41,8 @@ def index_path():
             os.listdir(os.path.expanduser("~/Library/Mail"))
         except PermissionError:
             raise NoAccess("no Full Disk Access to ~/Library/Mail (System Settings › Privacy & Security › Full Disk Access)")
+        except FileNotFoundError:   # Mail.app was never opened on this Mac
+            pass
         raise NoAccess("Apple Mail has no mail store on this Mac")
     return paths[-1]
 
@@ -89,23 +91,54 @@ def _body(msg):
     return content, None
 
 
+def _attached_email(part):
+    """The message inside an attached email (message/rfc822), or None."""
+    if part.get_content_type() != "message/rfc822":
+        return None
+    inner = part.get_payload()
+    inner = inner[0] if isinstance(inner, list) and inner else None
+    return inner if inner is not None and hasattr(inner, "get") else None
+
+
+def _part_name(part, i):
+    """An attachment's file name. An attached email carries none: its subject (24 Dec 2026: it had shown as "attachment-1 ·
+    not downloaded")."""
+    name = part.get_filename()
+    if name:
+        return name
+    inner = _attached_email(part)
+    subject = re.sub(r"[\\/:*?\"<>|\x00-\x1f]+", " ", str(inner.get("Subject") or "")) if inner is not None else ""
+    subject = re.sub(r"\s+", " ", subject).strip()[:120]
+    return f"{subject}.eml" if subject else "Attached email.eml" if inner is not None else f"attachment-{i + 1}"
+
+
+def _email_text(inner):
+    """An attached email as text: who, when, subject, then its words."""
+    head = "\n".join(f"{k}: {inner.get(k)}" for k in ("From", "To", "Cc", "Date", "Subject") if inner.get(k))
+    try:
+        return f"{head}\n\n{_body(inner)[0]}".strip()
+    except Exception:
+        return head
+
+
 def _attachments(msg, with_text, saved=None):
     from .localfiles import extract
     out = []
     for i, part in enumerate(msg.iter_attachments()):
-        name = part.get_filename() or f"attachment-{i + 1}"
+        name = _part_name(part, i)
         inline = (part.get("Content-Disposition") or "").lower().startswith("inline") and part.get_content_maintype() == "image"
         if inline:
             continue
-        data = part.get_payload(decode=True)   # empty when the attachment is not inside the .emlx
+        inner = _attached_email(part)
+        data = inner.as_bytes() if inner is not None else part.get_payload(decode=True)   # empty when the attachment is not inside the .emlx
         if not data and saved and name in saved:
             try:
                 data = Path(saved[name]).read_bytes() if os.path.getsize(saved[name]) <= MAX_ATTACH_BYTES else None
             except OSError:
                 data = None
-        text = None
+        text = _email_text(inner) if inner is not None and with_text else None
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
-        if with_text and data and ext in TEXT_EXTS and len(data) <= MAX_ATTACH_BYTES:
+        if text is None and with_text and data and ext in TEXT_EXTS and len(data) <= MAX_ATTACH_BYTES:
             # extraction needs a file; a private temp file, deleted at once
             fd, tmp = tempfile.mkstemp(suffix="." + ext)
             try:
@@ -479,11 +512,12 @@ def _attachment_parts(msg):
     for i, part in enumerate(msg.iter_attachments()):
         inline = (part.get("Content-Disposition") or "").lower().startswith("inline") and part.get_content_maintype() == "image"
         if not inline:
-            yield i + 1, part.get_filename() or f"attachment-{i + 1}", part
+            yield i + 1, _part_name(part, i), part
 
 
 def _part_bytes(part, name, saved):
-    data = part.get_payload(decode=True)   # empty when Apple Mail keeps the file beside the .emlx, or has not downloaded it
+    inner = _attached_email(part)
+    data = inner.as_bytes() if inner is not None else part.get_payload(decode=True)   # empty when Apple Mail keeps the file beside the .emlx, or has not downloaded it
     if not data and name in saved:
         try:
             if os.path.getsize(saved[name]) <= MAX_ORIGINAL_BYTES:

@@ -30,7 +30,7 @@ export function NextAction({ base, onTaken }: { base: string; onTaken?: () => vo
   const q = useQuery({ queryKey: key, queryFn: () => api.nextAction(base), retry: false,
     refetchInterval: (x) => (x.state.data?.running ? 2500 : false) })
   const start = useMutation({ mutationFn: (dismiss: boolean) => api.nextActionStart(base, dismiss), onSettled: () => qc.invalidateQueries({ queryKey: key }) })
-  const take = useMutation({ mutationFn: () => api.nextActionTake(base),
+  const take = useMutation({ meta: { quiet: true }, mutationFn: () => api.nextActionTake(base),
     onSuccess: (r) => { openChatThread(r.thread, r.prompt, { send: true }); onTaken?.() },
     onSettled: () => qc.invalidateQueries({ queryKey: key }) })
   const asked = useRef(false)

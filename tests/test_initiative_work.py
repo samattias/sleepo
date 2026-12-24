@@ -3,6 +3,7 @@ initiative and puts the items Sam picked first; linked items read in place, neve
 SleePO conversation with the subject's context and the button's instruction; a decision is kept as a decide step under the
 initiative (no decisions log); a draft made from a page before then still reads its initiative; reading writes nothing.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile
@@ -154,17 +155,17 @@ class InitiativeWork(unittest.TestCase):
         c.execute("INSERT INTO mail_attachments(item_id, graph_id, name, is_inline, path) VALUES (?, 'a1', 'Budget 2027.xlsx', 0, 'x/Budget 2027.xlsx'), "
                   "(?, 'a2', 'logo.png', 1, 'x/logo.png')", (self.mail, self.mail))
         c.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('teams', 'teams', 'Teams')")
-        chat = self.item("teams", "chat", "work trip", "West Foster", "")
+        chat = self.item("teams", "chat", "work trip", "Ellis Yates", "")
         c.execute("INSERT INTO chat_messages(item_id, source_id, external_id, conversation_name, author, sent_at, body_text, links_json) VALUES (?,?,?,?,?,?,?,?)",
-                  (chat, "teams", "m1", "work trip", "West Foster", ago(1.5),
+                  (chat, "teams", "m1", "work trip", "Ellis Yates", ago(1.5),
                    "Ellis Ingram  I wrote to Prescott-san about the next steps we agreed on Tuesday. We look forward to the shared sessio\u2026  "
                    "Hi Ellis-san, thank you, we will pass it on to the contoso team.", "[]"))
         c.execute("INSERT INTO chat_attachments(item_id, name, url) VALUES (?, 'Japan schedule.xlsx', 'https://acmellc-my.sharepoint.com/personal/y/Japan%20schedule.xlsx')", (chat,))
         tid = self.topic()
         src = json.loads(c.execute("SELECT sources_json FROM topics WHERE id=?", (tid,)).fetchone()[0])
         src[1]["said"] = [{"who": "Finley Kirby", "text": "Kickoff from 1 November.", "clock": "00:30", "app": f"#/meetings/m-{self.meet}?t=30"}]
-        src.insert(1, {"kind": "chat", "label": "work trip", "ts": ago(1.5), "app": f"#/messages?open={chat}", "clock": "", "who": ["West Foster"],
-                       "said": [{"who": "West Foster", "text": "Ellis Ingram  I wrote to…", "app": f"#/messages?open={chat}"}]})
+        src.insert(1, {"kind": "chat", "label": "work trip", "ts": ago(1.5), "app": f"#/messages?open={chat}", "clock": "", "who": ["Ellis Yates"],
+                       "said": [{"who": "Ellis Yates", "text": "Ellis Ingram  I wrote to…", "app": f"#/messages?open={chat}"}]})
         c.execute("UPDATE topics SET sources_json=? WHERE id=?", (json.dumps(src), tid))
         c.commit()
         from assist import topics
@@ -180,7 +181,7 @@ class InitiativeWork(unittest.TestCase):
         self.assertEqual(mail["lines"][0]["text"], "Here is the latest deck. 2026 Partner DAY - Acme EN.pptx The script follows.")   # no addresses, no greeting
         self.assertEqual(len(mail["files"]), 2)
         chat_src = next(r for r in refs if r["kind"] == "chat")
-        self.assertEqual(chat_src["lines"], [{"who": "West Foster", "text": "thank you, we will pass it on to the contoso team.",
+        self.assertEqual(chat_src["lines"], [{"who": "Ellis Yates", "text": "thank you, we will pass it on to the contoso team.",
                                              "app": f"#/messages?open={chat}"}])        # his words, not the message he quoted
         meet = next(r for r in refs if r["kind"] == "meeting")
         self.assertEqual((meet["lines"][0]["clock"], meet["lines"][0]["text"]), ("00:30", "Kickoff from 1 November."))
@@ -222,7 +223,7 @@ class InitiativeWork(unittest.TestCase):
                 self.assertIn("Working from: NWT co-design proposal", t["turns"][1]["text"])
                 self.assertIn("The Connect POC is about $30K", (Path(t["workspace"]) / "Topic context.md").read_text())
                 self.assertIn("Sam pressed Write an email", seed(out["thread"]))               # the instruction rides with that question
-                self.assertIn(str(Path(t["workspace"]) / "Topic context.md"), seed(out["thread"]))
+                self.assertIn("“Topic context.md” (in " + t["workspace"], seed(out["thread"]))
                 self.assertIn(f'"subject": "topic:{tid}"', seed(out["thread"]))               # a decision taken there files under the topic
                 ask = w.to_chat(self.con, "plt-nova", [], "")                                 # Ask in chat: Sam asks himself
                 self.assertEqual(ask["hint"], "")

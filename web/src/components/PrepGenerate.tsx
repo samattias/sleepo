@@ -31,7 +31,7 @@ export function PrepGenerate({ hasBrief, busy, onRun, lastNotes, labels = BRIEF 
         <div className="absolute right-0 top-[calc(100%+6px)] z-30 w-[min(440px,90vw)] rounded-xl border border-line bg-panel p-3 shadow-lg">
           <label htmlFor="prep-notes" className="mb-1.5 block text-[13px] font-semibold">{labels.heading}</label>
           <div className="relative" data-dictate>
-          <textarea id="prep-notes" autoFocus value={notes} onChange={(e) => setNotes(e.target.value)} rows={5}
+          <textarea id="prep-notes" aria-label="Your notes" autoFocus value={notes} onChange={(e) => setNotes(e.target.value)} rows={5}
             placeholder={labels.placeholder}
             className="w-full resize-y rounded-lg border border-line bg-bg p-2.5 pr-10 text-[13px] leading-relaxed text-ink outline-none focus:border-ink" />
             <span className="absolute bottom-2 right-2"><DictateButton /></span>

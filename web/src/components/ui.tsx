@@ -4,6 +4,7 @@ import { Link as RouterLink } from '@tanstack/react-router'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn, initials } from '@/lib/util'
+import { plain, refused } from '@/lib/plain'
 import { DocChip } from './DocChip'
 import { SleepyLoader } from './Logo'
 import { PersonLink } from './PersonLink'
@@ -22,13 +23,13 @@ export const Empty = ({ children }: { children: ReactNode }) => <div className="
 
 const toneDot: Record<string, string> = { good: 'bg-accent ring-1 ring-ink/25', pending: 'bg-hot' }
 export const Tag = ({ children, tone = 'plain', className }: { children: ReactNode; tone?: 'good' | 'pending' | 'plain'; className?: string }) => (
-  <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2 py-px text-[11.5px] leading-tight text-ink', className)}>
+  <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2 py-px text-[12px] leading-tight text-ink', className)}>
     {tone !== 'plain' && <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', toneDot[tone])} />}{children}
   </span>
 )
 export function Chip({ on, children, onClick, count }: { on?: boolean; children: ReactNode; onClick?: () => void; count?: number }) {
   return (
-    <button onClick={onClick} className={cn('rounded-full border px-2.5 py-1 text-[12.5px]', on ? 'border-ink bg-ink font-medium text-bg' : 'border-line bg-panel text-ink2 hover:border-ink')}>
+    <button onClick={onClick} aria-pressed={!!on} className={cn('rounded-full border px-2.5 py-1 text-[12.5px]', on ? 'border-ink bg-ink font-medium text-bg' : 'border-line bg-panel text-ink2 hover:border-ink')}>
       {children}{count !== undefined && <span className={cn('ml-1', on ? 'opacity-60' : 'text-ink3')}>{count.toLocaleString()}</span>}
     </button>
   )
@@ -56,7 +57,7 @@ export function Avatar({ p, size = 28, className }: { p: Pick<Person, 'name' | '
   const st = { width: size, height: size }
   return p.avatar
     ? <img src={p.avatar} alt="" style={st} className={cn('shrink-0 rounded-full object-cover', className)} />
-    : <span style={{ ...st, fontSize: Math.round(size * 0.38) }} className={cn('inline-flex shrink-0 items-center justify-center rounded-full border border-line bg-panel2 font-semibold text-ink2', className)}>{initials(p.name)}</span>
+    : <span aria-hidden data-initials style={{ ...st, fontSize: Math.round(size * 0.38) }} className={cn('inline-flex shrink-0 items-center justify-center rounded-full border border-line bg-panel2 font-semibold text-ink2', className)}>{initials(p.name)}</span>
 }
 
 export function SystemIcon({ sys, logos, size = 28 }: { sys: System; logos: Record<string, string>; size?: number }) {
@@ -75,11 +76,20 @@ export function Markdown({ children, base }: { children: string; base?: string }
   return (
     <div className="md">
       <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={(url) => (url.startsWith('doc:') ? url : defaultUrlTransform(url))}
-        components={{ a: ({ href, children }) => href?.startsWith('doc:') ? <DocChip id={href.slice(4)}>{children}</DocChip>
+        components={{ img: ({ src, alt }) => <MdImage src={typeof src === 'string' ? src : ''} alt={alt ?? ''} />, a: ({ href, children }) => href?.startsWith('doc:') ? <DocChip id={href.slice(4)}>{children}</DocChip>
           : href && isTextName(href) && !href.startsWith('#') ? <MdLink href={href} base={base}>{children}</MdLink>
           : <a href={href} target={href?.startsWith('http') ? '_blank' : undefined} rel="noopener">{children}</a> }}>{children}</ReactMarkdown>
     </div>
   )
+}
+
+// An image loads by itself, and its address can carry text out: only SleePO's own pictures show; any other is a link to
+// click (23 Dec 2026: an email could have asked the assistant to write one). The page's policy blocks them too (assist/api.py).
+function MdImage({ src, alt }: { src: string; alt: string }) {
+  let u: URL | null = null
+  try { u = new URL(src, location.origin) } catch { /* not an address */ }
+  if (u && u.origin === location.origin && src) return <img src={src} alt={alt} loading="lazy" className="max-w-full" />
+  return u && /^https?:$/.test(u.protocol) ? <a href={u.href} target="_blank" rel="noopener noreferrer" title={u.href}>{alt || 'Picture'} ({u.host})</a> : <>{alt}</>
 }
 
 // "../a/b.md" against "public-docs/docs/x/y.md" -> "public-docs/docs/a/b.md"
@@ -124,6 +134,13 @@ export function Table({ head, children }: { head: ReactNode; children: ReactNode
     </Card>
   )
 }
+/** A column heading that sorts: a button, so the keyboard reaches it, and the direction is announced. */
+export const SortTh = ({ children, dir, onSort, className }: { children: ReactNode; dir?: 'asc' | 'desc' | null; onSort: () => void; className?: string }) => (
+  <th className={cn('whitespace-nowrap', className)} aria-sort={dir ? (dir === 'desc' ? 'descending' : 'ascending') : undefined}>
+    <button type="button" onClick={onSort} className="cursor-pointer select-none hover:text-ink">{children}{dir && <span aria-hidden>{dir === 'desc' ? ' ↓' : ' ↑'}</span>}</button></th>
+)
+/** What the keyboard opens in a row that opens on a click anywhere: its title. The click reaches the row, which does the work. */
+export const RowOpen = ({ children, className }: { children: ReactNode; className?: string }) => <button type="button" data-row-open className={cn('text-left', className)}>{children}</button>
 export const GroupRow = ({ cols, children }: { cols: number; children: ReactNode }) => (
   <tr><td colSpan={cols} className="!bg-panel2 font-semibold">{children}</td></tr>
 )
@@ -132,6 +149,19 @@ export const Tile = ({ value, label, note }: { value: ReactNode; label: string; 
   <Card className="px-4 py-3.5"><div className="text-[32px] font-semibold leading-tight tracking-[-0.03em]">{value}</div><div className="mt-1 text-[13px] font-medium text-ink">{label}</div>{note && <div className="mt-1.5 text-[12px] text-ink3">{note}</div>}</Card>
 )
 export const Loading = ({ label }: { label?: string } = {}) => <SleepyLoader label={label} />   // the animated mark (components/Logo.tsx)
+/** What a page shows while it has nothing yet: loading, "it is not here" (gone) when SleePO says so, or that SleePO is not
+ *  answering, with Try again. A page that already has its data keeps showing it while a refresh fails (a restart): use this only
+ *  when `!q.data` (24 Dec 2026: a restart replaced what was on screen with "Unknown initiative"). */
+export function Wait({ q, gone, className }: { q: { isError: boolean; error: unknown; isFetching: boolean; refetch: () => unknown }; gone?: ReactNode; className?: string }) {
+  if (!q.isError) return <Loading />
+  if (gone && refused(q.error)) return <Empty>{gone}</Empty>
+  return (
+    <div role="alert" className={cn('flex flex-wrap items-center gap-3 py-4 text-[13.5px] text-ink2', className)}>
+      <span>{plain(q.error)}</span>
+      <Button variant="outline" disabled={q.isFetching} onClick={() => { void q.refetch() }}>{q.isFetching ? 'Trying…' : 'Try again'}</Button>
+    </div>
+  )
+}
 
 // The retention period, for text that names it: RETENTION_DAYS in assist/retention.py, served by /api/meta
 export function RetentionDays() {
@@ -166,7 +196,7 @@ export function Segmented<K extends string | number>({ value, onChange, options,
   return (
     <div role="radiogroup" aria-label={label} className={cn('inline-flex shrink-0 rounded-full bg-panel2 p-0.5', className)}>
       {options.map(([k, l, title]) => (
-        <button key={String(k)} role="radio" aria-checked={value === k} title={title} onClick={() => onChange(k)}
+        <button key={String(k)} type="button" role="radio" aria-checked={value === k} title={title} onClick={() => onChange(k)}
           className={cn('inline-flex items-center gap-1.5 rounded-full transition-colors', size === 'sm' ? 'px-2.5 py-0.5 text-[12px]' : 'px-3.5 py-1 text-[13px] font-semibold',
             value === k ? 'bg-panel font-medium text-ink shadow-sm' : 'text-ink2 hover:text-ink')}>{l}</button>))}
     </div>
@@ -195,12 +225,13 @@ export function PageTabs<K extends string>({ title, tabs, active, onSelect, righ
 // linked: each face opens the person's page (Sam, 18 Nov 2026); only where the stack is not inside another link or button
 export function AvatarStack({ names, person, size = 24, max = 4, ring = 'ring-panel', linked = false }: {
   names: string[]; person: (n: string) => (Pick<Person, 'name' | 'avatar'> & { id?: string }) | undefined; size?: number; max?: number; ring?: string; linked?: boolean }) {
-  return (
+  return (   // a face covers the edge of a photo before it, but not of initials: they were cut off (24 Dec 2026)
     <span className="flex items-center">
-      <span className="flex -space-x-1.5">{names.slice(0, max).map((nm) => { const p = person(nm), face = <Avatar p={p ?? { name: nm, avatar: '' }} size={size} />
-        return linked && p?.id ? <PersonLink key={nm} id={p.id} photo title={nm} className={cn('ring-2', ring)}>{face}</PersonLink>
-          : <span key={nm} title={nm} className={cn('rounded-full ring-2', ring)}>{face}</span> })}</span>
-      {names.length > max && <span className="ml-1 text-[11px] tabular-nums text-ink3">+{names.length - max}</span>}
+      <span className="flex">{names.slice(0, max).map((nm, i) => { const p = person(nm), face = <Avatar p={p ?? { name: nm, avatar: '' }} size={size} />
+        const over = cn('ring-2', ring, i > 0 && (person(names[i - 1])?.avatar ? '-ml-1.5' : '-ml-0.5'))
+        return linked && p?.id ? <PersonLink key={nm} id={p.id} photo title={nm} className={over}>{face}</PersonLink>
+          : <span key={nm} title={nm} className={cn('rounded-full', over)}>{face}</span> })}</span>
+      {names.length > max && <span className="ml-1 text-[12px] tabular-nums text-ink3">+{names.length - max}</span>}
     </span>
   )
 }

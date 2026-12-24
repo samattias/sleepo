@@ -2,6 +2,7 @@
 who raised it and how often are read from the references, never from the model; a topic Sam set aside stays out until it comes
 up again; Make a task files it under its initiative; reading writes nothing.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

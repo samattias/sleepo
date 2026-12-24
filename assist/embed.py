@@ -86,7 +86,7 @@ def _key(kind, ref):
 def _wanted(con):
     """{key: (kind, ts, text)}: every search_fts row and every active memory."""
     from . import search
-    search.ensure_fresh(con)
+    search.ensure_fresh(con, wait=True)
     out = {}
     for r in con.execute("SELECT kind, ref, title, substr(body, 1, ?) AS body, ts FROM search_fts", (BODY,)):
         out[_key(r["kind"], r["ref"])] = (r["kind"], r["ts"] or "", f"{r['title'] or ''}\n{r['body'] or ''}".strip())

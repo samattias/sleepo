@@ -1,6 +1,7 @@
 """Links carry a role and evidence, Sam's verdicts stick and teach, documents/products/Jira are linked, and who-said-what
 only keeps points and placements that match a real turn of that speaker (assist/entities.py, refs.py, speakers.py).
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -21,9 +22,9 @@ class LinkRoles(unittest.TestCase):
         db.migrate(c)
         c.execute("INSERT OR IGNORE INTO sources(id, system, name) VALUES ('outlook.inbox','outlook','i'), ('granola','granola','g'), "
                   "('teams','teams','t'), ('sharepoint','sharepoint','s')")
-        c.executemany("INSERT INTO people(id, name, is_me) VALUES (?,?,?)", [(1, "Sam Doe", 1), (2, "Pat Noel", 0), (3, "Gray Selby", 0), (4, "Rowan Lowell", 0)])
+        c.executemany("INSERT INTO people(id, name, is_me) VALUES (?,?,?)", [(1, "Sam Doe", 1), (2, "Pat Noel", 0), (3, "Gray Selby", 0), (4, "Priya Nair", 0)])
         c.executemany("INSERT INTO people_aliases VALUES (?,?)", [("pat.lee@acme.example", 2), ("pat lee", 2), ("gray.selby@acme.example", 3), ("gray selby", 3),
-                                                                   ("rowan lowell", 4), ("rowan.lowell@acme.example", 4)])
+                                                                   ("priya nair", 4), ("priya.nair@acme.example", 4)])
         self.n = 0
 
     def tearDown(self):
@@ -44,7 +45,7 @@ class LinkRoles(unittest.TestCase):
     def test_mail_roles_and_mention_evidence(self):
         i = self.item("outlook.inbox", "mail", text="Can Gray Selby review the deck before Friday?", subject="Deck")
         self.con.execute("INSERT INTO mail_messages(item_id, graph_id, folder, from_address, to_json, cc_json, subject, synced_at) VALUES (?,?,?,?,?,?,?,?)",
-                         (i, "g", "inbox", "pat.lee@acme.example", json.dumps([{"address": "sam.doe@acme.example"}]), json.dumps([{"address": "rowan.lowell@acme.example"}]), "Deck", ago(0)))
+                         (i, "g", "inbox", "pat.lee@acme.example", json.dumps([{"address": "sam.doe@acme.example"}]), json.dumps([{"address": "priya.nair@acme.example"}]), "Deck", ago(0)))
         entities.link(self.con, log=lambda *_: None)
         self.assertEqual(self.link_of(i, "person", 2)["role"], "from")
         self.assertEqual(self.link_of(i, "person", 4)["role"], "cc")
@@ -61,9 +62,9 @@ class LinkRoles(unittest.TestCase):
         self.assertEqual(self.link_of(i, "person", 3)["role"], "to")
 
     def test_verdicts_survive_relinking_and_crossed_first_names_stop_matching(self):
-        a = self.item("teams", "note", text="Rowan will send the roadmap")
-        b = self.item("teams", "note", text="Ask Rowan about pricing")
-        c = self.item("teams", "note", text="Rowan again")
+        a = self.item("teams", "note", text="Priya will send the roadmap")
+        b = self.item("teams", "note", text="Ask Priya about pricing")
+        c = self.item("teams", "note", text="Priya again")
         entities.link(self.con, full=True, log=lambda *_: None)
         self.assertTrue(self.link_of(a, "person", 4)["reason"].startswith("first name:"))
         entities.set_verdict(self.con, "item", a, "person", 4, "rejected")
@@ -71,7 +72,7 @@ class LinkRoles(unittest.TestCase):
         self.con.execute("DELETE FROM mentions WHERE ref_id=? AND verdict IS NULL", (c,))
         entities.link(self.con, full=True, log=lambda *_: None)
         self.assertEqual(self.link_of(a, "person", 4)["verdict"], "rejected")   # kept, still rejected
-        self.assertIsNone(self.link_of(c, "person", 4))                          # "Rowan" alone no longer links
+        self.assertIsNone(self.link_of(c, "person", 4))                          # "Priya" alone no longer links
         self.assertFalse(any(x["id"] == a for x in entities.timeline(self.con, "person", 4)))
 
     def test_tick_on_a_missing_link_adds_it(self):
@@ -81,7 +82,7 @@ class LinkRoles(unittest.TestCase):
         self.assertEqual(self.link_of(a, "person", 3)["verdict"], "confirmed")
 
     def test_documents_products_and_jira(self):
-        d = self.item("sharepoint", "doc", subject="PLT market context two-pager.docx", from_name="Rowan Lowell")
+        d = self.item("sharepoint", "doc", subject="PLT market context two-pager.docx", from_name="Priya Nair")
         ch = self.item("teams", "chat", text="here it is")
         self.con.execute("INSERT INTO chat_messages(item_id, source_id, external_id, conversation_id, conversation_name, conversation_kind, author, sent_at, body_text, links_json) "
                          "VALUES (?,?,?,?,?,?,?,?,?,?)", (ch, "teams", "c1", "x", "x", "group", "Gray Selby", ago(1), "here it is",

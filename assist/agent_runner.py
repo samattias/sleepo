@@ -133,7 +133,7 @@ def run(key, logpath, cwd):
     try:
         from .api import ALLOWED, PROTECTED, PULL_MODE, PULL_SETTINGS, purge_tool_copies
     except Exception:   # the API module is only needed for Claude steps; without its allow list a Claude step may do nothing
-        ALLOWED, PROTECTED, PULL_MODE, PULL_SETTINGS, purge_tool_copies = [], [], "default", ["--setting-sources", "user,project"], None
+        ALLOWED, PROTECTED, PULL_MODE, PULL_SETTINGS, purge_tool_copies = [], [], "default", ["--setting-sources", "user"], None
     env = dict(os.environ, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="1800000")
     for kind, arg in STEPS[key]:
         if kind == "cli":

@@ -4,7 +4,7 @@
 // it is surely on his list, and the briefing once he asks for one. Needs response, linking to a task (and SleePO's unsure
 // matches), what it is linked to, related items and the original email are in the ⋯ menu. Every name and photo of a person
 // SleePO knows opens their page (Sam, 18 Nov 2026: "every name is a hot link to the person's page").
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, Check, ChevronDown, ChevronsUpDown, FilePlus2, FileText, Link2, ListChecks, Forward, Image as ImageIcon, MessageSquarePlus, MoreHorizontal, Plus, RefreshCw, Reply, ReplyAll, ScrollText, Search as SearchIcon, X, type LucideIcon } from 'lucide-react'
@@ -12,9 +12,10 @@ import { OutlookLogo } from '@/components/OutlookLogo'
 import { ItemLinks } from '@/components/ItemLinks'
 import { PersonLink } from '@/components/PersonLink'
 import { api, type MailFull, type Person, type ThreadItem } from '@/lib/api'
+import { EscalationTag, useEscalation } from '@/components/Room'
 import { cn, usePersisted } from '@/lib/util'
 import { hasRemoteImages, htmlText, splitThread } from '@/lib/emailhtml'
-import { Avatar, Empty, Loading, RetentionDays, Tag, popoverClass } from '@/components/ui'
+import { Avatar, Loading, RetentionDays, Tag, popoverClass, Wait } from '@/components/ui'
 import { Body, EmailFiles, EmailFrame } from '@/components/Email'
 import { DocumentCreator } from '@/components/DocumentCreator'
 import { TaskCreator } from '@/components/TaskCreator'
@@ -95,7 +96,9 @@ function merge(chain: Msg[], thread: ThreadItem[], sel: { id: number; ts: string
 // toolbar buttons: soft, borderless pills that show on hover (Sam, 22 Oct 2026: the square bordered ones looked blocky);
 // the main action of the toolbar (Reply, or Follow up on Sam's own mail) is the one filled button
 
-export function Conversation({ m, who, onBack, onNeeds }: { m: Entry; who: Who; onBack: () => void; onNeeds?: () => void }) {
+// memo: a search typed in the list does not draw the open email again
+export const Conversation = memo(ConversationView)
+function ConversationView({ m, who, onBack, onNeeds }: { m: Entry; who: Who; onBack: () => void; onNeeds?: () => void }) {
   const full = useQuery({ queryKey: ['mailOne', m.id], queryFn: () => api.mailOne(m.id) })
   const d = full.data
   const rich = d?.body_type === 'html' && !!d.body
@@ -144,6 +147,7 @@ export function Conversation({ m, who, onBack, onNeeds }: { m: Entry; who: Who; 
     requestAnimationFrame(() => briefBox.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
   }
   const [showLinks, setShowLinks] = useState(false)   // "Linked to", opened from the ⋯ menu
+  const esc = useEscalation(m.id)   // someone added a manager or widened the thread (assist/dynamics.py)
   const [pickTask, setPickTask] = useState(false)   // the task picker, opened from the ⋯ menu
   const navigate = useNavigate()
   useEffect(() => {   // a draft from the chat: show it on the Draft response tab
@@ -216,6 +220,7 @@ export function Conversation({ m, who, onBack, onNeeds }: { m: Entry; who: Who; 
             {m.sent ? <Tag>Sent</Tag> : m.answered ? <Tag tone="good">Replied</Tag> : m.needs ? <Tag tone="pending">Waiting on you</Tag> : null}
             {m.noise && <Tag>noise</Tag>}</span>}
         </div>
+        {esc && <div className="mt-1.5"><EscalationTag e={esc} long /></div>}
         <TaskLinks itemId={m.id} onCreate={d?.full ? () => startTab('task') : undefined} pick={pickTask} setPick={setPickTask} />
         {showLinks && <ItemLinks itemId={m.id} onClose={() => setShowLinks(false)} />}
         {original && <div className="mt-2 text-[12.5px] text-ink2">The original email, as it was sent · <button onClick={() => setOriginal(false)} className="font-medium text-ink underline decoration-line underline-offset-2 hover:decoration-ink">Show as conversation</button></div>}
@@ -229,8 +234,7 @@ export function Conversation({ m, who, onBack, onNeeds }: { m: Entry; who: Who; 
 
         {/* the thread as one white card: messages joined by hairlines, opening and folding with a height animation (Sam, 22 Oct 2026) */}
         <div className="mt-4 divide-y divide-line2 overflow-hidden rounded-xl border border-line bg-panel shadow-sm">
-          {full.isError ? <div className="p-4"><Empty>Could not load this email.</Empty></div>
-            : !d ? <div className="p-4"><Loading /></div>
+          {!d ? <div className="p-4"><Wait q={full} gone="This email is no longer in SleePO." /></div>
             : !d.full ? <div className="border-l-2 border-l-hot px-4 py-3 text-[13.5px]">
                 <p>Only a one-line summary of this email is stored (full text is kept for the last <RetentionDays /> days), so it cannot be shown or answered here.</p>
                 {d.note && <p className="mt-2 text-[14px] leading-relaxed">{d.note}</p>}</div>
@@ -326,21 +330,21 @@ function TaskLinks({ itemId, onCreate, pick, setPick }: { itemId: number; onCrea
       {pick && (
         <div className={cn(popoverClass, 'absolute left-0 top-full z-20 mt-1 w-[min(440px,90vw)]')}>
           {asks.length > 0 && <div className="border-b border-line py-1">
-            <p className="px-3 pb-0.5 pt-1 text-[11.5px] text-ink3">SleePO thinks it may belong to</p>
+            <p className="px-3 pb-0.5 pt-1 text-[12px] text-ink3">SleePO thinks it may belong to</p>
             {asks.map((t) => (
               <div key={t.task_id} className="flex items-center gap-1 px-3 py-1 text-[13px]" title={t.why ?? ''}>
                 <a href={t.url} className="min-w-0 flex-1 truncate text-ink no-underline hover:underline">{t.title}</a>
-                {t.status === 'suggested' && <span className="shrink-0 text-[11.5px] text-ink3">suggested</span>}
+                {t.status === 'suggested' && <span className="shrink-0 text-[12px] text-ink3">suggested</span>}
                 {t.suggested && <button onClick={() => set(t.task_id, true, false)} aria-label={`Yes, part of ${t.title}`} title="Yes, link it" className={tiny}><Check size={13} aria-hidden /></button>}
                 <button onClick={() => set(t.task_id, false, false)} aria-label={`Not part of ${t.title}`} title="No, it is not part of this task" className={tiny}><X size={13} aria-hidden /></button>
               </div>))}
           </div>}
-          <input autoFocus value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setPick(false)} placeholder="Find a task to link"
+          <input autoFocus aria-label="Find a task" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setPick(false)} placeholder="Find a task to link"
             className="w-full border-b border-line bg-transparent px-3 py-2 text-[13px] text-ink outline-none placeholder:text-ink3" />
           <div className="max-h-[260px] overflow-auto py-1">
             {choices.map((t) => <button key={t.id} onClick={() => set(t.id, true)} className="flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-[13px] hover:bg-panel2">
               <span className="min-w-0 flex-1 truncate">{t.title}</span>
-              <span className="shrink-0 text-[11.5px] text-ink3">{t.status === 'suggested' ? 'suggested' : t.initiative ?? t.area ?? ''}</span></button>)}
+              <span className="shrink-0 text-[12px] text-ink3">{t.status === 'suggested' ? 'suggested' : t.initiative ?? t.area ?? ''}</span></button>)}
             {choices.length === 0 && <div className="px-3 py-2 text-[12.5px] text-ink3">No open task matches.</div>}
           </div>
           {onCreate && <button onClick={() => { setPick(false); onCreate() }} className="flex w-full items-center gap-1.5 border-t border-line px-3 py-2 text-left text-[13px] font-medium hover:bg-panel2">
@@ -374,8 +378,8 @@ function EmailMenu({ items }: { items: (MenuItem | 'sep' | null)[] }) {
           {rows.map((x, i) => x === 'sep' ? <div key={`s${i}`} role="separator" className="my-1 border-t border-line" />
             : <button key={x.label} role="menuitem" title={x.note} onClick={() => { setOpen(false); x.onClick() }} className="flex w-full items-start gap-2.5 px-3 py-1.5 text-left text-[13px] text-ink hover:bg-panel2">
                 <x.icon size={15} aria-hidden className="mt-0.5 shrink-0 text-ink3" />
-                <span className="min-w-0 flex-1"><span className="block">{x.label}</span>{x.note && <span className="line-clamp-2 text-[11.5px] leading-snug text-ink3">{x.note}</span>}</span>
-                {x.kbd && <kbd className="mt-0.5 shrink-0 rounded border border-line px-1 font-sans text-[11px] text-ink3">{x.kbd}</kbd>}
+                <span className="min-w-0 flex-1"><span className="block">{x.label}</span>{x.note && <span className="line-clamp-2 text-[12px] leading-snug text-ink3">{x.note}</span>}</span>
+                {x.kbd && <kbd className="mt-0.5 shrink-0 rounded border border-line px-1 font-sans text-[12px] text-ink3">{x.kbd}</kbd>}
               </button>)}
         </div>)}
     </div>
@@ -448,7 +452,7 @@ function MsgCard({ x, person, who, open: start, children }: { x: Msg; person?: P
         </span>
       </div>
       <div className={cn('grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none', open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0')}>
-        <div className="min-h-0 overflow-hidden">
+        <div className="min-h-0 overflow-hidden" inert={!open}>{/* a folded message is not in the Tab order */}
           {mounted && <div className="px-4 pb-4 md:pl-[64px]">{children}</div>}
         </div>
       </div>
@@ -479,8 +483,7 @@ function StoredBody({ id, remote }: { id: number; remote: boolean }) {
     const text = split ? undefined : (d.body ?? d.note ?? '').split(/\n(?:From|De|Von)\s*:/)[0].trim()
     return { html: split?.msgs[0]?.html, text, css: split?.css }
   }, [d])
-  if (q.isError) return <p className="text-[13.5px] text-ink2">Could not load this email.</p>
-  if (!d || !view) return <Loading />
+  if (!d || !view) return <Wait q={q} gone="This email is no longer in SleePO." />
   const files = d.attachments.filter((a) => !a.is_inline || !(d.body ?? '').includes(`cid:${a.content_id}`))
   return <>
     <EmailFiles mail={id} attachments={files} className="mb-4" />

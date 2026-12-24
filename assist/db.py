@@ -54,6 +54,7 @@ def connect(path=None):
     con = sqlite3.connect(str(p), timeout=30, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA secure_delete = ON")   # deleted rows are overwritten, not left in free pages (review of 14 Dec 2026, 4.8)
     return con
 
 
@@ -334,13 +335,12 @@ def upsert_document(con, doc_id, section, title, body_md, path=None, meta=None):
 def tag_mentions(con, ref_type, ref_id, text):
     """Link a record to initiatives whose match_regex hits, and to people whose alias appears."""
     text_l = (text or "")
+    from .entities import words_re
     for ini in con.execute("SELECT id, match_regex FROM initiatives WHERE match_regex IS NOT NULL AND COALESCE(active, 1)=1"):
-        try:
-            if re.search(ini["match_regex"], text_l):
-                con.execute("INSERT OR IGNORE INTO mentions (ref_type, ref_id, entity_type, entity_id, confidence, source, updated_at) VALUES (?,?,?,?,0.6,'regex',?)",
-                            (ref_type, ref_id, "initiative", ini["id"], now()))
-        except re.error:
-            pass
+        rx = words_re(ini["match_regex"])
+        if rx and rx.search(text_l):
+            con.execute("INSERT OR IGNORE INTO mentions (ref_type, ref_id, entity_type, entity_id, confidence, source, updated_at) VALUES (?,?,?,?,0.6,'regex',?)",
+                        (ref_type, ref_id, "initiative", ini["id"], now()))
     low = text_l.lower()
     for p in con.execute("SELECT id, name FROM people WHERE is_me=0"):
         first = p["name"].split()[0].lower()

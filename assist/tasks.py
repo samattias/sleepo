@@ -45,7 +45,10 @@ from .retention import RETENTION_DAYS
 PROMPT_VERSION = "tasks-2026-10-28"   # 28 Oct: + what Sam told SleePO (remember.block); 23 Oct b: + how Sam handled similar work before (task_history.block); a: context wrapped by promptkit.untrusted, "not instructions" line; b: day-to-day areas
 SUGGEST_DAYS = 30            # an unaccepted suggestion expires after this
 STALE_DAYS = {"decide": 7}   # an accepted task untouched this long shows "decide or drop" (default 14; 7 with a decision step)
-MAX_SUGGEST = 6              # per assistant run
+MAX_SUGGEST = 3              # per assistant run (6 until 14 Dec 2026: 1,084 suggestions in ten weeks, 23 taken up)
+SUGGEST_QUICK_DAYS = 7       # SleePO's own ideas and a meeting's steps go after a week (Sam, 23 Dec 2026: "Cut the noise"); a promise keeps SUGGEST_DAYS
+SUGGEST_KEEP_PROMISES = 12   # the same for the register's promises and waits: letting one go closes its open item
+SUGGEST_KEEP = 5             # unanswered suggestions kept per origin; the oldest beyond it expire (settings task_suggest_keep)
 STATUSES = ("suggested", "open", "snoozed", "done", "dropped", "dismissed", "expired", "deleted")   # deleted: Sam's mistake, gone from every view (undo = open)
 KINDS = ("do", "reply", "chase", "decide", "create", "prep")
 PRIORITIES = ("now", "today", "this_week", "later")
@@ -206,11 +209,29 @@ def _date(v):
     return s if re.fullmatch(r"\d{4}-\d\d-\d\d", s) else None
 
 
+ADDRESS = r"#?(?:doc|item|loop|task|meeting)[:/][\w./-]+|#/[\w./?=&-]+"
+MOMENT = r"\d{1,2}:\d\d(?::\d\d)?"   # when something was said in a recording
+
+
+def prose(text, marks=ADDRESS + r"|[LGKT]\d+|[ECM]\d\d+"):
+    """A model's sentence as the user reads it (24 Dec 2026): the marks it cites with, "(L20)", "[1:14:29](#/meetings/m-7?t=4469)",
+    "[09:27]", "(#doc:sp-202)", are the code's and its sources carry them; the space they leave before a comma or a full stop goes
+    too. A time in round brackets may be a time of day and stays. marks=ADDRESS where the page turns [S3] into its source itself."""
+    t = re.sub(r"\[\d+:\d\d(?::\d\d)?\]\([^)\s]*\)", "", text or "")
+    t = re.sub(rf"\s*\[{MOMENT}(?:\s*[,;–-]\s*{MOMENT})*\]", "", t)
+    t = re.sub(r"\[([^\]]+)\]\((?:#|https?:)[^)\s]*\)", r"\1", t)   # any other link keeps its words
+    t = re.sub(rf"\s*[\[(](?:{marks})(?:\s*[,;]\s*(?:{marks}))*[\])]", "", t)
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"[ \t]+([.,;:!?])(?=\s|$)", r"\1", t)).strip()
+
+
 def create(con, spec, status="open", origin="sam", run_id=None, parent_id=None):
     """Store a task (or, with parent_id, a sub-task) from a spec, with its sub-tasks. Returns the id.
     spec: title, done_when, why, notes, initiative (id or name), due, priority, owner, kind, sources, actions, loop_id,
     subtasks [spec, ...]. A sub-task cannot have sub-tasks of its own."""
     ensure_schema(con)
+    if status == "suggested":
+        spec = {**spec, **{k: prose(spec[k]) for k in ("title", "why", "done_when") if isinstance(spec.get(k), str)}}
+        spec["actions"] = [{**a, "why": prose(a["why"])} if isinstance(a, dict) and isinstance(a.get("why"), str) else a for a in spec.get("actions") or []]
     title = _clip(spec.get("title"), 200)
     if not title:
         raise ValueError("a task needs a title")
@@ -227,6 +248,9 @@ def create(con, spec, status="open", origin="sam", run_id=None, parent_id=None):
     if parent_id:
         pos = (con.execute("SELECT MAX(position) FROM tasks WHERE parent_id=?", (parent_id,)).fetchone()[0] or 0) + 1
     acts = _actions(spec.get("actions"), spec.get("_known_urls"), spec.get("_known_docs"))
+    if status == "suggested":   # a model wrote them; what the user edits or adds stays as it is
+        from .todo import signed
+        acts = [{**a, "body": signed(a["body"])} if a.get("type") == "email" and a.get("body") else a for a in acts]
     ini = None if parent_id else _initiative_id(con, spec.get("initiative") or spec.get("initiative_id"))
     # one or the other: an initiative's name given as the area, or an area's name given as the initiative, is read as meant
     area = None if parent_id or ini else (_area(con, spec.get("area")) or _area(con, spec.get("initiative")))
@@ -354,6 +378,8 @@ def _carry(con, r, status, by="sam", reason=None, ref=None):
     ref = ref or {"label": f"Task: {_clip(r['title'], 80)}", "url": url(r["id"])}
     if status == "done":
         loops._close(con, l["id"], "done", by, reason or f"Done in Tasks: {_clip(r['title'], 160)}", ref)
+    elif status == "expired" and r["origin"] != "register":
+        return   # an idea of SleePO's nobody took up says nothing about the promise or wait it cites: that stays open in the register
     elif status in ("dropped", "dismissed", "expired", "deleted"):
         loops._close(con, l["id"], "dropped", "archive:expired" if status == "expired" else by,
                      reason or ("Suggestion not taken up in 30 days." if status == "expired" else
@@ -361,7 +387,8 @@ def _carry(con, r, status, by="sam", reason=None, ref=None):
 
 
 def set_status(con, tid, status, snooze_until=None, note=None, by="sam", ref=None):
-    """open (also: accept a suggestion, reopen), done, dropped, snoozed, dismissed (a suggestion Sam does not want).
+    """open (also: accept a suggestion, reopen), done, dropped, snoozed, dismissed (a suggestion Sam does not want),
+    suggested (Undo of a dismissal).
     A task's close closes its open steps; accepting a task accepts its suggested steps; dismissing one dismisses them."""
     ensure_schema(con)
     if status not in STATUSES:
@@ -373,20 +400,35 @@ def set_status(con, tid, status, snooze_until=None, note=None, by="sam", ref=Non
     if status == "open":
         con.execute("UPDATE tasks SET status='open', snooze_until=NULL, closed_at=NULL, closed_by=NULL, close_reason=NULL, close_ref=NULL, "
                     "accepted_at=COALESCE(accepted_at, ?), updated_at=? WHERE id=?", (now, now, tid))
-        if r["status"] == "suggested":
-            if r["parent_id"]:   # a suggested step accepted on a task Sam has not accepted yet accepts the task too
-                pr = con.execute("SELECT status FROM tasks WHERE id=?", (r["parent_id"],)).fetchone()
-                if pr and pr["status"] == "suggested":
-                    con.execute("UPDATE tasks SET status='open', accepted_at=?, updated_at=? WHERE id=?", (now, now, r["parent_id"]))
+        if r["status"] in ("suggested", "expired"):
+            if r["parent_id"]:   # a suggested step accepted on a task Sam has not accepted yet accepts the task too (also one that lapsed)
+                pr = con.execute("SELECT status, origin FROM tasks WHERE id=?", (r["parent_id"],)).fetchone()
+                if pr and r["status"] == "expired" and pr["status"] in ("suggested", "expired") and pr["origin"] != "meeting":
+                    update(con, tid, {"parent_id": None})   # taken up long after, from its meeting: not under another idea nobody took up
+                elif pr and pr["status"] in ("suggested", "expired"):
+                    con.execute("UPDATE tasks SET status='open', accepted_at=?, closed_at=NULL, closed_by=NULL, close_reason=NULL, close_ref=NULL, "
+                                "updated_at=? WHERE id=?", (now, now, r["parent_id"]))
             else:
                 con.execute("UPDATE tasks SET status='open', accepted_at=?, updated_at=? WHERE parent_id=? AND status='suggested'", (now, now, tid))
-        elif r["status"] in ("done", "dropped", "deleted") and not r["parent_id"]:   # reopening a task reopens the steps its close closed
-            for s in con.execute("SELECT * FROM tasks WHERE parent_id=? AND closed_by='task'", (tid,)).fetchall():
-                con.execute("UPDATE tasks SET status='open', closed_at=NULL, closed_by=NULL, close_reason=NULL, close_ref=NULL, updated_at=? WHERE id=?", (now, s["id"]))
-                _carry(con, s, "open")
+        elif r["status"] in ("done", "dropped", "deleted") and not r["parent_id"]:   # reopening a task gives back the steps its close closed, each as
+            for s in con.execute("SELECT * FROM tasks WHERE parent_id=? AND closed_by='task'", (tid,)).fetchall():   # it was: until 24 Dec 2026 its
+                st = "suggested" if not s["accepted_at"] else "snoozed" if (s["snooze_until"] or "") > now else "open"   # suggestions came back as the user's own steps
+                con.execute("UPDATE tasks SET status=?, closed_at=NULL, closed_by=NULL, close_reason=NULL, close_ref=NULL, updated_at=? WHERE id=?", (st, now, s["id"]))
+                _carry(con, s, "suggested" if st == "suggested" else "open")
         _carry(con, r, "open")
     elif status == "snoozed":
         con.execute("UPDATE tasks SET status='snoozed', snooze_until=?, updated_at=? WHERE id=?", (snooze_until, now, tid))
+    elif status == "suggested":   # Undo of a dismissal (24 Dec 2026): the suggestion is back as it was, with what went with it
+        if r["status"] != "dismissed":
+            raise ValueError("only a dismissed suggestion can go back to being one")
+        back = [r]
+        if r["parent_id"]:   # the task made only to hold it, gone with its last step (_tidy_parent)
+            back += con.execute("SELECT * FROM tasks WHERE id=? AND status='expired' AND closed_by='source'", (r["parent_id"],)).fetchall()
+        else:
+            back += con.execute("SELECT * FROM tasks WHERE parent_id=? AND status='dismissed' AND closed_at=?", (tid, r["closed_at"])).fetchall()
+        for x in back:
+            con.execute("UPDATE tasks SET status='suggested', closed_at=NULL, closed_by=NULL, close_reason=NULL, close_ref=NULL, updated_at=? WHERE id=?", (now, x["id"]))
+            _carry(con, x, "suggested")
     else:
         con.execute("UPDATE tasks SET status=?, closed_at=?, closed_by=?, close_reason=?, close_ref=?, updated_at=? WHERE id=?",
                     (status, now, by, note, json.dumps(ref) if ref else None, now, tid))
@@ -394,6 +436,8 @@ def set_status(con, tid, status, snooze_until=None, note=None, by="sam", ref=Non
         if r["parent_id"] and status in ("dismissed", "expired", "deleted"):
             _tidy_parent(con, r["parent_id"])
         if not r["parent_id"]:
+            if status == "expired":   # an idea nobody took up goes after a week; a promise filed under it (_belongs) keeps its month
+                con.execute("UPDATE tasks SET parent_id=NULL, updated_at=? WHERE parent_id=? AND status='suggested' AND origin='register'", (now, tid))
             cascade = {"done": ("done", "task"), "dropped": ("dropped", "task"), "deleted": ("deleted", "task"), "dismissed": ("dismissed", by), "expired": ("expired", by)}[status]
             for s in con.execute("SELECT * FROM tasks WHERE parent_id=? AND status IN ('open','snoozed','suggested')", (tid,)).fetchall():
                 st = cascade[0] if s["status"] != "suggested" or status != "done" else "dismissed"   # an untaken suggestion does not become done
@@ -452,44 +496,106 @@ def cutover(con, log=print):
 
 # ------------------------------------------------------------------------------------------------ sync (no model)
 def _similar_open(con, title, person_id=None, suggested=False):
-    """An open task this title belongs under: the same words, or a step of it with the same words. suggested: tasks Sam has
-    not accepted yet count too (accepted ones first)."""
+    """An open task this title belongs under, and its step that already says it: (task, step), (task, None) when only the task's own
+    title has the same words, or (None, None). suggested: tasks Sam has not accepted yet count too (accepted ones first)."""
     from . import loops
     st = "('open','snoozed','suggested')" if suggested else "('open','snoozed')"
     for t in con.execute(f"SELECT id, title FROM tasks WHERE parent_id IS NULL AND status IN {st} ORDER BY status='suggested', id").fetchall():
-        if loops.similar(t["title"], title):
-            return t["id"], None
         for s in con.execute("SELECT id, title FROM tasks WHERE parent_id=? AND status NOT IN ('dismissed','expired','deleted')", (t["id"],)).fetchall():
             if loops.similar(s["title"], title):
                 return t["id"], s["id"]
+        if loops.similar(t["title"], title):
+            return t["id"], None
     return None, None
 
 
+def register_words(l, who=None):
+    """Why a promise, wait or decision of the register is suggested, and where it comes from: what was said in a line or two,
+    and first the place it was said, at that moment when it was in a meeting (24 Dec 2026: every one read "You said you
+    would (source)")."""
+    links = json.loads(l["links_json"] or "[]")
+    said = json.loads((l["said_json"] if "said_json" in l.keys() else None) or "null") or {}   # placed in the transcript later (assist/speakers.py)
+    where = links[0].get("label") if links and links[0].get("label") not in (None, "", "source") else ""
+    why = _clip(l["detail"], 300) or {"promise": "You said you would", "waiting": f"{who or l['counterpart'] or 'Someone'} said they would",
+                                      "decision": "A decision waiting on you"}[l["kind"]] + (f": {where}" if where else "") + "."
+    src = []
+    if links:
+        x = links[0]
+        mid = said.get("meeting_id")
+        src.append({"ref": f"G{mid}" if mid else f"E{x['item_id']}" if x.get("item_id") else "W1",
+                    "label": _clip(where or "Where it was said", 110) + (f" · at {said['clock']}" if mid and said.get("clock") else ""),
+                    "url": f"#/meetings/m-{mid}?t={said['t']}" if mid and said.get("t") is not None else x.get("url") or "",
+                    **({"item_id": x["item_id"]} if x.get("item_id") else {}), "closes": False})
+    src.append({"ref": f"L{l['id']}", "label": f"Open item: {_clip(l['title'], 80)}", "url": f"#/loops?open={l['id']}", "loop_id": l["id"], "closes": True})
+    return {"why": why, "sources": src}
+
+
+def _reword(con):
+    """Suggestions from the register follow it: the moment it was said is found after the suggestion is made, and those made
+    before 24 Dec 2026 said only "You said you would (source)". Written only when something changed."""
+    for t in con.execute("SELECT t.id, t.why, t.sources_json, l.id AS lid FROM tasks t JOIN loops l ON l.id=t.loop_id WHERE t.status='suggested' AND t.origin='register'").fetchall():
+        w = register_words(con.execute("SELECT * FROM loops WHERE id=?", (t["lid"],)).fetchone())
+        why = w["why"] if (t["why"] or "").endswith("(source).") else t["why"]
+        if why != t["why"] or w["sources"] != json.loads(t["sources_json"] or "[]"):
+            con.execute("UPDATE tasks SET why=?, sources_json=?, updated_at=? WHERE id=?", (why, json.dumps(w["sources"]), _now(), t["id"]))
+
+
+def _belongs(con, title, but=0):
+    """The task a promise of the register is part of: one he has, or one SleePO already suggests, with three specific words of it
+    in its title or steps (24 Dec 2026: "Send Owen the Kestrel product answers and slide" and, from the register, "Answer Owen's
+    Kestrel product questions" stood side by side). Names do not count; his own tasks first; None when nothing is close enough."""
+    names = _names(con)
+    want = _words(title) - names
+    best, most = None, 2
+    for t in con.execute("SELECT id, title FROM tasks WHERE parent_id IS NULL AND id != ? AND (status IN ('open','snoozed') OR (status='suggested' "
+                         "AND origin='assistant')) ORDER BY status='suggested', id", (but,)).fetchall():
+        has = _words(t["title"]).union(*[_words(s[0]) for s in con.execute(
+            "SELECT title FROM tasks WHERE parent_id=? AND status NOT IN ('dismissed','expired','deleted')", (t["id"],))])
+        n = len(want & (has - names))
+        if n > most:
+            best, most = t["id"], n
+    return best
+
+
+def _decide_step(con, tid, l):
+    """The step of a task that takes the decision a "Decide ..." item is about: when the task itself reads like the item and has
+    one decision open (24 Dec 2026: "Decide on Flowpilot GA" was suggested under "Decide what ships in Flowpilot GA", below its
+    step "Decide: suggestions for everyone, or design partners first")."""
+    if not tid or l["kind"] == "waiting" or not re.match(r"(decide|decision|choose)\b", l["title"] or "", re.I):
+        return None
+    rows = con.execute("SELECT id FROM tasks WHERE parent_id=? AND kind='decide' AND status IN ('open','snoozed') AND loop_id IS NULL AND owner IS NULL", (tid,)).fetchall()
+    return rows[0]["id"] if len(rows) == 1 else None
+
+
 def _from_register(con, log):
-    """Promises, waits and decisions the register opened since the cutover become suggestions (once each)."""
+    """Promises, waits and decisions the register opened since the cutover become suggestions (once each), each under the task it
+    is part of when there is one; one suggested on its own before joins it later, while he has not taken it up."""
     cut = _setting(con, "tasks_cutover_at")
     if not cut:
         return 0
     n = 0
+    _reword(con)
+    for t in con.execute("SELECT id, title FROM tasks t WHERE status='suggested' AND origin='register' AND parent_id IS NULL AND NOT EXISTS "
+                         "(SELECT 1 FROM tasks s WHERE s.parent_id=t.id)").fetchall():
+        home = _belongs(con, t["title"], but=t["id"])
+        if home:
+            update(con, t["id"], {"parent_id": home})
     rows = con.execute("SELECT l.* FROM loops l WHERE l.created_at >= ? AND l.kind IN ('promise','waiting','decision') AND l.status='open' "
                        "AND l.dup_of IS NULL AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.loop_id=l.id)", (cut,)).fetchall()
     for l in rows:
         parent, same = _similar_open(con, l["title"], l["person_id"])
+        same = same or _decide_step(con, parent, l)
         if same:   # already a step Sam has: tie the item to it, so evidence closes it
             con.execute("UPDATE tasks SET loop_id=COALESCE(loop_id, ?) WHERE id=?", (l["id"], same))
             continue
-        links = json.loads(l["links_json"] or "[]")
-        src = [{"ref": f"L{l['id']}", "label": f"Open item: {_clip(l['title'], 80)}", "url": f"#/loops?open={l['id']}", "loop_id": l["id"], "closes": True}]
         who = None
         if l["person_id"]:
             p = con.execute("SELECT name FROM people WHERE id=?", (l["person_id"],)).fetchone()
             who = p["name"] if p else l["counterpart"]
         spec = {"title": l["title"], "kind": {"promise": "do", "waiting": "chase", "decision": "decide"}[l["kind"]],
-                "owner": (who or l["counterpart"]) if l["kind"] == "waiting" else None, "due": l["due"], "loop_id": l["id"], "sources": src,
-                "why": {"promise": "You said you would", "waiting": f"{who or l['counterpart'] or 'Someone'} said they would",
-                        "decision": "A decision waiting on you"}[l["kind"]]
-                       + (f" ({links[0]['label']})" if links and links[0].get("label") else "") + "."}
-        create(con, spec, "suggested", "register", parent_id=parent)
+                "owner": (who or l["counterpart"]) if l["kind"] == "waiting" else None, "due": l["due"], "loop_id": l["id"],
+                **register_words(l, who)}
+        create(con, spec, "suggested", "register", parent_id=parent or _belongs(con, l["title"]))
         n += 1
     return n
 
@@ -533,10 +639,13 @@ def sync(con, log=print):
     con.execute("UPDATE tasks SET status='open', snooze_until=NULL WHERE status='snoozed' AND snooze_until <= ?", (now,))
     old = (datetime.now(timezone.utc) - timedelta(days=SUGGEST_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     n_exp = 0
-    for r in con.execute("SELECT id FROM tasks WHERE status='suggested' AND created_at < ? ORDER BY parent_id IS NULL", (old,)).fetchall():
+    quick = (datetime.now(timezone.utc) - timedelta(days=SUGGEST_QUICK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for r in con.execute("SELECT id FROM tasks WHERE status='suggested' AND created_at < CASE WHEN origin='register' THEN ? ELSE ? END "
+                         "ORDER BY parent_id IS NULL", (old, quick)).fetchall():
         if con.execute("SELECT status FROM tasks WHERE id=?", (r["id"],)).fetchone()["status"] == "suggested":
-            set_status(con, r["id"], "expired", by="archive:expired", note="Not taken up in 30 days.")
+            set_status(con, r["id"], "expired", by="archive:expired", note="Not taken up.")
             n_exp += 1
+    n_exp += trim_backlog(con)
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")   # prep steps nobody took up are moot once the meeting has passed
     for r in con.execute("SELECT id FROM tasks WHERE status='suggested' AND kind='prep' AND due IS NOT NULL AND due < ?", (today,)).fetchall():
         set_status(con, r["id"], "expired", by="source", note="The meeting has passed.")
@@ -578,7 +687,7 @@ def _row(con, r, inis, people_of, area_names=None):
     d["docs"] = json.loads(d.pop("docs_json", None) or "{}")
     ini = inis.get(r["initiative_id"])
     d["initiative"] = ini["name"] if ini else None
-    d["weight"] = ini["weight"] if ini else (AREA_WEIGHT if r["area"] else None)
+    d["weight"] = ini["weight"] if ini and ini.get("active", 1) != 0 else (AREA_WEIGHT if r["area"] else None)   # one set aside no longer lifts its tasks
     d["area_name"] = (area_names or {}).get(r["area"]) or (r["area"].title() if r["area"] else None)
     d["people"] = people_of.get(r["id"], [])
     return d
@@ -933,11 +1042,13 @@ def for_people(con, person_ids, limit=12):
     return [allt[i] for i in sorted(ids, key=lambda i: -(allt[i]["score"] or 0) if i in allt else 0) if i in allt and allt[i]["status"] == "open"][:limit]
 
 
-def block(con, person_ids, head=f"## {USER.first}'s tasks with these people ({USER.his} plan: initiative, outcome, steps and who owns each)"):
+def block(con, person_ids, head=f"## {USER.first}'s tasks with these people ({USER.his} plan: initiative, outcome, steps and who owns each)", screen=None):
     """Context lines for a pack (meeting prep, follow-ups, reply drafts, briefings, create steps): Sam's open tasks that
-    involve these people, or [] (never raises: tasks are context there, not the point)."""
+    involve these people, or [] (never raises: tasks are context there, not the point). screen: for a draft to others, what it
+    may name (assist/people_matters.py)."""
     try:
         ts = for_people(con, [p for p in person_ids if p])
+        ts = screen.tasks(ts) if screen else ts
     except Exception:
         return []
     return [head] + [f"- {line(t, 'T' + str(t['id']))}" for t in ts] + [""] if ts else []
@@ -1011,7 +1122,7 @@ FILING = f"""## Where a task is filed: an initiative OR a day-to-day area, never
 Initiatives ({USER.first}'s bets): {{inis}}.
 Day-to-day areas (work that keeps the business running but moves no bet): {{areas}}.
 File under an initiative only when doing the task moves that bet forward. Routine work goes under an area even when it
-touches a bet's topic: a security or compliance notice from the owners is Admin & operations, not Scale-readiness; a monthly
+touches a bet's topic: a security or compliance notice from the owners is Admin & operations, not the bet it mentions; a monthly
 budget or spend review is Admin & operations (building the 2027 budget is part of its initiative)."""
 
 
@@ -1043,6 +1154,33 @@ def _step_spec(s, refs, known_urls, known_docs):
             "_known_urls": known_urls, "_known_docs": known_docs}
 
 
+def trim_backlog(con, keep=None):
+    """Fewer, fresher suggestions (review of 14 Dec 2026, DESIGN-MEMORY-REVIEW.md 4.5: 1,084 suggested in ten weeks, 23
+    taken up, 489 left to expire): per origin, the newest `keep` unanswered suggestions stay (a suggested task, or a
+    suggested step for a task the user has); older ones expire now rather than after 30 days. Returns how many expired."""
+    if keep is None:
+        r = con.execute("SELECT value FROM settings WHERE key='task_suggest_keep'").fetchone()
+        try:
+            keep = int(r["value"]) if r and r["value"] else SUGGEST_KEEP
+        except (TypeError, ValueError):
+            keep = SUGGEST_KEEP
+    today = datetime.now(timezone.utc).date()   # one due now or in the next two days is never let go for being older than the rest
+    soon = (today.isoformat(), (today + timedelta(days=2)).isoformat())
+    rows = con.execute("SELECT t.id, t.origin, EXISTS (SELECT 1 FROM tasks d WHERE (d.id=t.id OR d.parent_id=t.id) AND d.due BETWEEN ? AND ?) AS soon "
+                       "FROM tasks t LEFT JOIN tasks p ON p.id=t.parent_id WHERE t.status='suggested' "
+                       "AND (t.parent_id IS NULL OR p.status!='suggested') ORDER BY t.created_at DESC, t.id DESC", soon).fetchall()
+    seen, n = {}, 0
+    for r in rows:
+        if r["soon"]:
+            continue
+        k = r["origin"] or ""
+        seen[k] = seen.get(k, 0) + 1
+        if seen[k] > (max(keep, SUGGEST_KEEP_PROMISES) if k == "register" else keep) and con.execute("SELECT status FROM tasks WHERE id=?", (r["id"],)).fetchone()["status"] == "suggested":
+            set_status(con, r["id"], "expired", by="archive:expired", note="Newer suggestions took its place.")
+            n += 1
+    return n
+
+
 def store_suggestions(con, items, refs, run_id, known_urls, known_docs, origin="assistant"):
     """Suggestions from a model answer, minus repeats of what Sam has, was suggested or dismissed."""
     from . import loops
@@ -1050,7 +1188,9 @@ def store_suggestions(con, items, refs, run_id, known_urls, known_docs, origin="
                                             "OR (status IN ('dismissed','deleted') AND closed_at >= ?)",
                                             ((datetime.now(timezone.utc) - timedelta(days=SUGGEST_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ"),))]
     n = 0
-    for x in items[:MAX_SUGGEST]:
+    for x in items:
+        if n >= MAX_SUGGEST:   # the cap counts what is stored, so repeats of what the user has do not use it up
+            break
         if not isinstance(x, dict):
             continue
         subs = [s for s in (x.get("subtasks") or []) if isinstance(s, dict) and s.get("title")]
@@ -1087,7 +1227,7 @@ def suggest(con, log=print, run_model=None):
         text += "\n\n" + hist
     prompt = SUGGEST.replace("{n}", str(MAX_SUGGEST)).replace("{shape}", SHAPE).replace("{actions}", _action_shapes())
     from . import remember   # what Sam told SleePO (his words, so outside the context block; assist/remember.py)
-    mem = remember.block(con, "tasks", "")
+    mem = remember.block(con, "tasks", text[:6000])   # ranked against the material (it ranked against "" until 14 Dec 2026)
     prompt += ("\n\n" + mem) if mem else ""
     run = db.start_run(con, "assist:tasks-suggest", PROMPT_VERSION, None, {"chars": len(text)})
     con.commit()
@@ -1206,11 +1346,11 @@ def clean_proposal(con, x, refs, src):
         if isinstance(s, dict) and _clip(s.get("title"), 200):
             subs.append({"title": _clip(s["title"], 200), "owner": _clip(s.get("owner"), 80) or None,
                          "kind": s.get("kind") if s.get("kind") in KINDS else "do", "due": _date(s.get("due")),
-                         "actions": todo._clean_actions(s.get("actions") or [])})
+                         "actions": [{**a, "body": todo.signed(a["body"])} if a.get("type") == "email" and a.get("body") else a for a in todo._clean_actions(s.get("actions") or [])]})
     target = refs.get(str(x.get("add_to") or ""), {}).get("task_id")
     tt = con.execute("SELECT title FROM tasks WHERE id=?", (target,)).fetchone() if target else None
     ini = _initiative_id(con, x.get("initiative"))
-    return {"title": _clip(x.get("title"), 200), "done_when": _clip(x.get("done_when"), 300), "why": _clip(x.get("why"), 600),
+    return {**{k: _clip(prose(str(x.get(k) or "")), n) for k, n in (("title", 200), ("done_when", 300), ("why", 600))},
             "initiative_id": ini, "area": None if ini else (_area(con, x.get("area")) or _area(con, x.get("initiative"))), "priority": x.get("priority") if x.get("priority") in PRIORITIES else None,
             "due": _date(x.get("due")), "add_to": target if tt else None, "add_to_title": tt["title"] if tt else None,
             "subtasks": subs, "sources": src}
@@ -1362,25 +1502,10 @@ def preplan(con, limit=6, log=print, run_model=None):
     return {"made": made, "failed": failed}
 
 
-def spawn_preplan(cwd=None, limit=6):
-    """Start a background proposal run unless one is going or nothing waits. True only when a process was started. The run
-    holds jobs.exclusive("task-preplan") itself (cli task-preplan), so runs never overlap, whoever starts them."""
-    if _jobs.held("task-preplan"):
-        return False
-    con = db.connect()
-    try:
-        if not preplan_candidates(con, 1):
-            return False
-    finally:
-        con.close()
-    _jobs.spawn_cli("task-preplan", "--limit", limit, cwd=cwd)
-    return True
-
-
 def proposal_get(con, item_id):
     """The Inbox's view of an email's background proposal: {status, proposal, needs_task, note, created_at, task_id,
-    task_title, pending}. pending: the email waits on Sam and its proposal is still to come."""
-    from . import replies
+    task_title, pending}. pending is always False since 23 Dec 2026: none is written ahead (0 of 187 were used), Propose a
+    task writes one when Sam asks."""
     ensure_schema(con)
     r = con.execute("SELECT * FROM task_proposals WHERE item_id=?", (item_id,)).fetchone()
     out = {"status": None, "proposal": None, "needs_task": None, "note": None, "created_at": None, "task_id": None, "task_title": None, "pending": False}
@@ -1393,9 +1518,6 @@ def proposal_get(con, item_id):
                 out["task_title"] = t["title"]
             else:
                 out.update(status="ok" if r["proposal_json"] else None, task_id=None)   # the task is gone: offer the proposal again
-    if out["status"] in (None, "error"):
-        m = con.execute("SELECT * FROM mail_messages WHERE item_id=? AND folder='inbox'", (item_id,)).fetchone()
-        out["pending"] = bool(m) and (r is None or (r["tries"] or 0) < 3) and any(x["id"] == item_id and x["needs_reply"] for x in replies.inbox(con))
     return out
 
 
@@ -1438,20 +1560,46 @@ STOP = set("the and for with from into onto about over under this that these tho
            "can could should may might not but all any each every both some more most other such than then also just only very via per "
            "meeting sync call review update follow followup prep prepare session weekly monthly quarterly kickoff "
            "strategy partnership partner product products roadmap alignment align plan planning discussion project team "
-           "business direction model presentation status overview check".split()) | {w for n in profile.names() for w in n.split()} | set(org.own_prefixes())   # the user and their own company say nothing
+           "business direction model presentation status overview check "
+           # the words of work itself: every follow-up asks, sends and dates something (24 Dec 2026: "2027", "request", "terms" and
+           # "ask" had filed steps about one thing under a task about another)
+           "ask asks asked send sends sent answer answers reply draft drafts write build create make settle decide decision decisions agree agreed "
+           "confirm confirmed approve share keep keeps moving finish finalise finalize get gets give gives take takes find set put bring tell talk "
+           "raise chase schedule book propose handle request requests owner owners date dates term terms item items list note notes email mail message "
+           "thread deck document doc sheet template slide slides file files report reporting question questions topic topics point points step steps "
+           "action actions open closed close closing old one two three first last early late today tomorrow yesterday day days week weeks month months "
+           "quarter year holidays january february march april may june july august september october november december before after during until still "
+           "whether where when what who how why there here now yet must need needs needed want wants said says say work working time times high low "
+           "priority priorities customer customers company people person group leadership steering support number numbers figure figures".split()) | {w for n in profile.names() for w in n.split()} | set(org.own_prefixes())   # the user and their own company say nothing
 
 
 def _words(text):
-    """Topic words of a title: lower case, hyphens dropped ("contoso" is "contoso"), no stop words, 3+ letters."""
-    return {w for w in re.findall(r"[a-z0-9]+", re.sub(r"(?<=[a-z0-9])[-'’](?=[a-z0-9])", "", (text or "").lower())) if len(w) >= 3 and w not in STOP}
+    """Topic words of a title: lower case, hyphens dropped ("contoso" is "contoso"), no stop words, 3+ letters, no bare number or year."""
+    return {w for w in re.findall(r"[a-z0-9]+", re.sub(r"(?<=[a-z0-9])[-'’](?=[a-z0-9])", "", (text or "").lower()))
+            if len(w) >= 3 and w not in STOP and not re.fullmatch(r"\d+[km]?", w)}
+
+
+def _names(con):
+    """The words of every known person's name: a task and a meeting that both name Gray are not about the same thing."""
+    return {w for r in con.execute("SELECT name FROM people WHERE name IS NOT NULL") for w in re.findall(r"[a-z0-9]{3,}", r[0].lower())}
+
+
+def _about(con, tid, *texts, words=1, but=0):
+    """Whether these texts touch a task: that many specific words in common with its title or steps (but: a step to leave out,
+    the one being judged), names left out."""
+    names = _names(con)
+    tw = set().union(*[_words(r[0]) for r in con.execute("SELECT title FROM tasks WHERE id=? OR (parent_id=? AND id != ? AND status NOT IN "
+                                                       "('dismissed','expired','deleted'))", (tid, tid, but))]) - names
+    return len(tw & (set().union(*[_words(x) for x in texts]) - names)) >= words
 
 
 def _meeting_target(con, item_id, title, own_title):
     """The open or suggested task a meeting is about: two specific topic words of its title in the task's title or steps, or
     one with both a person and the initiative in common (people and initiatives tagged on the meeting's item; generic words
-    like "strategy" or "roadmap" do not count). Only real tasks, not one made to hold another meeting's steps. Accepted
-    tasks first. None when nothing is close enough."""
-    mw = _words(title)
+    like "strategy" or "roadmap" do not count, nor do people's names). Only real tasks, not one made to hold another meeting's
+    steps, nor SleePO's own nudge to talk to someone or email them. Accepted tasks first. None when nothing is close enough."""
+    names = _names(con)
+    mw = _words(title) - names
     if not mw:
         return None
     mp = {r[0] for r in con.execute("SELECT m.entity_id FROM mentions m JOIN people p ON p.id=m.entity_id WHERE m.ref_type='item' AND m.ref_id=? "
@@ -1460,9 +1608,9 @@ def _meeting_target(con, item_id, title, own_title):
                                     "AND COALESCE(verdict,'') != 'rejected'", (item_id,))} if item_id else set()
     best, best_score = None, 0
     for t in con.execute("SELECT id, title, status, origin, initiative_id FROM tasks WHERE parent_id IS NULL AND status IN ('open','snoozed','suggested') "
-                         "AND origin != 'meeting'").fetchall():   # real tasks only: not a task made to hold another meeting's steps
-        tw = _words(t["title"]) | set().union(*[_words(x[0]) for x in con.execute(
-            "SELECT title FROM tasks WHERE parent_id=? AND status NOT IN ('dismissed','expired','deleted')", (t["id"],))])
+                         "AND origin != 'meeting' AND (status != 'suggested' OR origin NOT IN ('room','drafts'))").fetchall():   # real tasks only
+        tw = (_words(t["title"]) | set().union(*[_words(x[0]) for x in con.execute(
+            "SELECT title FROM tasks WHERE parent_id=? AND status NOT IN ('dismissed','expired','deleted')", (t["id"],))])) - names
         words = len(mw & tw)
         people = len(mp & {r[0] for r in con.execute("SELECT entity_id FROM mentions WHERE ref_type='task' AND entity_type='person' AND ref_id IN "
                                                      "(SELECT id FROM tasks WHERE id=? OR parent_id=?)", (t["id"], t["id"]))})
@@ -1477,6 +1625,7 @@ def _meeting_target(con, item_id, title, own_title):
 
 def _propose_steps(con, acts, ref, base, linked, new_title, new_why, kind=None, due=None, item_id=None, topic=""):
     """The shared body of propose_from_meeting / propose_from_brief. Returns how many steps were proposed."""
+    from . import loops
     ensure_schema(con)
     rows = _from_ref(con, ref)
     now_titles = {_norm_title(_clip(a["label"], 200)) for a in acts}
@@ -1484,13 +1633,31 @@ def _propose_steps(con, acts, ref, base, linked, new_title, new_why, kind=None, 
         if r["parent_id"] and r["status"] == "suggested" and _norm_title(r["title"]) not in now_titles:
             set_status(con, r["id"], "expired", by="source", note="Replaced by a newer version of the meeting's suggestions.")
     rows = _from_ref(con, ref)
-    have = {_norm_title(r["title"]) for r in rows if r["parent_id"] and r["status"] not in ("expired",)}
+    # one a newer version replaced can be proposed again; one that lapsed, or that evidence closed, cannot: opening an old meeting put
+    # its expired follow-ups back on the first page (24 Dec 2026). steps_from still shows those that lapsed, in the meeting only.
+    have = {_norm_title(r["title"]) for r in rows if r["parent_id"] and (r["status"] != "expired" or r["closed_by"] != "source")}
     parent = next((r["id"] for r in rows if not r["parent_id"] and r["title"] == new_title and r["status"] in ("suggested", "open", "snoozed")), None)
-    home = next(iter(linked), None) or _meeting_target(con, item_id, topic, new_title)   # the task the meeting itself is about
+    home = _meeting_target(con, item_id, topic, new_title)   # the task the meeting itself is about
+
+    def joins(tid, *texts, but=0):
+        """A meeting named after a task's subject gives it all its steps; one that covers several things, only the steps about it
+        (23 Dec 2026: a 1:1's four follow-ups on four subjects were all filed under one suggestion to talk to Gray)."""
+        t = con.execute("SELECT status, origin FROM tasks WHERE id=?", (tid,)).fetchone()
+        if t["status"] == "suggested" and t["origin"] in ("room", "drafts"):   # SleePO's nudge to talk to someone or email them: one act, it holds nothing
+            return False
+        return _about(con, tid, topic, words=2, but=but) or _about(con, tid, *texts, but=but)
     if home and parent:   # steps proposed before under the meeting's own task move to it, while Sam has not taken them
         for r in rows:
-            if r["parent_id"] == parent and r["status"] == "suggested":
+            if r["parent_id"] == parent and r["status"] == "suggested" and joins(home, r["title"], r["why"]):
                 update(con, r["id"], {"parent_id": home})
+    for r in rows:   # and one filed under a task it is not about comes back, while it is still only a suggestion
+        if not r["parent_id"] or r["parent_id"] == parent or r["status"] != "suggested" or joins(r["parent_id"], r["title"], r["why"], but=r["id"]):
+            continue
+        if any(loops.similar(x["title"], r["title"]) for x in con.execute("SELECT title FROM tasks WHERE id=? OR (parent_id=? AND id != ? AND status "   # its wording, a step's
+                                                                       "NOT IN ('dismissed','expired','deleted'))", (r["parent_id"], r["parent_id"], r["id"]))):
+            continue
+        parent = parent or create(con, {"title": new_title, "why": new_why, "sources": [base], "due": due}, "suggested", "meeting")
+        update(con, r["id"], {"parent_id": parent})
     n = 0
     for a in acts:
         title = _clip(a["label"], 200)
@@ -1511,14 +1678,13 @@ def _propose_steps(con, acts, ref, base, linked, new_title, new_why, kind=None, 
             loop = None
         steps = a["steps"] if isinstance(a.get("steps"), list) and a["steps"] else [a]
         actions = [{k: v for k, v in s.items() if k not in ACTION_KEYS_OUT} for s in steps if isinstance(s, dict)]
-        target = next(iter(linked), None)
-        if not target:
-            target, same = _similar_open(con, title, suggested=True)
-            if same:   # already a step Sam has: tie the open item to it, so evidence closes it
-                if loop:
-                    con.execute("UPDATE tasks SET loop_id=COALESCE(loop_id, ?) WHERE id=?", (loop, same))
-                continue
-        target = target or home
+        near, same = _similar_open(con, title, suggested=True)
+        if same:   # already a step Sam has: tie the open item to it, so evidence closes it. Asked first (24 Dec 2026): once the notes
+            if loop:   # were linked to a task, opening the meeting again proposed the steps it already had
+                con.execute("UPDATE tasks SET loop_id=COALESCE(loop_id, ?) WHERE id=?", (loop, same))
+            continue
+        target = next((x for x in linked if joins(x, title, a.get("why"))), None) or (near if near and joins(near, title) else None)
+        target = target or (home if home and joins(home, title, a.get("why")) else None)
         if not target:
             if not parent:
                 parent = create(con, {"title": new_title, "why": new_why, "sources": [base], "due": due}, "suggested", "meeting")
@@ -1547,7 +1713,7 @@ def propose_from_meeting(con, mid, log=print):
     except Exception:
         pass
     outcome = next((l for l in f["md"].splitlines() if l.startswith("**Outcome:**")), "")
-    outcome = _clip(re.sub(r"\[\d+:\d\d\]\([^)]*\)", "", outcome.replace("**Outcome:**", "")), 500)
+    outcome = _clip(prose(outcome.replace("**Outcome:**", "")), 500)
     base = {"ref": f"G{mid}", "label": f"Meeting: {_clip(m['title'], 80)}", "url": f"#/meetings/m-{mid}", "item_id": m["note_item_id"]}
     n = _propose_steps(con, _actions_in(f["md"]), f"G{mid}", base, linked, f"Follow up: {_clip(m['title'], 150)}", outcome or None,
                        item_id=m["note_item_id"], topic=m["title"])
@@ -1583,13 +1749,14 @@ def propose_from_brief(con, event_id, log=print):
 
 def steps_from(con, ref):
     """The steps a meeting proposed (and what became of them), for the meeting panel: TaskNode-shaped, with the task each
-    belongs to. Dismissed, expired and deleted ones are left out."""
+    belongs to. Dismissed and deleted ones are left out, and expired ones unless they only lapsed (nobody answered in a week):
+    those are off Tasks and Actions but can still be taken up from the meeting."""
     ensure_schema(con)
     inis = {r["id"]: dict(r) for r in con.execute("SELECT id, slug, name, weight, active FROM initiatives")}
     names = {a["key"]: a["name"] for a in areas(con)}
     out = []
     for r in _from_ref(con, ref):
-        if not r["parent_id"] or r["status"] in ("dismissed", "expired", "deleted"):
+        if not r["parent_id"] or r["status"] in ("dismissed", "deleted") or (r["status"] == "expired" and r["closed_by"] != "archive:expired"):
             continue
         d = _row(con, r, inis, {}, names)
         p = con.execute("SELECT id, title, status FROM tasks WHERE id=?", (r["parent_id"],)).fetchone()

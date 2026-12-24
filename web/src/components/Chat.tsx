@@ -4,13 +4,13 @@
 // (assist/chat.py): it reads files, Office documents and the database, makes files only in the conversation's own folder
 // in ~/SleePO Workspace, and proposes changes to SleePO as cards that do nothing until Sam presses Apply. It never sends
 // anything. Conversations are saved (and deleted 30 days after their last turn); follow-ups resume the session.
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { Archive, ArrowDown, ArrowUp, ArrowUpRight, ChartColumn, Check, ChevronDown, CircleDollarSign, CircleUserRound, Clock, Compass, Copy, CornerDownRight, Crosshair, File as FileIcon,
   FileSpreadsheet, FileText, Flag, FolderOpen, History, Hourglass, Lightbulb, ListChecks, ListTodo, Mail, Map as MapIcon, Maximize2, MessageCircleQuestion,
   MessageSquareQuote, Network, Pencil, Plus, RefreshCw, RotateCcw, Scale, Sparkles, Square, Target, Trash2, Undo2, UserRound, UsersRound, X, CalendarDays,
-  CircleCheck, MessagesSquare, Hash, Link2, type LucideIcon } from 'lucide-react'
+  CircleCheck, MessagesSquare, Hash, Link2, ListPlus, Search, type LucideIcon } from 'lucide-react'
 import { api, type PageCtx, workBase, type ChatDraftSaved, type ChatLive } from '@/lib/api'
 import { ChatEmail, parseEmail, type EmailFields } from './ChatEmail'
 import { ChatEdits, ReviewCard } from './ChatReview'
@@ -25,15 +25,17 @@ import { ClaudeMark } from './ClaudeMark'
 import { DictateButton } from './Dictate'
 import { TZ, LOCALE, day, parse } from '@/lib/time'
 import { hi, profile } from '@/lib/profile'
-import { DRAFT_ASKS, draftOnScreen, onDraftChatChanged, syncDraft, type OnScreen } from '@/lib/draftSync'
+import { draftAsks, draftOnScreen, onDraftChatChanged, syncDraft, type OnScreen } from '@/lib/draftSync'
 
 type Made = { name: string; size: number }   // a file the turn wrote in the conversation's folder
 type Turn = { role: 'user' | 'assistant'; text: string; steps?: string[]; error?: string | null; secs?: number | null; page?: string | null; at?: string; made?: Made[]
   ctx?: PageCtx   // ctx: the chip the question was asked with, drawn above it (this visit only; saved turns keep page)
+  doing?: string   // while it is live: the step it is on, '' while it writes
   acts?: string[]; run?: string; asks?: boolean   // steps on the Mac it asked to do (components/ChatDesktop.tsx): saved ids, or this run's while it is live
   via?: { from: 'inbox' | 'drafts'; how?: string; result?: string; start?: boolean } | null }   // asked or written under the draft, not in the chat (assist/draft_chat.py)
 // a change the model proposes (a ```changes block): shown as a card, applied only by Sam's click
-type Change = { type: 'loop' | 'action' | 'refresh' | 'decide'; id?: number | string; status?: string; snooze_until?: string; note?: string; mode?: 'mail' | 'sync' | 'full'; label?: string
+type Change = { type: 'loop' | 'action' | 'refresh' | 'decide' | 'task'; id?: number | string; status?: string; snooze_until?: string; note?: string; mode?: 'mail' | 'sync' | 'full'; label?: string
+  title?: string; done_when?: string; initiative?: string; area?: string; due?: string; owner?: string; steps?: { title: string; due?: string; owner?: string }[]   // task: a new one, a step (task_id) or a status (id)
   subject?: string; question?: string; choice?: string; task_id?: number | null; decided?: boolean }   // decide: Sam's call in a conversation started from an initiative's or topic's page
 type ThreadRow = { id: string; title: string; first?: string; updated_at: string; turns: number; live?: string | null }   // title: SleePO's summary (assist/chat.py summarize); first: the first question; live: the job answering in it now
 const OPEN = 'sleepo:chat'
@@ -172,14 +174,15 @@ function usePageSuggestions(on: boolean) {
 
 // the blocks at the end of an answer (```changes, then ```followups), split from its text; while streaming, a half-written
 // block is hidden too. A change that is not one of the known kinds is dropped.
-const STATUSES = { loop: ['done', 'dropped', 'snoozed', 'open'], action: ['done', 'dismissed', 'snoozed', 'open'] } as const
+const STATUSES = { loop: ['done', 'dropped', 'snoozed', 'open'], task: ['done', 'dropped', 'snoozed', 'open'], action: ['done', 'dismissed', 'snoozed', 'open'] } as const
 const validChange = (x: unknown): x is Change => {
   if (!x || typeof x !== 'object') return false
   const c = x as Change
   if (c.type === 'refresh') return c.mode === 'mail' || c.mode === 'sync' || c.mode === 'full'
   if (c.type === 'decide') return typeof c.subject === 'string' && /^(topic:\d+|[a-z0-9-]+)$/.test(c.subject) && !!c.question?.trim()
     && (c.decided === false || !!(c.choice?.trim() || c.note?.trim()))
-  return (c.type === 'loop' || c.type === 'action') && c.id != null && (STATUSES[c.type] as readonly string[]).includes(c.status ?? '')
+  if (c.type === 'task' && c.id == null) return typeof c.title === 'string' && !!c.title.trim() && (c.steps == null || Array.isArray(c.steps))
+  return (c.type === 'loop' || c.type === 'action' || c.type === 'task') && c.id != null && (STATUSES[c.type] as readonly string[]).includes(c.status ?? '')
 }
 function splitBlocks(text: string, live: boolean): { body: string; follow: string[]; changes: Change[] } {
   const start = text.search(/\n*```(?:followups|changes)/)
@@ -201,7 +204,7 @@ function splitBlocks(text: string, live: boolean): { body: string; follow: strin
 const iso = (s: string) => new Date(s.endsWith('Z') || s.includes('+') ? s : s + 'Z')
 const dayGroup = (s: string) => { const d = iso(s), t = new Date(); const k = (x: Date) => x.toDateString(); const y = new Date(t); y.setDate(t.getDate() - 1)
   return k(d) === k(t) ? 'Today' : k(d) === k(y) ? 'Yesterday' : (t.getTime() - d.getTime()) < 7 * 864e5 ? 'This week' : 'Earlier' }
-const hm = (s: string) => iso(s).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' })
+const hm = (s: string) => iso(s).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', timeZone: TZ })
 
 // the app address on screen (hash routing), what the chip is resolved from
 const herePath = () => location.hash.replace(/^#/, '').split('?nolive')[0] || '/'
@@ -210,11 +213,18 @@ const herePath = () => location.hash.replace(/^#/, '').split('?nolive')[0] || '/
 type Chat = {
   open: boolean; setOpen: (o: boolean | ((o: boolean) => boolean)) => void   // the floating panel
   full: boolean                                                             // on the Assistant page
-  tid: string | null; turns: Turn[]; busy: boolean; unread: boolean; notice: string   // busy: the conversation on screen is answering
+  tid: string | null; turns: Turn[]; busy: boolean; unread: string | null; notice: string   // busy: the conversation on screen is answering
   running: number; answering: (id: string) => boolean; unreadIds: Set<string>      // answers running anywhere; finished while Sam was elsewhere
-  edits: Record<string, ChatDraftSaved>; setEdit: (key: string, s: ChatDraftSaved) => void   // Sam's versions of the emails (components/ChatEmail.tsx)
+  edits: Record<string, ChatDraftSaved>; setEdit: (key: string, s: ChatDraftSaved, th: string) => void   // Sam's versions of the emails (components/ChatEmail.tsx)
+  shown: string | null; shownKey: string   // the conversation the turns on screen belong to (tid is the one he picked, which may still be loading), and the key its cards live under
   input: string; setInput: (s: string) => void
   threads: ThreadRow[]; groups: { label: string; rows: ThreadRow[] }[]; title: string
+  again: (text: string) => void   // the last question again, as it was or changed: its answer replaces the last one
+  since: number | null           // when the answer on screen started
+  gone: ThreadRow | null; restore: () => void   // the conversation just deleted, and Undo
+  suggest: (text: string) => void   // put a question in the box, after what is typed there
+  openAnswer: () => boolean          // the conversation whose answer came in while the chat was closed
+  esc: RefObject<(() => boolean) | null>   // what Esc closes inside the panel before the panel itself
   send: (text: string, o?: SendOpts) => void; stop: () => void; fresh: () => void; pick: (id: string) => void; remove: (id: string) => void; handoff: () => void
   box: RefObject<HTMLTextAreaElement | null>; focus: () => void
   chip: PageCtx | null; dropChip: () => void; startHere: () => void   // what a new chat from the floating button holds (assist/page_context.py)
@@ -224,7 +234,7 @@ type Chat = {
   draft: { ref: string; ctx: PageCtx | null } | null   // the conversation on screen is a draft's (assist/draft_chat.py): which, and the email a reply answers
   askDraft: (text: string) => void   // the badge's hover menu on a draft: asked in the draft's own conversation
 }
-type SendOpts = { thread?: null; chip?: PageCtx | null }   // thread null: a new conversation; chip: the context to ask with
+type SendOpts = { thread?: null; chip?: PageCtx | null; replace?: boolean }   // thread null: a new conversation; chip: the context to ask with
 const Ctx = createContext<Chat | null>(null)
 // every email draft in the conversation, in order (as Sam left it), so a card can show what changed since an earlier version
 type DraftVersion = { turn: number; n: number; mail: number | null; orig: string; fields: EmailFields }
@@ -237,7 +247,8 @@ export const useChat = () => { const c = useContext(Ctx); if (!c) throw new Erro
 // with short requests: every 300 ms while it is on screen, every 2 s otherwise. No request stays open, so answers never take
 // the browser's connections from the rest of the app, and Sam can switch conversation, open History, start another answer,
 // close the panel or reload while answers come in. Each conversation answers one question at a time.
-type LiveAnswer = { job: string; turns: Turn[]; next: number; run?: string }
+type LiveAnswer = { job: string; turns: Turn[]; next: number; run?: string; t0: number }
+const NO_EDITS: Record<string, ChatDraftSaved> = {}
 const NEW = '(new)'   // the conversation being started, before the server names it
 const POLL_MS = 300, AWAY_EVERY = 7   // on screen every tick; off screen every 7th (about 2 s)
 
@@ -248,10 +259,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [tid, setTid] = useState<string | null>(() => { try { return sessionStorage.getItem(CUR) } catch { return null } })
   const [saved, setTurns] = useState<Turn[]>([])   // the conversation on screen as saved; while it answers, its live turns are shown
   const [edits, setEdits] = useState<Record<string, ChatDraftSaved>>({})
-  const setEdit = (key: string, v: ChatDraftSaved) => setEdits((e) => ({ ...e, [key]: v }))
+  // a card's edit kept a moment after Sam left its conversation belongs to that one, not to the one now on screen
+  const setEdit = (key: string, v: ChatDraftSaved, th: string) => { if (th === loadedRef.current) setEdits((e) => ({ ...e, [key]: v })) }
   const [input, setInput] = useState('')
   const [starting, setStarting] = useState<string | null>(null)   // a question on its way to the server: its conversation, or NEW
-  const [unread, setUnread] = useState(false)
+  const [unread, setUnread] = useState<string | null>(null)   // the conversation that finished answering while the chat was closed
+  const [gone, setGone] = useState<ThreadRow | null>(null)
+  const esc = useRef<(() => boolean) | null>(null)
   const [unreadIds, setUnreadIds] = useState<Set<string>>(() => new Set())   // conversations that finished answering while Sam was elsewhere
   const [notice, setNotice] = useState('')
   const [opened, setOpened] = useState<{ thread: string; hint: string } | null>(null)
@@ -262,8 +276,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const box = useRef<HTMLTextAreaElement | null>(null)
   const pending = useRef<{ thread: string; prompt: string } | null>(null)   // a question to ask once its conversation is on screen
   const [loaded, setLoaded] = useState<string | null>(null)                 // the conversation whose saved turns are on screen
+  const loadedRef = useRef(loaded)
+  loadedRef.current = loaded
   const visible = open || full
   const startRef = useRef<() => void>(() => {})
+  const openRef = useRef<() => boolean>(() => false)
   // the answers running, by conversation: kept in a ref (the poller reads it between renders), drawn through a counter
   const lives = useRef<Record<string, LiveAnswer>>({})
   const [, redraw] = useState(0)
@@ -273,6 +290,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     lives.current = n; redraw((x) => x + 1)
   }
   const turns = tid && lives.current[tid] ? lives.current[tid].turns : saved
+  // Whose turns these are. The cards (email, Teams, Slack drafts) hold text of their own, so they are keyed by it: without
+  // that, a card of the last conversation was reused for the next one and kept the wrong email's text (23 Dec 2026).
+  const shown = tid && (lives.current[tid] || loaded === null) ? tid : loaded
+  const shownKey = `${shown ?? NEW}|${shown !== null && loaded === shown}`
   const busy = !!(tid && lives.current[tid]) || starting === (tid ?? NEW)   // the conversation on screen is answering
   const live = useRef({ open, full, visible, busy, tid, draft: draft?.ref ?? '' })
   live.current = { open, full, visible, busy, tid, draft: draft?.ref ?? '' }
@@ -289,7 +310,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // follow an answer running in a conversation (just asked, or found running when the conversation opened)
   const follow = (th: string, job: string, base: Turn[]) => {
     if (lives.current[th]?.job === job) return
-    putLive(th, { job, turns: [...base, { role: 'assistant', text: '', steps: [] }], next: 0 })
+    putLive(th, { job, turns: [...base, { role: 'assistant', text: '', steps: [] }], next: 0, t0: Date.now() })
   }
   // an answer has ended: the saved conversation replaces its live turns
   const ending = useRef(new Set<string>())
@@ -299,7 +320,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     qc.invalidateQueries({ queryKey: ['chatThreads'] })
     qc.invalidateQueries({ queryKey: ['review'] })   // a ```review block in the answer has just started its review (assist/chat.py turn)
     if (!live.current.visible || live.current.tid !== th) setUnreadIds((s) => new Set(s).add(th))
-    if (!live.current.visible) setUnread(true)
+    if (!live.current.visible) setUnread(th)
     api.chatThread<Turn>(th).then((t) => { if (live.current.tid === th) { setTurns(t.turns); setEdits(t.drafts ?? {}) } newVersion(t) })
       .catch(() => {}).finally(() => { ending.current.delete(th); if (lives.current[th]) putLive(th, null) })
   }
@@ -310,12 +331,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const patch = (f: (m: Turn) => Turn) => { ts = [...ts.slice(0, -1), f(ts[ts.length - 1])] }
     for (const e of d.events) {
       if (e.type === 'run' && e.run) { run = e.run; patch((m) => ({ ...m, run: e.run })) }
-      else if (e.type === 'text') patch((m) => ({ ...m, text: m.text + (e.text ?? '') }))
+      else if (e.type === 'text') patch((m) => ({ ...m, text: m.text + (e.text ?? ''), doing: '' }))
+      // a line it wrote before looking further ("I'm checking your calendar"): a step, not the top of the answer (chat.py _aside)
+      else if (e.type === 'aside') patch((m) => ({ ...m, text: m.text.slice(0, Math.max(0, m.text.length - (e.units ?? 0))), steps: [...(m.steps ?? []), e.text ?? ''] }))
       else if (e.type === 'tool') {
-        patch((m) => ({ ...m, steps: [...(m.steps ?? []), e.label ?? ''], asks: m.asks || !!e.desktop }))
+        patch((m) => ({ ...m, steps: [...(m.steps ?? []), e.label ?? ''], doing: e.label ?? '', asks: m.asks || !!e.desktop }))
         if (e.desktop) {   // it waits for Sam to allow a step on the Mac: show him
           qc.invalidateQueries({ queryKey: ['chatDesktop'] })
-          if (!live.current.visible) { setTid(th); setOpen(true); setUnread(true) }
+          if (!live.current.visible) { setTid(th); setOpen(true) }
           else if (live.current.tid !== th) { setUnreadIds((s) => new Set(s).add(th)); flash('Another conversation is waiting for you to allow a step on your Mac: open it from History.') }
         }
       }
@@ -323,7 +346,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       else if (e.type === 'files') patch((m) => ({ ...m, made: e.files }))
       else if (e.type === 'done') patch((m) => ({ ...m, secs: e.secs }))
     }
-    if (d.events.length || d.next !== a.next) putLive(th, { ...a, turns: ts, next: d.next, run })
+    // an answer found running (a reload, another tab) has been going for longer than this tab has watched it
+    const t0 = d.secs != null && Date.now() - d.secs * 1000 < a.t0 - 2000 ? Date.now() - d.secs * 1000 : a.t0
+    if (d.events.length || d.next !== a.next || t0 !== a.t0) putLive(th, { ...a, turns: ts, next: d.next, run, t0 })
     if (d.done) finish(th)
   }
   // the poller: one short request per answer, never two at once for the same one
@@ -346,11 +371,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(t)
   }, [followed])   // eslint-disable-line react-hooks/exhaustive-deps
 
+  const read = (id: string) => setUnreadIds((s) => { if (!s.has(id)) return s; const n = new Set(s); n.delete(id); return n })
   // load the saved turns when switching conversation; one that is answering shows its live turns and is followed
   useEffect(() => {
     try { if (tid) sessionStorage.setItem(CUR, tid); else sessionStorage.removeItem(CUR) } catch { /* private window */ }
     if (!tid) { if (starting !== NEW) { setTurns([]); setEdits({}) } setLoaded(null); setDraft(null); return }
-    setUnreadIds((s) => { if (!s.has(tid)) return s; const n = new Set(s); n.delete(tid); return n })
+    read(tid)
     let on = true   // a slow load for a conversation Sam has already left must not overwrite the one he switched to
     api.chatThread<Turn>(tid).then((t) => {
       if (!on) return
@@ -361,7 +387,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }).catch(() => { if (on && !lives.current[tid]) { setTid(null); setTurns([]); setEdits({}) } })
     return () => { on = false }
   }, [tid])   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (visible) setUnread(false) }, [visible])
+  useEffect(() => { if (visible) { setUnread(null); if (tid) read(tid) } }, [visible])   // eslint-disable-line react-hooks/exhaustive-deps -- its answer is on screen
   useEffect(() => { if (full) setOpen(false) }, [full])   // the page replaces the panel; it does not pop back up on the next page
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -371,13 +397,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setTid(d.thread); setOpened(d.hint ? { thread: d.thread, hint: d.hint } : null); qc.invalidateQueries({ queryKey: ['chatThreads'] })
         if (d.send && p) { pending.current = { thread: d.thread, prompt: p }; p = undefined }
       }
-      if (!live.current.full) setOpen(true); if (p) setInput(p); focus()
+      if (!live.current.full) setOpen(true); if (p) suggest(p); focus()
     }
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault()
-        if (live.current.full) focus(); else if (live.current.open) setOpen(false); else startRef.current()
-      } else if (e.key === 'Escape' && live.current.open) setOpen(false)
+        if (live.current.full) focus(); else if (live.current.open) setOpen(false); else if (!openRef.current()) startRef.current()
+      } else if (e.key === 'Escape' && live.current.open && !e.defaultPrevented) {
+        // Esc closes the innermost thing first (23 Dec 2026): a box he is typing in on the page or a card or menu on top handles
+        // it itself; then History, then the panel, minimised so the badge brings the same conversation back
+        const at = document.activeElement
+        if (at?.matches('input, textarea, select, [contenteditable]') && !at.closest('[data-chat-panel]')) return
+        const over = at?.closest('[data-chat-panel]') ? ':not([aria-modal])' : ''   // over a meeting's panel, Esc in the chat is the chat's
+        if (document.querySelector(`[role="dialog"]:not([data-chat-panel])${over}, [role="menu"]`)) return
+        if (!esc.current?.()) minimise()
+      }
     }
     window.addEventListener(OPEN, onOpen); window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener(OPEN, onOpen); window.removeEventListener('keydown', onKey) }
@@ -392,20 +426,36 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const title = document.querySelector('main h1')?.textContent?.trim() || ''
     const ctx = 'chip' in o ? o.chip ?? null : !thread ? chip : null
     const page = live.current.full ? null : { path, title, ...(ctx ? { context: { kind: ctx.kind, ref: ctx.ref } } : {}) }
-    const q: Turn = { role: 'user', text: message, page: ctx ? ctx.label : page ? title || path : null, ctx: ctx ?? undefined }
+    const mine = thread && thread === tid ? saved : []
+    const lastQ = mine.map((t) => t.role).lastIndexOf('user')
+    const refused = mine.findIndex((t) => t.role === 'user' && !t.at)   // a question the server never took: asked again, it is not shown twice
+    const kept = refused < 0 ? mine : mine.slice(0, refused)
+    const old = o.replace && lastQ >= 0 ? mine[lastQ] : null
+    const q: Turn = { role: 'user', text: message, page: old ? old.page : ctx ? ctx.label : page ? title || path : null, ctx: old?.ctx ?? ctx ?? undefined }
     const blank: Turn = { role: 'assistant', text: '', steps: [] }
-    const base = thread && thread === tid ? saved : []
+    const base = old ? mine.slice(0, lastQ) : kept
     setTurns([...base, q, blank])   // shown at once, while the server stores the question
-    setChip(null); setInput(''); setStarting(thread ?? NEW)
+    // only the text he asked goes: a question from a button leaves what he was typing in the box
+    setChip(null); if (message === input.trim()) setInput(''); setStarting(thread ?? NEW)
     try {
-      const r = await api.chatStart({ message, thread, page })
-      putLive(r.thread, { job: r.job, turns: [...base, q, blank], next: 0 })
+      const r = await api.chatStart({ message, thread, page, replace: !!old })
+      putLive(r.thread, { job: r.job, turns: [...base, q, blank], next: 0, t0: Date.now() })
       if (!thread && live.current.tid === null) setTid(r.thread)   // still on the new chat: it becomes this conversation (elsewhere: it is in History)
       qc.invalidateQueries({ queryKey: ['chatThreads'] })
     } catch (err) {   // refused (this conversation is answering, or too many answers at once) or the server is away
-      if (live.current.tid === thread) setTurns([...base, q, { ...blank, error: String(err instanceof Error ? err.message : err) }])
+      const raw = String(err instanceof Error ? err.message : err)
+      const why = /failed to fetch|load failed|networkerror/i.test(raw) ? 'SleePO did not answer; it may be restarting. Try again in a moment.' : raw
+      if (live.current.tid === thread) {
+        if (old) { setTurns(mine); flash(why); setInput((x) => x || message) }   // the answer he had stays
+        else setTurns([...base, q, { ...blank, error: why }])
+      }
     } finally { setStarting(null) }
   }
+  const again = (text: string) => {
+    const q = [...saved].reverse().find((t) => t.role === 'user')
+    if (q) void send(text, q.via ? {} : q.at ? { replace: true } : { chip: q.ctx ?? null })
+  }
+  const suggest = (text: string) => setInput((x) => (x.trim() ? `${x.trimEnd()}\n${text}` : text))
   // a page's button: its question is asked as soon as its conversation's saved turns are on screen and it is not answering
   useEffect(() => {
     const q = pending.current
@@ -421,6 +471,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const minimised = useRef(false)
   const minimise = () => { minimised.current = true; setOpen(false) }
   useEffect(() => { if (open) minimised.current = false }, [open])
+  const openAnswer = () => {
+    if (!unread) return false
+    if (unread !== live.current.tid) setTid(unread)
+    setOpened(null); setOpen(true); focus()
+    return true
+  }
   const startHere = () => {
     if (minimised.current) { setOpen(true); focus(); return }
     const d = live.current.full ? null : draftOnScreen.get()
@@ -444,7 +500,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return
       }
       openChatThread(thread, ask, { send: !!ask })
-    } catch { startChip(); if (ask) setInput(ask) }
+    } catch { startChip(); if (ask) suggest(ask) }
   }
   const askDraft = (text: string) => { const d = draftOnScreen.get(); if (d) void openDraft(d, text); else ask(text, null) }
   // the saved conversation again (a request typed under its draft started or came back), unless it is answering here
@@ -474,9 +530,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const remove = async (id: string) => {
     const a = lives.current[id]
     if (a) { await api.chatStopJob(a.job).catch(() => {}); putLive(id, null) }   // a conversation deleted while it answers stops first
-    await api.chatDelete(id).catch(() => {})
-    if (id === tid) { setTid(null); setTurns([]) }
+    const row = threads.find((t) => t.id === id) ?? null
+    try { await api.chatDelete(id) } catch (e) { flash(`Could not delete it: ${e instanceof Error ? e.message : e}`); return }
+    if (id === live.current.tid) { setTid(null); setTurns([]) }
+    setGone(row); setTimeout(() => setGone((g) => (g === row ? null : g)), 12_000)
     qc.invalidateQueries({ queryKey: ['chatThreads'] })
+  }
+  const restore = () => {
+    if (!gone) return
+    const g = gone
+    setGone(null)
+    api.chatRestore(g.id).then(() => qc.invalidateQueries({ queryKey: ['chatThreads'] })).catch(() => flash('Could not put it back.'))
   }
   // Continue in Claude Desktop (Cowork): the conversation and its cited sources go into a workspace folder; the text in the
   // box (if any) becomes the request, e.g. "turn this into a two-page memo".
@@ -499,10 +563,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const hint = opened && opened.thread === tid && loaded === tid && turns.length <= 2 ? opened.hint : ''   // the seed's two turns, nothing asked yet
 
   startRef.current = startHere
+  openRef.current = openAnswer
   // an empty new chat follows the page: the chip names what is open now (not after Sam removed it, nor once he has asked)
   const here = useRouterState({ select: (s) => s.location.href })
   useEffect(() => { if (open && !tid && !turns.length && !chipOff.current && !busy) loadChip() }, [here])   // eslint-disable-line react-hooks/exhaustive-deps
-  return <Ctx.Provider value={{ open, setOpen, full, tid, turns, edits, setEdit, busy, running, answering, unreadIds, unread, notice, input, setInput, threads, groups, title,
+  return <Ctx.Provider value={{ open, setOpen, full, tid, shown, shownKey, turns, edits: loaded === shown ? edits : NO_EDITS, setEdit, busy, running, answering, unreadIds, unread, notice, input, setInput, threads, groups, title,
+    again, since: tid ? lives.current[tid]?.t0 ?? null : null, gone, restore, suggest, openAnswer, esc,
     send, stop, fresh, pick, remove, handoff, box, focus, hint, chip, dropChip, startHere, minimise, ask, draft, askDraft }}>{children}</Ctx.Provider>
 }
 
@@ -520,6 +586,9 @@ export function ChatHost() {
   const [showHistory, setShowHistory] = useState(false)
   const [size, setSize] = useState<Size | null>(readSize)
   const panel = useRef<HTMLElement>(null)
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const meeting = useRouterState({ select: (s) => !!(s.location.search as { open?: unknown }).open })
+  c.esc.current = () => { if (!showHistory) return false; setShowHistory(false); return true }
   useEffect(() => { const reset = () => setShowHistory(false); window.addEventListener(OPEN, reset); return () => window.removeEventListener(OPEN, reset) }, [])
   // the panel is anchored bottom right, so dragging left or up makes it bigger
   const drag = (dir: 'x' | 'y' | 'xy') => (e: ReactPointerEvent) => {
@@ -557,10 +626,13 @@ export function ChatHost() {
   useEffect(() => { if (c.open) { window.clearTimeout(menuT.current); setMenu(false) } }, [c.open])
   if (c.full) return null
   const { open, setOpen } = c
+  // the live call and an open meeting have an Ask box of their own: no second assistant over it (⌘J still opens the chat),
+  // unless an answer is coming in or waits
+  const quiet = (path === '/live' || (path === '/meetings' && meeting)) && !open && !c.unread && !c.running
   return <>
-    {!open && menu && <QuickMenu onHover={hoverMenu} onDone={() => setMenu(false)} />}
+    {!open && !quiet && menu && <QuickMenu onHover={hoverMenu} onDone={() => setMenu(false)} />}
     {/* the floating badge: always there, bottom right */}
-    <button onClick={() => (open ? setOpen(false) : c.startHere())} title={open ? 'Close SleePO (⌘J)' : undefined} aria-label={open ? 'Close SleePO chat' : 'Ask SleePO about this page (⌘J)'} aria-expanded={open}
+    {!quiet && <button onClick={() => { if (open) setOpen(false); else if (!c.openAnswer()) c.startHere() }} title={open ? 'Close SleePO (⌘J)' : undefined} aria-label={open ? 'Close SleePO chat' : c.unread ? 'Show the new answer (⌘J)' : 'Ask SleePO about this page (⌘J)'} aria-expanded={open}
       onMouseEnter={() => !open && hoverMenu(true)} onMouseLeave={() => hoverMenu(false)}
       className="group fixed bottom-5 right-5 z-50 size-[52px] rounded-full bg-accent shadow-[0_6px_20px_-6px_rgba(0,0,0,0.45)] ring-1 ring-ink/20 transition-transform hover:scale-105 active:scale-95">
       <span className="absolute inset-0 overflow-hidden rounded-full">
@@ -569,10 +641,10 @@ export function ChatHost() {
       </span>
       {c.running > 0 && <span aria-hidden title={`${c.running} answer${c.running > 1 ? 's' : ''} coming in`} className="absolute -inset-1 animate-spin rounded-full border-2 border-transparent border-t-ink" />}
       {c.unread && !open && <span aria-label="new answer" className="absolute -right-0.5 -top-0.5 size-3.5 rounded-full bg-hot ring-2 ring-bg" />}
-    </button>
+    </button>}
 
     {open && (
-      <section ref={panel} role="dialog" aria-label="Ask SleePO"
+      <section ref={panel} role="dialog" data-chat-panel aria-label="Ask SleePO"
         style={size ? { width: `min(${size.w}px, calc(100vw - 40px))`, height: `min(${size.h}px, calc(100dvh - 140px))` } : undefined}
         className="fixed bottom-[84px] right-5 z-50 flex h-[min(900px,calc(100dvh-140px))] w-[min(max(520px,42vw),820px,calc(100vw-40px))] flex-col rounded-[20px] border border-line bg-panel shadow-[0_28px_70px_-24px_rgba(0,0,0,0.4),0_6px_18px_-8px_rgba(0,0,0,0.14)]">
         <div aria-hidden onPointerDown={drag('x')} className="absolute -left-1 top-3 bottom-0 z-10 w-2 cursor-ew-resize" />
@@ -585,13 +657,13 @@ export function ChatHost() {
           <Logo size={22} className="shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="truncate text-[14px] font-semibold leading-tight">{showHistory ? 'Conversations' : c.title || 'Ask SleePO'}</div>
-            {showHistory && <div className="text-[11.5px] leading-tight text-ink3">{c.threads.length} saved · kept <RetentionDays /> days</div>}
+            {showHistory && <div className="text-[12px] leading-tight text-ink3">{c.threads.length} saved · kept <RetentionDays /> days</div>}
           </div>
           {c.tid && <IconBtn title={c.input.trim() ? 'Continue in Claude Desktop with this request' : 'Continue in Claude Desktop (type a request first to say what to produce)'} onClick={c.handoff} disabled={c.busy}><ClaudeMark size={15} /></IconBtn>}
           <IconBtn title="Conversations" on={showHistory} onClick={() => setShowHistory((h) => !h)}><History size={15} /></IconBtn>
           <IconBtn title="New conversation" onClick={() => { c.fresh(); setShowHistory(false) }}><Plus size={16} /></IconBtn>
           <IconBtn title="Open full screen (Assistant)" onClick={() => navigate({ to: ASSISTANT })}><Maximize2 size={14} /></IconBtn>
-          <IconBtn title="Close (Esc)" onClick={() => setOpen(false)}><X size={16} /></IconBtn>
+          <IconBtn title="Close" onClick={() => setOpen(false)}><X size={16} /></IconBtn>
         </header>
         {showHistory
           ? <div className="min-h-0 flex-1 overflow-y-auto py-1"><ThreadList onPick={() => setShowHistory(false)} /></div>
@@ -613,29 +685,53 @@ function RowMark({ id }: { id: string }) {
 // many questions show on hover
 export function ThreadList({ onPick, compact = false }: { onPick?: () => void; compact?: boolean }) {
   const c = useChat()
+  const [find, setFind] = useState('')
+  const [asked, setAsked] = useState('')   // what was typed, once he pauses: the server looks through the questions and answers
+  useEffect(() => { const t = setTimeout(() => setAsked(find.trim()), 250); return () => clearTimeout(t) }, [find])
+  const inside = useQuery({ queryKey: ['chatSearch', asked], queryFn: () => api.chatSearch(asked), enabled: asked.length >= 3, staleTime: 30_000 })
   if (!c.groups.length) return <p className="px-4 py-6 text-[13px] text-ink2">No conversations yet.</p>
-  if (compact) return <>{c.groups.map((g) => (
+  const words = find.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const said = new Map(find.trim() === asked ? (inside.data?.found ?? []).map((x) => [x.id, x.snippet]) : [])
+  const named = (t: ThreadRow) => words.every((w) => `${t.title} ${t.first ?? ''}`.toLowerCase().includes(w))
+  const groups = words.length ? c.groups.map((g) => ({ ...g, rows: g.rows.filter((t) => named(t) || said.has(t.id)) })).filter((g) => g.rows.length) : c.groups
+  const box = (
+    <div className={cn('sticky top-0 z-10 bg-panel', compact ? 'px-2 pb-1 pt-1' : 'px-3 pb-1 pt-2')}>
+      <label className="flex items-center gap-2 rounded-full border border-line bg-bg px-3 py-1 text-ink3 focus-within:border-ink">
+        <Search size={13} aria-hidden />
+        <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search conversations" aria-label="Search conversations"
+          onKeyDown={(e) => { if (e.key === 'Escape' && find) { e.preventDefault(); setFind('') } }}
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink3" />
+        {find && <button type="button" onClick={() => setFind('')} aria-label="Clear the search" className="text-ink3 hover:text-ink"><X size={13} /></button>}
+      </label>
+    </div>)
+  const none = words.length > 0 && !groups.length && <p className="px-4 py-4 text-[13px] text-ink2">{asked !== find.trim() || inside.isFetching ? 'Searching…' : 'Nothing found.'}</p>
+  // over the end of the title on hover, so it takes no width from it otherwise
+  const bin = (t: ThreadRow) => <button onClick={() => c.remove(t.id)} title="Delete conversation" aria-label={`Delete ${t.title}`}
+    className="absolute right-1.5 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full bg-panel2 text-ink3 opacity-0 hover:text-hot focus:opacity-100 group-hover:opacity-100"><Trash2 size={13} /></button>
+  if (compact) return <>{box}{none}{groups.map((g) => (
     <div key={g.label} className="px-2">
-      <div className="px-2 pb-0.5 pt-3 text-[11.5px] font-medium text-ink3">{g.label}</div>
+      <div className="px-2 pb-0.5 pt-3 text-[12px] font-medium text-ink3">{g.label}</div>
       {g.rows.map((t) => (
-        <div key={t.id} className={cn('group flex items-center rounded-lg transition-colors', t.id === c.tid ? 'bg-panel2' : 'hover:bg-panel2/70')}>
+        <div key={t.id} className={cn('group relative flex items-center rounded-lg transition-colors', t.id === c.tid ? 'bg-panel2' : 'hover:bg-panel2/70')}>
           <button onClick={() => { c.pick(t.id); onPick?.() }} title={`${t.title}\n${t.first && t.first !== t.title ? `Started: ${t.first}\n` : ''}${hm(t.updated_at)} · ${Math.ceil(t.turns / 2)} question${t.turns > 2 ? 's' : ''}`}
-            className={cn('min-w-0 flex-1 truncate px-2 py-1.5 text-left text-[13px]', t.id === c.tid ? 'font-medium text-ink' : 'text-ink2 group-hover:text-ink')}>{t.title}</button>
+            className={cn('min-w-0 flex-1 truncate px-2 py-1.5 text-left text-[13px]', t.id === c.tid ? 'font-medium text-ink' : 'text-ink2 group-hover:text-ink')}>{t.title}
+            {words.length > 0 && !named(t) && said.get(t.id) && <span className="block truncate text-[12px] font-normal text-ink3">{said.get(t.id)}</span>}</button>
           <RowMark id={t.id} />
-          <button onClick={() => c.remove(t.id)} title="Delete conversation" aria-label={`Delete ${t.title}`} className="mr-1 shrink-0 rounded p-1 text-ink3 opacity-0 hover:text-hot group-hover:opacity-100 focus:opacity-100"><Trash2 size={13} /></button>
+          {bin(t)}
         </div>))}
     </div>))}</>
-  return <>{c.groups.map((g) => (
+  return <>{box}{none}{groups.map((g) => (
     <div key={g.label}>
       <div className="px-4 pb-1 pt-3 text-[12px] font-semibold text-ink">{g.label}</div>
       {g.rows.map((t) => (
-        <div key={t.id} className={cn('group flex items-center gap-2 border-l-2 px-4 py-2 hover:bg-panel2', t.id === c.tid ? 'border-accent bg-accentbg' : 'border-transparent')}>
+        <div key={t.id} className={cn('group relative flex items-center gap-2 border-l-2 px-4 py-2 hover:bg-panel2', t.id === c.tid ? 'border-accent bg-accentbg' : 'border-transparent')}>
           <button onClick={() => { c.pick(t.id); onPick?.() }} className="min-w-0 flex-1 text-left">
             <div className="truncate text-[13.5px]">{t.title}</div>
-            <div className="text-[11.5px] text-ink3">{c.answering(t.id) ? 'Answering…' : <>{hm(t.updated_at)} · {Math.ceil(t.turns / 2)} question{t.turns > 2 ? 's' : ''}</>}</div>
+            {words.length > 0 && !named(t) && said.get(t.id) && <div className="truncate text-[12px] text-ink2">{said.get(t.id)}</div>}
+            <div className="text-[12px] text-ink3">{c.answering(t.id) ? 'Answering…' : <>{hm(t.updated_at)} · {Math.ceil(t.turns / 2)} question{t.turns > 2 ? 's' : ''}</>}</div>
           </button>
           <RowMark id={t.id} />
-          <button onClick={() => c.remove(t.id)} title="Delete conversation" aria-label={`Delete ${t.title}`} className="p-1 text-ink3 opacity-0 hover:text-hot group-hover:opacity-100 focus:opacity-100"><Trash2 size={14} /></button>
+          {bin(t)}
         </div>))}
     </div>))}</>
 }
@@ -653,7 +749,8 @@ export function Conversation({ wide, onHistory, inner }: { wide?: boolean; onHis
   useLayoutEffect(() => { stick.current = true; setAway(false); toEnd() }, [c.tid, c.turns.length])
   useLayoutEffect(() => { if (stick.current) toEnd() }, [c.turns])
   const size = wide ? 'text-[15px] leading-[1.6]' : 'text-[13.5px] leading-[1.55]'
-  const lastQuestion = [...c.turns].reverse().find((t) => t.role === 'user')?.text
+  const asked = c.turns.map((t) => t.role).lastIndexOf('user')   // the last question: it can be changed and asked again
+  const lastQuestion = c.turns[asked]?.text
   // drafts are numbered across an answer's email and Teams/Slack blocks, as AnswerBody numbers them; the emails' history
   const drafts = useMemo(() => c.turns.flatMap((m, i) => m.role === 'user' ? [] : [...splitBlocks(m.text, false).body.matchAll(BLOCK)]
     .filter((x) => x[1] === 'email' || x[1] === 'teams' || x[1] === 'slack').map((x, n) => ({ x, n })).filter(({ x }) => x[1] === 'email')
@@ -667,11 +764,11 @@ export function Conversation({ wide, onHistory, inner }: { wide?: boolean; onHis
         <div className={cn(inner, !c.turns.length && 'flex min-h-full flex-col')}>
           {c.draft?.ctx && c.turns.length > 0 && <DraftLink ctx={c.draft.ctx} />}
           {!c.turns.length ? <Welcome wide={wide} onHistory={onHistory} />
-            : c.turns.map((m, i) => m.role === 'user'
-              ? <Question key={i} m={m} size={size} />
+            : <Fragment key={c.shownKey}>{c.turns.map((m, i) => m.role === 'user'
+              ? <Question key={i} m={m} size={size} onAgain={!c.busy && i === asked && !m.via ? c.again : undefined} />
               : <Answer key={i} m={m} turn={i} size={size} live={c.busy && i === c.turns.length - 1}
-                  onRetry={!c.busy && i === c.turns.length - 1 && lastQuestion ? () => c.send(lastQuestion) : undefined}
-                  onFollow={!c.busy && i === c.turns.length - 1 ? (q) => c.send(q) : undefined} k={`${c.tid}|${m.at ?? i}`} />)}
+                  onRetry={!c.busy && i === c.turns.length - 1 && i > asked && lastQuestion ? () => c.again(lastQuestion) : undefined}
+                  onFollow={!c.busy && i === c.turns.length - 1 ? (q) => c.send(q) : undefined} k={`${c.tid}|${m.at ?? i}`} />)}</Fragment>}
           {!c.busy && c.turns.length > 0 && <LooseRequests tid={c.tid} known={c.turns.flatMap((m) => m.acts ?? [])} runs={c.turns.flatMap((m) => m.run ? [m.run] : [])} />}
         </div>
       </div>
@@ -693,7 +790,7 @@ function Welcome({ wide, onHistory }: { wide?: boolean; onHistory?: () => void }
   const [tab, setTab] = useState('suggested')
   const [more, setMore] = useState(false)
   const top = pickTop(items, wide ? 6 : 4)
-  const row = (x: Suggestion) => <SuggestionRow key={x.id} s={x} wide={wide} onSend={() => c.send(x.prompt)} onEdit={() => { c.setInput(x.prompt); c.focus() }} />
+  const row = (x: Suggestion) => <SuggestionRow key={x.id} s={x} wide={wide} onSend={() => c.send(x.prompt)} onEdit={() => { c.suggest(x.prompt); c.focus() }} />
   // the Assistant page is the panel made larger (Sam, 16 Nov 2026: "keep it consistent with the assistant"): the greeting in the
   // middle, the questions as quiet rows by the box, a pill switch between their groups instead of "more suggestions"
   if (wide) {
@@ -750,7 +847,7 @@ function SuggestionRow({ s, wide, onSend, onEdit }: { s: Suggestion; wide?: bool
       <button onClick={onSend} title={s.prompt} className={cn('flex w-full items-center gap-2.5 rounded-xl pr-9 text-left transition-colors hover:bg-panel2', wide ? 'px-2.5 py-2' : 'px-2 py-[7px]')}>
         <SuggIcon name={s.icon} className="group-hover/s:text-ink" />
         <span className={cn('min-w-0 flex-1 truncate text-ink', wide ? 'text-[14px]' : 'text-[13px]')}>{s.label}</span>
-        {s.hint && <span className={cn('max-w-[40%] shrink-0 truncate text-ink3', wide ? 'text-[12px]' : 'text-[11.5px]')}>{s.hint}</span>}
+        {s.hint && <span className={cn('max-w-[40%] shrink-0 truncate text-ink3', wide ? 'text-[12px]' : 'text-[12px]')}>{s.hint}</span>}
       </button>
       <button onClick={onEdit} title="Edit the question first" aria-label={`Edit first: ${s.label}`}
         className="absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-ink3 opacity-0 transition-opacity hover:bg-panel hover:text-ink focus:opacity-100 group-hover/s:opacity-100">
@@ -760,8 +857,11 @@ function SuggestionRow({ s, wide, onSend, onEdit }: { s: Suggestion; wide?: bool
 }
 
 // Sam's question: a soft, rounded bubble on the right (the tighter corner points at the speaker); copy and time on hover.
-function Question({ m, size }: { m: Turn; size: string }) {
+// The last one can be changed and asked again (onAgain): the new answer takes the place of the old.
+function Question({ m, size, onAgain }: { m: Turn; size: string; onAgain?: (text: string) => void }) {
   const go = useChipOpen()
+  const [edit, setEdit] = useState<string | null>(null)
+  const ask = () => { const t = (edit ?? '').trim(); if (!t || !onAgain) return; setEdit(null); onAgain(t) }
   return (
     <div className="group/q mb-5 flex flex-col items-end">
       {/* the thing it was asked about (components/AssistContext.tsx), like an attachment: who or what, and its line (a
@@ -772,17 +872,28 @@ function Question({ m, size }: { m: Turn; size: string }) {
           className="page-chip group/chip inline-flex max-w-full items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-left transition-[filter] enabled:hover:brightness-[0.97] disabled:cursor-default">
           <ChipMark ctx={m.ctx} size={28} />
           <span className="min-w-0 leading-tight"><span className="block truncate text-[12.5px] font-medium text-ink">{m.ctx.label}</span>
-            <span className="mt-0.5 block truncate text-[11.5px] text-ink2">{chipSub(m.ctx)}</span></span>
+            <span className="mt-0.5 block truncate text-[12px] text-ink2">{chipSub(m.ctx)}</span></span>
           {m.ctx.href && <ArrowUpRight size={14} className="shrink-0 text-ink3 opacity-0 transition-opacity group-hover/chip:opacity-100" aria-hidden />}
         </button>
       </ChipHover>}
-      <div title={m.at ? hm(m.at) : undefined} className={cn('max-w-[85%] rounded-[20px] rounded-br-md bg-accentbg px-4 py-2.5 text-ink', size)}>
-        <span className="sr-only">You: </span><div className="whitespace-pre-wrap break-words">{m.text}</div>
+      {edit !== null && onAgain ? <div className="w-[85%] rounded-[20px] rounded-br-md border border-ink bg-panel px-3.5 py-2.5">
+        <textarea autoFocus value={edit} rows={Math.min(10, Math.max(2, edit.split('\n').length + Math.floor(edit.length / 70)))} aria-label="Change the question"
+          onChange={(e) => setEdit(e.target.value)} onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask() } if (e.key === 'Escape') { e.preventDefault(); setEdit(null) } }}
+          className={cn('block w-full resize-none bg-transparent text-ink outline-none', size)} />
+        <div className="mt-1.5 flex items-center justify-end gap-1 text-[12.5px]">
+          <button onClick={() => setEdit(null)} className="rounded-full px-2.5 py-1 text-ink2 hover:bg-panel2 hover:text-ink">Cancel</button>
+          <button onClick={ask} disabled={!edit.trim()} className="rounded-full bg-accent px-3 py-1 font-medium text-onaccent transition hover:brightness-95 disabled:bg-panel2 disabled:text-ink3">Ask again</button>
+        </div>
       </div>
-      <div className="mt-1 flex h-5 items-center gap-1 pr-1 text-[11.5px] text-ink3">
+      : <div title={m.at ? hm(m.at) : undefined} className={cn('max-w-[85%] rounded-[20px] rounded-br-md bg-accentbg px-4 py-2.5 text-ink', size)}>
+        <span className="sr-only">You: </span><div className="whitespace-pre-wrap break-words">{m.text}</div>
+      </div>}
+      <div className="mt-1 flex h-5 items-center gap-1 pr-1 text-[12px] text-ink3">
         {m.via ? <span title="Asked under the draft; SleePO's drafting run wrote the answer">{m.via.from === 'drafts' ? 'in Drafts' : 'in the Inbox'}</span>
           : m.page && !m.ctx && <span>on {m.page}</span>}
-        <span className="flex items-center opacity-0 transition-opacity group-hover/q:opacity-100 focus-within:opacity-100"><CopyBtn text={m.text} /></span>
+        <span className="flex items-center opacity-0 transition-opacity group-hover/q:opacity-100 focus-within:opacity-100"><CopyBtn text={m.text} />
+          {onAgain && edit === null && <button onClick={() => setEdit(m.text)} title="Change the question and ask again" aria-label="Change the question and ask again" className="inline-flex items-center rounded-md px-1.5 py-1 hover:bg-panel2 hover:text-ink"><Pencil size={12} aria-hidden /></button>}</span>
       </div>
     </div>
   )
@@ -801,21 +912,22 @@ function Answer({ m, live, size, onRetry, onFollow, k, turn = -1 }: { m: Turn; l
       <div className={cn('min-w-0 flex-1', size)}>
         <span className="sr-only">SleePO: </span>
         {live && !body && <div className="flex flex-col gap-1 pt-1 text-[12.5px] text-ink3">
-          {(m.steps ?? []).map((s, j) => <span key={j} className="flex items-center gap-1.5"><span className={cn('size-1.5 rounded-full', j === n - 1 ? 'animate-pulse bg-ink' : 'bg-ink3')} />{s}</span>)}
-          {!n && <span className="flex items-center gap-2"><Dots />Thinking</span>}
+          {n > 6 && <span className="pl-3">{n - 6} earlier step{n > 7 ? 's' : ''}</span>}
+          {(m.steps ?? []).slice(-6).map((s, j, xs) => <span key={n - xs.length + j} className="flex items-center gap-1.5"><span className={cn('size-1.5 shrink-0 rounded-full', j === xs.length - 1 ? 'animate-pulse bg-ink' : 'bg-ink3')} />{s}{j === xs.length - 1 && <Elapsed since={c.since} />}</span>)}
+          {!n && <span className="flex items-center gap-2"><Dots />Thinking<Elapsed since={c.since} /></span>}
         </div>}
-        {!live && n > 0 && <button onClick={() => setSteps(!steps)} className="mb-1 inline-flex items-center gap-1 text-[11.5px] text-ink3 hover:text-ink">
+        {!live && n > 0 && <button onClick={() => setSteps(!steps)} className="mb-1 inline-flex items-center gap-1 text-[12px] text-ink3 hover:text-ink">
           <ChevronDown size={12} className={cn('transition-transform', !steps && '-rotate-90')} />{n} step{n > 1 ? 's' : ''}{m.secs != null ? ` · ${Math.round(m.secs)} s` : ''}</button>}
         {!live && steps && <div className="mb-1.5 flex flex-col gap-0.5 border-l border-line pl-2 text-[12px] text-ink3">{m.steps!.map((s, j) => <span key={j}>{s}</span>)}</div>}
         {body && <AnswerBody text={body} live={live} turn={turn} />}
         {(!!m.acts?.length || m.asks) && <DesktopRequests tid={c.tid} ids={m.acts} run={m.run} live={live} />}
-        {live && body && <div className="mt-1.5 flex items-center gap-2 text-[12px] text-ink3"><Dots />Writing</div>}
+        {live && body && <div className="mt-1.5 flex items-center gap-2 text-[12px] text-ink3"><Dots /><span className="min-w-0 truncate">{m.doing || 'Writing'}</span><Elapsed since={c.since} /></div>}
         {m.error && <div className={cn('mt-1.5 text-[12.5px]', stopped ? 'text-ink3' : 'text-hot')}>{stopped ? 'Stopped before it finished.' : m.error}</div>}
         {!live && !!m.made?.length && <MadeFiles files={m.made} />}
         {!live && changes.length > 0 && (
           <div className="mt-3" aria-label="Proposed changes">
             <div className="mb-1.5 text-[12px] font-semibold text-ink">Proposed {changes.length === 1 ? 'change' : 'changes'} <span className="font-normal text-ink3">· nothing changes until you apply</span></div>
-            <div className="flex flex-col gap-1.5">{changes.map((ch, j) => ch.type === 'decide' ? <DecideCard key={j} ch={ch} k={`${k}|${j}`} /> : <ChangeCard key={j} ch={ch} k={`${k}|${j}`} />)}</div>
+            <div className="flex flex-col gap-1.5">{changes.map((ch, j) => ch.type === 'decide' ? <DecideCard key={j} ch={ch} k={`${k}|${j}`} /> : ch.type === 'task' ? <TaskCard key={j} ch={ch} k={`${k}|${j}`} /> : <ChangeCard key={j} ch={ch} k={`${k}|${j}`} />)}</div>
           </div>)}
         {onFollow && follow.length > 0 && (
           <div className="mt-3 flex flex-col items-start gap-1.5" aria-label="Follow-up questions">
@@ -824,9 +936,9 @@ function Answer({ m, live, size, onRetry, onFollow, k, turn = -1 }: { m: Turn; l
               <CornerDownRight size={13} className="shrink-0 text-ink3" aria-hidden /><span className="truncate">{f}</span></button>)}
           </div>)}
         {!live && (body || m.error) && (
-          <div className={cn('mt-1.5 flex h-6 items-center gap-0.5 text-[11.5px] text-ink3 transition-opacity', !onRetry && 'opacity-0 group-hover/a:opacity-100 focus-within:opacity-100')}>
+          <div className={cn('mt-1.5 flex h-6 items-center gap-0.5 text-[12px] text-ink3 transition-opacity', !onRetry && 'opacity-0 group-hover/a:opacity-100 focus-within:opacity-100')}>
             {body && <CopyBtn text={body} label />}
-            {onRetry && (m.error || !body) && <button onClick={onRetry} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-panel2 hover:text-ink"><RotateCcw size={12} aria-hidden />Try again</button>}
+            {onRetry && <button onClick={onRetry} title={m.error || !body ? undefined : 'Ask the same question again: the new answer replaces this one'} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-panel2 hover:text-ink"><RotateCcw size={12} aria-hidden />Try again</button>}
             {m.at && <span className="px-1.5">{hm(m.at)}{m.via && !m.via.start ? ` · written ${m.via.from === 'drafts' ? 'in Drafts' : 'in the Inbox'}` : ''}</span>}
           </div>)}
       </div>
@@ -857,12 +969,12 @@ function AnswerBody({ text, live, turn = -1 }: { text: string; live: boolean; tu
       const latest = turn < 0 || !history.some((x) => (x.turn > turn || (x.turn === turn && x.n > i)) && x.mail === mail)
       // in a reply's own conversation its newest version is the reply in the Inbox (lib/draftSync.ts)
       const linked = turn >= 0 && latest && mail != null && c.draft?.ref === `reply:${mail}`
-      parts.push(<ChatEmail key={`e${m.index}`} k={`${turn}:${i}`} tid={c.tid} mail={mail} raw={raw} done={!live || closed} earlier={earlier}
+      parts.push(<ChatEmail key={`e${m.index}`} k={`${turn}:${i}`} tid={c.shown} mail={mail} raw={raw} done={!live || closed} earlier={earlier}
         latest={latest} linked={linked} saved={c.edits[`${turn}:${i}`]} onSaved={c.setEdit} />)
     } else if (kind === 'teams' || kind === 'slack') {
       const i = n++
       const latest = turn < 0 || !c.turns.slice(turn + 1).some((t) => t.role !== 'user' && /```(teams|slack)\b/.test(t.text))
-      parts.push(<ChatTeamsDraft key={`m${m.index}`} k={`${turn}:${i}`} tid={c.tid} app={kind} item={id} attach={Number(head.match(/attach=(\d+)/)?.[1]) || null}
+      parts.push(<ChatTeamsDraft key={`m${m.index}`} k={`${turn}:${i}`} tid={c.shown} app={kind} item={id} person={id ? '' : head.match(/\bto=(.+?)(?=\s+attach=|$)/)?.[1].replace(/^["“]|["”]$/g, '') ?? ''} attach={Number(head.match(/attach=(\d+)/)?.[1]) || null}
         raw={raw} done={!live || closed} latest={latest} saved={c.edits[`${turn}:${i}`]} onSaved={c.setEdit} />)
     } else if (kind === 'review' && id) {
       parts.push(<ReviewCard key={`r${m.index}`} attId={id} focus={raw.trim()} live={live} onReply={(name, who, file) =>
@@ -894,7 +1006,7 @@ function MadeFiles({ files }: { files: Made[] }) {
           <div key={f.name} className="flex items-center gap-2.5 rounded-xl border border-line bg-panel px-3 py-2">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-panel2 text-ink"><Icon size={15} aria-hidden /></span>
             <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-medium text-ink">{f.name}</div>
-              <div className="text-[11.5px] text-ink2">{f.size < 1024 ? `${f.size} bytes` : `${Math.round(f.size / 1024)} KB`} · in this conversation's folder</div></div>
+              <div className="text-[12px] text-ink2">{f.size < 1024 ? `${f.size} bytes` : `${Math.round(f.size / 1024)} KB`} · in this conversation's folder</div></div>
             <button onClick={() => open(f.name, false)} className="rounded-full border border-line px-3 py-1 text-[12.5px] text-ink transition-colors hover:border-ink hover:bg-panel2">Open</button>
             <button onClick={() => open(f.name, true)} title="Show in Finder" aria-label={`Show ${f.name} in Finder`} className="grid size-7 place-items-center rounded-full text-ink2 hover:bg-panel2 hover:text-ink"><FolderOpen size={14} /></button>
           </div>) })}
@@ -1003,11 +1115,84 @@ function DecideCard({ ch, k }: { ch: Change; k: string }) {
   )
 }
 
+// A change to Tasks: a new task (with its steps), a step for a task he has, or a task or step finished, dropped, snoozed or
+// reopened. Titles come from Tasks, and nothing changes until Apply; Undo takes a new one out or reopens a closed one.
+function TaskCard({ ch, k }: { ch: Change; k: string }) {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['tasks'], queryFn: api.tasks, staleTime: 30_000 })
+  const [state, setState] = useState<string | undefined>(() => readApplied()[k])
+  const [made, setMade] = useState<number | null>(() => Number((readApplied() as Record<string, string>)[`${k}|id`]) || null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const all = [...(q.data?.tasks ?? []), ...(q.data?.suggestions ?? [])]
+  const find = (id: unknown) => { for (const t of all) { if (t.id === Number(id)) return t; const s = t.subtasks.find((x) => x.id === Number(id)); if (s) return s } return undefined }
+  const isNew = ch.id == null, step = isNew && ch.task_id != null
+  const target = isNew ? (step ? find(ch.task_id) : undefined) : find(ch.id)
+  const missing = (!isNew || step) && !q.isLoading && !target
+  const want = (ch.initiative ?? '').trim().toLowerCase()
+  const bet = q.data?.initiatives.find((x) => x.slug.toLowerCase() === want || x.name.toLowerCase() === want)
+  const area = bet ? undefined : q.data?.areas.find((x) => [ch.area?.trim().toLowerCase(), want].some((w) => !!w && (x.key === w || x.name.toLowerCase() === w)))
+  const steps = (ch.steps ?? []).filter((s) => typeof s?.title === 'string' && s.title.trim())
+  const until = ch.status === 'snoozed' && ch.snooze_until ? ` until ${ch.snooze_until}` : ''
+  const verb = step ? 'Add a step' : isNew ? 'Add a task' : ({ done: 'Mark done', dropped: 'Drop', snoozed: 'Snooze', open: target?.status === 'suggested' ? 'Add to your tasks' : 'Reopen' } as Record<string, string>)[ch.status!] + until
+  const facts = (x: { due?: string; owner?: string }) => [x.owner, x.due && /^\d{4}-\d\d-\d\d$/.test(x.due) ? `by ${day(x.due)}` : ''].filter(Boolean).join(', ')
+  const keep = (v?: 'applied' | 'dismissed', id?: number) => {
+    writeApplied(k, v); writeApplied(`${k}|id`, id ? String(id) as 'applied' : undefined); setState(v); setMade(id ?? null)
+  }
+  const run = async (undo = false) => {
+    setBusy(true); setErr('')
+    try {
+      if (undo) { await api.taskPatch(isNew ? made! : Number(ch.id), { status: isNew ? 'deleted' : 'open' }); keep() }
+      else if (!isNew) { await api.taskPatch(Number(ch.id), { status: ch.status, snooze_until: ch.snooze_until ?? null, note: ch.note ?? null }); keep('applied') }
+      else {
+        const { id } = await api.taskCreate(step ? { parent_id: Number(ch.task_id), title: ch.title, due: ch.due ?? null, owner: ch.owner ?? null }
+          : { title: ch.title, done_when: ch.done_when ?? null, due: ch.due ?? null, owner: ch.owner ?? null, initiative_id: bet?.id ?? null, area: area?.key ?? null,
+              subtasks: steps.map((s) => ({ title: s.title, due: s.due ?? null, owner: s.owner ?? null })) })
+        keep('applied', id)
+      }
+      for (const x of [['tasks'], ['actions'], ['initiative'], ['portfolio']]) qc.invalidateQueries({ queryKey: x })
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  const applied = state === 'applied'
+  const open = applied && (isNew ? (step ? Number(ch.task_id) : made) : target?.parent_id ?? target?.id)
+  return (
+    <div className={cn('flex items-start gap-2.5 rounded-xl border bg-panel px-3 py-2.5', applied ? 'border-accent' : 'border-line', state === 'dismissed' && 'opacity-60')}>
+      <span className={cn('grid size-7 shrink-0 place-items-center rounded-lg', applied ? 'bg-accent text-onaccent' : 'bg-panel2 text-ink')}>{applied ? <Check size={14} /> : isNew ? <ListPlus size={14} aria-hidden /> : <ListChecks size={14} aria-hidden />}</span>
+      <div className="min-w-0 flex-1 text-[13px] leading-snug">
+        <div className="text-ink"><span className="font-semibold">{verb}</span> · {isNew ? ch.title : q.isLoading ? '…' : target?.title ?? <span className="text-hot">task {String(ch.id)} not found</span>}</div>
+        {isNew && <div className="mt-0.5 text-[12px] text-ink2">{[step ? (target ? `in ${target.title}` : '') : bet?.name ?? area?.name ?? 'Not filed under a bet or area', facts(ch), ch.done_when && `done when ${ch.done_when}`].filter(Boolean).join(' · ')}</div>}
+        {step && missing && <div className="mt-0.5 text-[12px] text-hot">Its task ({String(ch.task_id)}) was not found.</div>}
+        {!step && steps.length > 0 && <ul className="mt-1 text-[12.5px] text-ink">{steps.map((s, i) => <li key={i} className="flex gap-1.5"><span className="text-ink3">–</span><span>{s.title}{facts(s) && <span className="text-ink3"> · {facts(s)}</span>}</span></li>)}</ul>}
+        {!isNew && ch.note && <div className="mt-0.5 text-[12px] text-ink2">{ch.note}</div>}
+        {err && <div className="mt-0.5 text-[12px] text-hot">{err}</div>}
+      </div>
+      {applied ? (
+        <div className="flex shrink-0 items-center gap-1 text-[12px]"><span className="text-ink">{isNew ? 'Added' : 'Applied'}</span>
+          {open && <a href={`#/tasks?open=${open}`} className="rounded-full px-2 py-1 font-normal text-ink2 no-underline hover:bg-panel2 hover:text-ink">Open</a>}
+          {(isNew ? made : ch.status !== 'open') && <button onClick={() => void run(true)} disabled={busy} title={isNew ? 'Undo: take it out' : 'Undo: reopen it'} className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-ink2 hover:bg-panel2 hover:text-ink"><Undo2 size={12} aria-hidden />Undo</button>}</div>
+      ) : state === 'dismissed' ? <button onClick={() => keep()} className="shrink-0 text-[12px] text-ink3 hover:text-ink">Dismissed</button>
+        : (
+        <div className="flex shrink-0 items-center gap-1">
+          <button onClick={() => void run()} disabled={busy || missing || q.isLoading} className="rounded-full bg-accent px-3 py-1 text-[12.5px] font-medium text-onaccent transition hover:brightness-95 disabled:bg-panel2 disabled:text-ink3">{busy ? 'Applying…' : isNew ? 'Add' : 'Apply'}</button>
+          <button onClick={() => keep('dismissed')} disabled={busy} className="rounded-full px-2 py-1 text-[12.5px] text-ink2 hover:bg-panel2 hover:text-ink">Dismiss</button>
+        </div>)}
+    </div>
+  )
+}
+
 function CopyBtn({ text, label }: { text: string; label?: boolean }) {
   const [done, setDone] = useState(false)
   const copy = () => navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }).catch(() => {})
   return <button onClick={copy} title="Copy" aria-label={done ? 'Copied' : 'Copy'} className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-panel2 hover:text-ink">
     {done ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}{label && (done ? 'Copied' : 'Copy')}</button>
+}
+
+// how long the answer has been coming, from its third second
+function Elapsed({ since }: { since: number | null }) {
+  const [, tick] = useState(0)
+  useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 1000); return () => clearInterval(t) }, [])
+  const s = since ? Math.floor((Date.now() - since) / 1000) : 0
+  return s < 3 ? null : <span aria-hidden className="shrink-0 tabular-nums"> · {s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`}</span>
 }
 
 const Dots = () => <span aria-hidden className="inline-flex items-center gap-[3px]">{[0, 1, 2].map((i) =>
@@ -1019,7 +1204,7 @@ export function Composer({ wide, onSend }: { wide?: boolean; onSend?: () => void
   const send = () => { if (c.busy || !c.input.trim()) return; onSend?.(); c.send(c.input) }
   const waiting = c.turns.length === 1 && c.turns[0].role === 'assistant' && c.turns[0].text.startsWith('```message ')   // opened from Messages, nothing asked yet
   const chip = !c.tid ? c.chip : null
-  const drafting = !!c.draft?.ref.startsWith('reply:') && c.turns.length > 0
+  const drafting = !!c.draft?.ref && c.turns.length > 0
   useLayoutEffect(() => {
     const el = c.box.current
     if (!el) return
@@ -1028,10 +1213,12 @@ export function Composer({ wide, onSend }: { wide?: boolean; onSend?: () => void
   }, [c.input, wide, c.box])
   return (
     <form onSubmit={(e) => { e.preventDefault(); send() }}>
+      {c.gone && <div role="status" className="mb-2 flex items-center gap-2 text-[12px] text-ink2"><span className="min-w-0 truncate">Deleted “{c.gone.title}”.</span>
+        <button type="button" onClick={c.restore} className="inline-flex shrink-0 items-center gap-1 font-medium text-ink underline decoration-accent decoration-2 underline-offset-2"><Undo2 size={12} aria-hidden />Undo</button></div>}
       {c.notice && <div className="mb-2 flex items-center gap-1.5 text-[12px] text-ink2"><ClaudeMark size={14} />{c.notice}</div>}
       {/* a reply's conversation: the asks of the bar under the Inbox draft, asked here at once (Sam, 8 Dec 2026) */}
       {drafting && !c.busy && !c.notice && <div className="mb-2 flex flex-wrap gap-1" aria-label="Change the draft">
-        {DRAFT_ASKS.map((t) => <button key={t} type="button" onClick={() => { onSend?.(); c.send(t) }} title={`Ask: ${t}`}
+        {draftAsks(c.draft?.ref ?? '').map((t) => <button key={t} type="button" onClick={() => { onSend?.(); c.send(t) }} title={`Ask: ${t}`}
           className="rounded-full bg-panel2 px-2.5 py-0.5 text-[12px] text-ink2 transition-colors hover:bg-line hover:text-ink">{t}</button>)}
       </div>}
       {c.tid && !c.busy && c.turns.length > 0 && !c.notice && !drafting && (
@@ -1118,11 +1305,11 @@ function DraftLink({ ctx }: { ctx: PageCtx }) {
           className="page-chip group/chip inline-flex max-w-full items-center gap-2 rounded-2xl py-1.5 pl-1.5 pr-3 text-left transition-[filter] enabled:hover:brightness-[0.97] disabled:cursor-default">
           <ChipMark ctx={ctx} size={28} />
           <span className="min-w-0 leading-tight"><span className="block truncate text-[12.5px] font-medium text-ink">{ctx.label}</span>
-            <span className="mt-0.5 block truncate text-[11.5px] text-ink2">{chipSub(ctx)}</span></span>
+            <span className="mt-0.5 block truncate text-[12px] text-ink2">{chipSub(ctx)}</span></span>
           {ctx.href && <ArrowUpRight size={14} className="shrink-0 text-ink3 opacity-0 transition-opacity group-hover/chip:opacity-100" aria-hidden />}
         </button>
       </ChipHover>
-      <div className="flex items-center gap-1 pl-1 text-[11.5px] text-ink3"><Link2 size={11} aria-hidden />Your reply: the newest version below is the one in the Inbox. Edit it here or there.</div>
+      <div className="flex items-center gap-1 pl-1 text-[12px] text-ink3"><Link2 size={11} aria-hidden />Your reply: the newest version below is the one in the Inbox. Edit it here or there.</div>
     </div>
   )
 }
@@ -1155,9 +1342,9 @@ function QuickMenu({ onHover, onDone }: { onHover: (on: boolean) => void; onDone
   const ctxQ = useQuery({ queryKey: ['pageContext', path], queryFn: () => api.chatPageContext(path), staleTime: 30_000 })
   const sugg = useQuery({ queryKey: ['chatSuggestions'], queryFn: () => api.chatSuggestions<Suggestions>(), staleTime: 60_000 })
   const ctx = ctxQ.data?.context ?? null
-  const onDraft = !!draftOnScreen.get()   // a draft on screen: its asks, in its own conversation (Sam, 8 Dec 2026)
+  const onDraft = draftOnScreen.get()?.ref   // a draft on screen: its asks, in its own conversation (Sam, 8 Dec 2026)
   const items = useMemo(() => {
-    if (onDraft) return DRAFT_ASKS.map((t, i): Suggestion => ({ id: `draft-${i}`, group: 'page', icon: i === DRAFT_ASKS.length - 1 ? 'asked' : 'reply', label: t, prompt: t }))
+    if (onDraft) return draftAsks(onDraft).map((t, i, all): Suggestion => ({ id: `draft-${i}`, group: 'page', icon: i === all.length - 1 ? 'asked' : 'reply', label: t, prompt: t }))
     if (ctx) return chipSuggestions(ctx)
     const page = pageSuggestions(route, document.querySelector('main h1')?.textContent?.trim() || '').slice(0, 3)
     return page.length ? page : pickTop(sugg.data?.items.length ? sugg.data.items : fallback(), 3)
@@ -1170,9 +1357,9 @@ function QuickMenu({ onHover, onDone }: { onHover: (on: boolean) => void; onDone
         {ctx
           ? <div className="flex items-center gap-2.5 px-3.5 pb-2 pt-3">
               <ChipMark ctx={ctx} size={28} />
-              <div className="min-w-0 leading-tight"><div className="truncate text-[13px] font-medium text-ink">{ctx.label}</div><div className="mt-0.5 truncate text-[11.5px] text-ink3">{chipSub(ctx)}</div></div>
+              <div className="min-w-0 leading-tight"><div className="truncate text-[13px] font-medium text-ink">{ctx.label}</div><div className="mt-0.5 truncate text-[12px] text-ink3">{chipSub(ctx)}</div></div>
             </div>
-          : <div className="px-4 pb-1 pt-3 text-[11.5px] font-medium text-ink3">Quick questions</div>}
+          : <div className="px-4 pb-1 pt-3 text-[12px] font-medium text-ink3">Quick questions</div>}
         <div className="px-1.5 pb-1.5">{items.map((x) => {
           return <button key={x.id} role="menuitem" onClick={() => go(() => (onDraft ? c.askDraft(x.prompt) : c.ask(x.prompt, ctx)))} title={onDraft ? `Change your draft: ${x.prompt}` : x.prompt}
             className="group/q flex w-full items-center gap-2.5 rounded-xl px-2.5 py-[7px] text-left text-[13px] text-ink transition-colors hover:bg-panel2">
@@ -1183,7 +1370,7 @@ function QuickMenu({ onHover, onDone }: { onHover: (on: boolean) => void; onDone
         })}</div>
         <button role="menuitem" onClick={() => go(c.startHere)}
           className="flex w-full items-center gap-2 border-t border-line2 px-4 py-2.5 text-left text-[12.5px] text-ink2 transition-colors hover:bg-panel2 hover:text-ink">
-          <span className="flex-1">Ask something else…</span><kbd className="font-sans text-[11px] text-ink3">⌘J</kbd></button>
+          <span className="flex-1">Ask something else…</span><kbd className="font-sans text-[12px] text-ink3">⌘J</kbd></button>
       </>}
     </div>
   )

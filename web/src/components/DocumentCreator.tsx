@@ -159,7 +159,7 @@ export function DocumentCreator({ mailId, sendTo, askRef }: { mailId: number; se
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-ink2">{plan.gaps.map((g) => <li key={g}>{g}</li>)}</ul></div>}
         {openPart === 'prompt' && <div className="mx-4 mb-3 rounded-lg bg-panel2 p-3">
           <FillEditor value={plan.prompt} onChange={(v) => set('prompt', v)} rows={Math.min(12, Math.max(4, plan.prompt.split('\n').length + 2))} />
-          <div className="mt-1.5 flex items-center gap-2 text-[11.5px] text-ink2">Your edits are what Claude gets. SleePO adds the email in full, its attachments, meetings, documents, people and strategy as a context file.
+          <div className="mt-1.5 flex items-center gap-2 text-[12px] text-ink2">Your edits are what Claude gets. SleePO adds the email in full, its attachments, meetings, documents, people and strategy as a context file.
             <button onClick={async () => { try { await navigator.clipboard.writeText(plan.prompt) } catch { /* no clipboard */ } }} title="Copy the instruction" aria-label="Copy the instruction"
               className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 hover:bg-panel"><ClipboardCopy size={12} aria-hidden />Copy</button></div></div>}
         {pill}

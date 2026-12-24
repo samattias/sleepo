@@ -4,6 +4,7 @@ parallel"). Each answer runs in a thread of its own and the page follows it with
 question at a time, several conversations answer at once. Claude is replaced by a fake stream; the database and the
 workspace folder are throwaway ones, and nothing touches the live jobs/ folder.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import os
 import tempfile
 import threading
@@ -42,7 +43,7 @@ class Live(unittest.TestCase):
     def gate(self, message):
         return self.gates.setdefault(message, threading.Event())
 
-    def fake_stream(self, message, session=None, page=None, workspace=None, thread=None):
+    def fake_stream(self, message, session=None, page=None, workspace=None, thread=None, again=None, *rest):
         yield {"type": "run", "run": f"run-{message}"}
         yield {"type": "text", "text": "Hello "}
         yield {"type": "text", "text": "there."}

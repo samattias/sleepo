@@ -1,5 +1,6 @@
 """The SharePoint & OneDrive index built in code from the connector's search results (assist/sp_index.py; Sam, 17 Nov 2026:
 "Update SharePoint and Drive: It was last synced 42 days ago"). Temp database; nothing runs Claude."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -27,14 +28,14 @@ def call(query, objs, more=None, total=None, author=None, ft=None):
 
 class Terms(unittest.TestCase):
     def test_plain_words_from_a_filing_pattern(self):
-        self.assertEqual(sp_index.terms(r"\bPLT\b|\bPLAN ?9\b|Nova|agentic (?:process )?foundation|\bK8S\b"),
-                         ["PLT", "PLAN 9", "Nova", "agentic foundation", "K8S"])
-        self.assertEqual(sp_index.terms(r"contoso-?mart|Rule of (?:30|40)|\bSKUs?\b|\bCOPILOT\b\+?|\bPeer\+|HR|[A-Z]{3}"),
-                         ["contoso", "Rule of 30", "SKUs", "COPILOT"])
+        self.assertEqual(sp_index.terms(r"\bPLT\b|\bPLAN ?9\b|Blue Harbour|agentic (?:process )?foundation|\bK8S\b"),
+                         ["PLT", "PLAN 9", "Blue Harbour", "agentic foundation", "K8S"])
+        self.assertEqual(sp_index.terms(r"blue-?harbour|Rule of (?:30|40)|\bSKUs?\b|\bCOPILOT\b\+?|\bPeer\+|HR|[A-Z]{3}"),
+                         ["blue-harbour", "Rule of 30", "SKUs", "COPILOT"])
 
     def test_query_quotes_phrases_and_drops_repeats(self):
-        self.assertEqual(sp_index.kql(["PLT", "NOVA", "Copilot", "COPILOT", "design partnership", "M&A"]),
-                         'PLT OR "NOVA" OR Copilot OR "design partnership" OR "M&A"')
+        self.assertEqual(sp_index.kql(["PLT", "PLAN 9", "Heron", "HERON", "co-operation", "M&A"]),
+                         'PLT OR "PLAN 9" OR Heron OR "co-operation" OR "M&A"')
 
 
 class Index(unittest.TestCase):
@@ -68,6 +69,14 @@ class Index(unittest.TestCase):
         pid = db.start_pull(self.con, "sharepoint", "claude-code:sharepoint-index", "2026-07-01T00:00:00Z", "2026-10-06T11:06:03Z")
         db.finish_pull(self.con, pid, 10, 10, 0, 0)
         self.assertEqual(sp_index.since(self.con), "2026-10-05T11:06:03Z")
+
+    def test_a_search_that_finds_nothing_is_read_to_the_end(self):
+        call = lambda q, raw: {"tool": "sharepoint_search", "input": {"query": q}, "objs": [], "raw": raw}
+        b = sp_index.build([call("nothing new", []), call("broken", ["Error: timed out"])], self.con)
+        self.assertEqual([(s["done"]) for s in b["searches"].values()], [True, False])
+        self.assertEqual(b["errors"], ["broken: Error: timed out"])
+        self.assertIn("stopped before the end: broken", sp_index.note(b, "2026-12-22"))
+        self.assertNotIn("capped", sp_index.note(b, "2026-12-22"))
 
     def test_builds_items_in_code_and_leaves_out_what_does_not_belong(self):
         db.upsert_item(self.con, "sharepoint", "same", "doc", "2026-11-10T09:00:00Z", subject="Same.pptx", text="x" * 900,

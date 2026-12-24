@@ -1,6 +1,7 @@
 """Rewrite part of a draft (assist/rewrite_part.py): only the selected part is marked for the model, the rest of the
 draft goes as it stands, an empty selection is refused, and the new part keeps the selection's line breaks.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import tempfile
 import unittest
 from pathlib import Path

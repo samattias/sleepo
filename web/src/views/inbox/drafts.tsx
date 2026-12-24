@@ -6,21 +6,25 @@
 // email actions on task steps (Tasks shows the same ones). Nothing is sent from here.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Check, ChevronDown, ClipboardCopy, CornerUpLeft, Info, ListChecks, Paperclip, PenLine, PenSquare, RefreshCw,
+import { ArrowLeft, Check, ChevronDown, ClipboardCopy, CornerUpLeft, Info, ListChecks, MessageSquare, Paperclip, PenLine, PenSquare, RefreshCw,
   Search as SearchIcon, Sparkles, Trash2, X } from 'lucide-react'
-import { api, type DraftsData, type OutlookDraft, type RecommendedEmail, type ReplyInProgress, type SleepoDraft } from '@/lib/api'
+import { api, type DraftFound, type DraftsData, type LookedUp, type OutlookDraft, type RecommendedEmail, type ReplyInProgress, type SleepoDraft } from '@/lib/api'
 import { cn, dayKey, dayLabel, editRatio, time, usePersisted } from '@/lib/util'
 import { ago } from '@/lib/time'
-import { Avatar, Empty, Loading } from '@/components/ui'
+import { Avatar, Empty, Loading, btnClass } from '@/components/ui'
 import { FillEditor, countFills } from '@/components/FillEditor'
 import { DictateButton } from '@/components/Dictate'
-import { ReviseBar, RevisedStrip } from '@/components/ReviseBar'
+import { AssistPill } from '@/components/AssistPill'
+import { HeldVersion, REVISING, RevisedStrip, WHAT_CHANGES, WRITING_NEW, reviseActions } from '@/components/ReviseBar'
+import { LookingUp, WhatIChecked } from '@/components/WhatIChecked'
 import { DraftTalk, asksSinceFresh, useDraftChat, useDraftChatRefresh, type PendingAsk } from '@/components/DraftTalk'
+import { useSaveSoon } from '@/lib/saveSoon'
 import { openChatThread } from '@/components/Chat'
 import { OutlookLogo } from '@/components/OutlookLogo'
-import { openCompose } from '@/lib/outlook'
+import { openCompose, copyEmail } from '@/lib/outlook'
 import { ListResizer } from '@/components/ListResizer'
 import { diffRedline } from '@/lib/diff'
+import { draftOnScreen } from '@/lib/draftSync'
 import { usePageTitle, useSearchSync } from '@/lib/nav'
 import { type Who, shortWhen, toolBtn, typing } from './model'
 import { myName } from '@/lib/profile'
@@ -153,7 +157,7 @@ export function Drafts({ head, listW, setListW, who, openMail, openNeeds, draft 
           </div>
           <div className="py-2.5 text-[12.5px] text-ink2">
             {readyReplies > 0 ? <button onClick={openNeeds} className="text-left hover:text-ink">{readyReplies} recommended {readyReplies > 1 ? 'replies are' : 'reply is'} ready in <span className="font-medium text-ink underline decoration-accent decoration-2 underline-offset-2">Needs response</span></button>
-              : <span>Your Outlook drafts, emails you write here and the ones SleePO recommends. Nothing is sent from here.</span>}
+              : <span>Your Outlook drafts, emails you write here and the ones SleePO recommends.</span>}
           </div>
         </div>
         {gone && <div role="status" className="flex items-center gap-2 border-b border-line2 px-4 py-1.5 text-[12.5px] text-ink2">
@@ -176,7 +180,7 @@ export function Drafts({ head, listW, setListW, who, openMail, openNeeds, draft 
                 <div className={cn('px-4 py-2 text-[12.5px]', suggest.ok ? 'text-ink2' : 'text-hot')}>
                   {suggest.ok ? (suggest.count ? `${suggest.count} new email${suggest.count > 1 ? 's' : ''} recommended ${ago(suggest.finished)}.` : `Nothing new to send (checked ${ago(suggest.finished)}).`) : `The search stopped: ${suggest.error ?? 'try again'}`}</div>)}
               {shown.rec.map(row)}
-              {!all.rec.length && !suggest?.running && <div className="px-4 py-2 text-[12.5px] text-ink3">None right now. The morning refresh looks, or press Suggest emails.</div>}
+              {!all.rec.length && !suggest?.running && <div className="px-4 py-2 text-[12.5px] text-ink3">None right now. Press Suggest emails.</div>}
             </div>
             {shown.replies.length > 0 && <div>
               <div className={section}><CornerUpLeft size={12} aria-hidden />Replies in progress<span className="font-normal tabular-nums text-ink3">{shown.replies.length}</span></div>
@@ -185,7 +189,7 @@ export function Drafts({ head, listW, setListW, who, openMail, openNeeds, draft 
             <div className={section}><PenLine size={12} aria-hidden />Drafts<span className="font-normal tabular-nums text-ink3">{all.drafts.length || ''}</span></div>
             {q.data.outlook_error && <div className="px-4 py-2 text-[12.5px] text-hot">Outlook's drafts could not be read from Apple Mail: {q.data.outlook_error}</div>}
             {groups.map((g) => <div key={g.day}>
-              <div className="border-b border-line2 bg-panel px-4 py-1 text-[11.5px] font-medium text-ink3">{dayLabel(g.day, today)}</div>
+              <div className="border-b border-line2 bg-panel px-4 py-1 text-[12px] font-medium text-ink3">{dayLabel(g.day, today)}</div>
               {g.items.map(row)}
             </div>)}
             {!shown.drafts.length && <div className="p-4"><Empty>{search ? 'No match.' : 'No drafts.'}</Empty></div>}
@@ -222,12 +226,12 @@ function DraftRow({ x, on, who, onClick, onExclude }: { x: Item; on: boolean; wh
         </span>
         <span className="block truncate text-[13px] font-semibold">{x.subject || '(no subject)'}</span>
         <span className="flex items-center gap-1.5 text-[12.5px] text-ink3">
-          {x.kind === 'rec' && x.r?.level === 'high' && <span className="shrink-0 rounded-full bg-accent px-1.5 text-[11.5px] font-semibold leading-[18px] text-onaccent"
+          {x.kind === 'rec' && x.r?.level === 'high' && <span className="shrink-0 rounded-full bg-accent px-1.5 text-[12px] font-semibold leading-[18px] text-onaccent"
             title={`Send first${x.r.rank_why.length ? `: ${x.r.rank_why.join(', ')}` : ''}`}>Send first</span>}
-          {x.kind === 'rec' && x.r && <span className={cn('shrink-0 rounded-full px-1.5 text-[11.5px] font-medium leading-[18px]', x.r.suggested ? 'bg-accentbg text-ink' : 'bg-panel2 text-ink')}
+          {x.kind === 'rec' && x.r && <span className={cn('shrink-0 rounded-full px-1.5 text-[12px] font-medium leading-[18px]', x.r.suggested ? 'bg-accentbg text-ink' : 'bg-panel2 text-ink')}
             title={x.r.suggested ? 'Suggested: not on your task list until you add it' : `A step of your task: ${x.r.task_title}`}>{x.r.suggested ? 'Suggested' : 'On your list'}</span>}
           {x.kind === 'reply' && <span className="inline-flex shrink-0 items-center gap-0.5 text-ink2"><CornerUpLeft size={12} aria-hidden />{x.w?.source === 'chat' ? 'From the chat' : x.w?.source === 'generated' ? 'Written for you' : 'Your version'}</span>}
-          {x.kind === 'sleepo' && <span className="shrink-0 rounded-full bg-panel2 px-1.5 text-[11.5px] font-medium leading-[18px] text-ink" title="Written in SleePO">SleePO</span>}
+          {x.kind === 'sleepo' && <span className="shrink-0 rounded-full bg-panel2 px-1.5 text-[12px] font-medium leading-[18px] text-ink" title="Written in SleePO">SleePO</span>}
           {x.kind === 'outlook' && x.o?.reply_to_item && <span className="inline-flex shrink-0 items-center gap-0.5 text-ink2" title={`A reply to “${x.o.reply_subject}”`}><CornerUpLeft size={12} aria-hidden />Reply</span>}
           <span className="truncate">{x.preview}</span>
         </span>
@@ -259,7 +263,7 @@ function OutlookView({ o, openMail, onImprove }: { o: OutlookDraft; openMail: (i
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="text-[14px] font-semibold">You</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[11.5px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />Outlook draft</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[12px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />Outlook draft</span>
               <span className="text-[12px] text-ink3">saved {shortWhen(o.ts)}</span>
             </div>
             <div className="truncate text-[12.5px] text-ink2" title={`To: ${names(o.to)}${o.cc.length ? `\nCc: ${names(o.cc)}` : ''}`}>to {names(o.to) || <span className="text-hot">no one yet</span>}{o.cc.length > 0 && <> · cc {names(o.cc)}</>}</div>
@@ -278,7 +282,7 @@ function OutlookView({ o, openMail, onImprove }: { o: OutlookDraft; openMail: (i
             <OutlookLogo size={14} />Open in Outlook</a>
           <button onClick={() => void improve()} disabled={busy} title={o.reply_to_item ? 'Open it in its email, where SleePO can revise it with what you ask' : 'Take a copy into SleePO, where it can be revised with what you ask'}
             className={cn(toolBtn, 'py-1.5 disabled:opacity-60')}>{busy ? <RefreshCw size={14} className="animate-spin" aria-hidden /> : <Sparkles size={14} aria-hidden />}Improve with SleePO</button>
-          <button onClick={async () => { try { await navigator.clipboard.writeText(o.body); setCopied(true) } catch { setErr('The clipboard is not available here.') } }} className={cn(toolBtn, 'py-1.5')}>
+          <button onClick={async () => { try { await copyEmail(o.body); setCopied(true) } catch { setErr('The clipboard is not available here.') } }} className={cn(toolBtn, 'py-1.5')}>
             {copied ? <Check size={14} aria-hidden /> : <ClipboardCopy size={14} aria-hidden />}{copied ? 'Copied' : 'Copy'}</button>
           <span className="ml-auto text-[12px] text-ink3 max-sm:hidden">Edit and send it in Outlook.</span>
         </footer>
@@ -307,6 +311,10 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
   const [ask, setAsk] = useState(d?.ask ?? '')
   const [length, setLength] = usePersisted<number>('assist-newmail-length', 3)
   const [notes, setNotes] = useState(d?.notes ?? a?.notes ?? '')
+  const [found, setFound] = useState<DraftFound | null>(d?.found ?? null)   // what it was checked against (components/WhatIChecked.tsx)
+  const foundRef = useRef(found), foundBefore = useRef(found)   // and what the text before the last revision rests on: back with Undo
+  foundRef.current = found
+  const [looked, setLooked] = useState<LookedUp[]>([])
   const [prev, setPrev] = useState<string | null>(d?.prev_body ?? a?.prev_body ?? null)
   const [showChanges, setShowChanges] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
@@ -326,6 +334,7 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
   }, [talkQ.data])
   const base = useRef(a?.body ?? d?.first_body ?? '')   // the last text SleePO wrote: what differs is Sam's own wording
   const [busy, setBusy] = useState(false)
+  const [running, setRunning] = useState<'draft' | 'revise' | 'fresh' | null>(null)   // what is being written, for the pill's spinner
   const [err, setErr] = useState('')
   const [unknown, setUnknown] = useState<string[]>([])
   const [copied, setCopied] = useState(false)
@@ -338,6 +347,15 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
   const askRef = useRef<HTMLTextAreaElement>(null)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  // the assistant's button and ⌘J open this email's own conversation, with the text on screen, as on a reply in the Inbox
+  const shown = useRef({ to, cc, subject, body })
+  shown.current = { to, cc, subject, body }
+  useEffect(() => {
+    if (!body.trim()) return
+    draftOnScreen.set({ ref: talk, shown: () => ({ to: split(shown.current.to), cc: split(shown.current.cc), subject: shown.current.subject, body: shown.current.body }) })
+    return () => draftOnScreen.clear(talk)
+  }, [talk, !!body.trim()]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (startTweak) setTimeout(() => askRef.current?.focus(), 50) }, [startTweak])   // Improve with SleePO: straight to what should change
   const fills = countFills(body)
   const hasText = !!body.trim()
 
@@ -356,7 +374,12 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
   }
   const latest = useRef(save)
   latest.current = save
-  useEffect(() => { const t = setTimeout(() => { latest.current().catch(() => { /* kept on the next change */ }) }, 700); return () => clearTimeout(t) }, [to, cc, subject, body, ask])
+  const saver = useSaveSoon(700)
+  useEffect(() => { saver.later(() => { latest.current().catch(() => { /* kept on the next change */ }) }) }, [to, cc, subject, body, ask]) // eslint-disable-line react-hooks/exhaustive-deps
+  const now = useRef({ to, cc, subject, body, ask })   // as it is now, for a run that ends many renders later
+  now.current = { to, cc, subject, body, ask }
+  const before = useRef(body)   // the text when the run started (or when he came back to it): changed since, his stays
+  const [held, setHeld] = useState<string | null>(null)
   useEffect(() => () => { latest.current().then(() => qc.invalidateQueries({ queryKey: ['drafts'] })).catch(() => {}) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // names typed in To or Cc become addresses when the field is left ("Gray" -> gray.selby@acme.example)
   const resolve = async (v: string, set: (s: string) => void) => {
@@ -370,8 +393,9 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
     for (let i = 0; i < 150; i++) {
       if (!alive.current) return
       const j = await api.draftJob(id)
+      if (j.running) setLooked(j.looked ?? [])
       if (!j.running) {
-        setJid('')
+        setJid(''); setLooked([])
         if (!j.ok) throw new Error(j.error || 'No email came back')
         const data = await qc.fetchQuery({ queryKey: ['drafts'], queryFn: api.drafts })
         const nd = d ? data.sleepo.find((x) => x.id === d.id) : undefined
@@ -381,13 +405,21 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
         const nt = nd?.to ?? na?.to ?? []
         const np = nd?.prev_body ?? na?.prev_body ?? null
         if (!alive.current) return
-        setBody(nb); setSubject(ns); if (!split(to).length && nt.length) setTo(nt.join(', '))
-        setNotes(j.notes); setPrev(j.revised ? np : null); setShowChanges(false); setUnchanged(!!(j.revised && j.unchanged))
+        const c = now.current
+        if ((j.held || c.body !== before.current) && c.body.trim() && c.body.trim() !== j.body.trim()) {   // he changed it meanwhile: his stays
+          setHeld(j.body); void talkRefresh()
+          if (!j.held) { saved.current = ''; await latest.current() }   // the run kept its own just before he typed
+          return
+        }
+        const keepTo = split(c.to).length > 0 || !nt.length, subj = c.subject.trim() ? c.subject : ns
+        setBody(nb); setSubject(subj); if (!keepTo) setTo(nt.join(', '))
+        foundBefore.current = foundRef.current
+        setNotes(j.notes); setFound(j.found ?? null); setPrev(j.revised ? np : null); setShowChanges(false); setUnchanged(!!(j.revised && j.unchanged))
         if (!j.revised) setAsks([])
         void talkRefresh()
         base.current = nb
         if (!first.current) first.current = nb
-        saved.current = JSON.stringify([!split(to).length && nt.length ? nt.join(', ') : to, cc, ns, nb, j.revised ? '' : ask])
+        saved.current = JSON.stringify([keepTo ? c.to : nt.join(', '), c.cc, ns, nb, j.revised ? '' : c.ask])
         return
       }
       await new Promise((res) => setTimeout(res, 2000))
@@ -402,8 +434,9 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
   const write = async (fresh = false, text = ask) => {
     if (busy) return
     if (!hasText && !text.trim() && !subject.trim()) { setErr('Say what the email should do, or give it a subject.'); askRef.current?.focus(); return }
-    setBusy(true); setErr(''); setCopied(false); setSaving('')
+    setBusy(true); setErr(''); setCopied(false); setSaving(''); setHeld(null); setLooked([]); before.current = body
     const revising = hasText && !fresh
+    setRunning(revising ? 'revise' : hasText ? 'fresh' : 'draft')
     try {
       await save()
       const b = { ask: text, length, fresh, ...(revising ? { base: base.current, history: asks } : {}) }
@@ -420,7 +453,7 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
   const copy = async () => {
     if (fills && !confirm) { setConfirm(true); return }
     setConfirm(false)
-    try { await navigator.clipboard.writeText(`Subject: ${subject}\n\n${body}`); setCopied(true) } catch { setErr('The clipboard is not available here.'); return }
+    try { await copyEmail(body, subject); setCopied(true) } catch { setErr('The clipboard is not available here.'); return }
     if (r) api.feedback({ target_type: 'action', target_id: `task-${r.task_id}`, copied: true, edit_ratio: editRatio(first.current, body) })
   }
   const toOutlook = async () => {
@@ -437,7 +470,7 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
       if (/outlook-login|admin approval|Sign in once|401/i.test(m)) {
         // no Outlook write access until IT approves it (22 Oct 2026): a new message in Outlook for Mac, filled in (the web
         // only if the app cannot be opened; Sam, 28 Oct 2026)
-        try { await navigator.clipboard.writeText(body) } catch { /* the text is in the message anyway */ }
+        try { await copyEmail(body) } catch { /* the text is in the message anyway */ }
         setOpenedIn(await openCompose(split(to).filter((x) => x.includes('@')), split(cc).filter((x) => x.includes('@')), subject, body))
         setSaving('web')
       } else { setSaving(''); setErr(m) }
@@ -472,7 +505,7 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
     <div className="px-4 py-3">
       <label htmlFor={`ask-${key}`} className="sr-only">What should the email say?</label>
       <div className="rounded-xl border border-line bg-bg transition-colors focus-within:border-ink">
-        <textarea id={`ask-${key}`} ref={askRef} value={ask} onChange={(e) => setAsk(e.target.value)} rows={3}
+        <textarea id={`ask-${key}`} aria-label="What the email should say" ref={askRef} value={ask} onChange={(e) => setAsk(e.target.value)} rows={3}
           onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void write() } }}
           placeholder={'What should it say? e.g. ask finance for the Q4 spend numbers by Thursday, for the board pack'}
           className="block w-full resize-y bg-transparent px-3 pb-1 pt-2.5 text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-ink3" />
@@ -499,7 +532,7 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
     <div className="mx-auto max-w-[880px] px-3 py-3">
       {r && <div className="mb-2 rounded-xl bg-panel px-4 py-3">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px]">
-          <span className="inline-flex items-center gap-1 rounded-full bg-accent px-2 text-[11.5px] font-semibold leading-[18px] text-onaccent"><Sparkles size={11} aria-hidden />Recommended</span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-accent px-2 text-[12px] font-semibold leading-[18px] text-onaccent"><Sparkles size={11} aria-hidden />Recommended</span>
           <a href={`#/tasks?open=${r.task_id}`} className="inline-flex min-w-0 items-center gap-1 font-medium text-ink no-underline hover:underline" title="Open the task"><ListChecks size={13} aria-hidden className="shrink-0" /><span className="truncate">{r.task_title}</span></a>
           {r.filed && <span className="text-ink3">· {r.filed}</span>}
           <span className="text-ink3">· {r.suggested ? 'suggested, not on your list yet' : 'on your task list'}</span>
@@ -521,11 +554,11 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="text-[14px] font-semibold">You</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[11.5px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />{hasText ? 'Draft' : 'New email'}</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[12px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />{hasText ? 'Draft' : 'New email'}</span>
               {d?.in_outlook && <a href={d.in_outlook} target="_blank" rel="noopener" className="text-[12px] text-ink3 hover:text-ink">also in your Outlook drafts ↗</a>}
               {hasText && notes && prev == null && <button onClick={() => setShowNotes(!showNotes)} aria-expanded={showNotes} aria-label="SleePO's notes on this email" title={showNotes ? 'Hide SleePO’s notes' : `SleePO’s notes: ${notes}`}
                 className={cn('ml-auto grid size-6 place-items-center rounded-full text-ink3 hover:bg-panel2 hover:text-ink', showNotes && 'bg-panel2 text-ink')}><Info size={13} aria-hidden /></button>}
-              {hasText && (fills > 0 ? <span className={cn(!(notes && prev == null) && 'ml-auto', 'inline-flex items-center gap-1 rounded-full border border-hot px-2 text-[11.5px] font-medium leading-[18px] text-hot')}>{fills} to fill in</span>
+              {hasText && (fills > 0 ? <span className={cn(!(notes && prev == null) && 'ml-auto', 'inline-flex items-center gap-1 rounded-full border border-hot px-2 text-[12px] font-medium leading-[18px] text-hot')}>{fills} to fill in</span>
                 : <span className={cn(!(notes && prev == null) && 'ml-auto', 'inline-flex items-center gap-1 text-[12px] text-ink3')}><Check size={12} aria-hidden />ready to send</span>)}
             </div>
             <label className="mt-0.5 flex items-center gap-2 text-[12.5px] text-ink2"><span className="w-12 shrink-0">To</span>
@@ -556,19 +589,26 @@ export function NewEmail({ d, r, startTweak, who, onGone, onExclude }: { d?: Sle
               {saving === 'busy' ? <RefreshCw size={14} className="animate-spin" aria-hidden /> : saving === 'done' || saving === 'web' ? <Check size={14} aria-hidden /> : <OutlookLogo size={14} />}
               {saving === 'busy' ? 'Saving to Outlook…' : saving === 'done' ? 'In your Outlook drafts' : saving === 'web' ? 'Opened in Outlook' : confirm ? 'Open anyway' : 'Open in Outlook'}</button>
             {d && <button onClick={() => void discard()} title="Discard this draft" aria-label="Discard this draft" className="ml-auto rounded-full p-1.5 text-ink3 hover:bg-panel2 hover:text-ink"><Trash2 size={14} aria-hidden /></button>}
-            {!d && <span className="ml-auto text-[12px] text-ink3 max-sm:hidden">Nothing is sent from here.</span>}
           </footer>
           {saving === 'web' && <div className="px-4 pb-3 text-[12.5px] text-ink2 md:pl-[64px]">{openedIn === 'desktop' ? 'Opened as a new message in Outlook, filled in (the text is also copied).' : 'Opened in Outlook on the web, filled in (the text is also copied): the Outlook app could not be opened.'}</div>}
         </> : <div className="border-t border-line2">{form}</div>}
         {err && <div role="alert" className="px-4 pb-3 text-[12.5px] text-hot md:pl-[64px]">{err}</div>}
       </article>
-      {/* changing it: under the card, outside its dashed edge (components/ReviseBar.tsx) */}
+      {/* changing it: under the card, the Inbox's pill (components/ReviseBar.tsx reviseActions) */}
       {hasText && <>
+        {held != null && <HeldVersion text={held} onDrop={() => setHeld(null)}
+          onUse={() => { setPrev(body); setBody(held); base.current = held; setHeld(null); setShowChanges(false); setUnchanged(false) }} />}
         {prev != null && <RevisedStrip note={notes} unchanged={unchanged} showChanges={showChanges} setShowChanges={setShowChanges}
-          onUndo={() => { setBody(prev); setPrev(null); setShowChanges(false); setUnchanged(false); setAsks((x) => x.slice(0, -1)) }} />}
-        {/* what he asked, kept in the email's conversation; the bar's Continue in chat opens it */}
+          onUndo={() => { setBody(prev); setFound(foundBefore.current); setPrev(null); setShowChanges(false); setUnchanged(false); setAsks((x) => x.slice(0, -1)) }} />}
+        {/* what he asked, kept in the email's conversation; the button beside the pill opens it */}
+        {busy ? <LookingUp looked={looked} className="mt-3 px-1" /> : <WhatIChecked found={found} onStance={(t) => void write(false, t)} className="mt-3" />}
         <DraftTalk draft={talk} pending={pending} chatButton={false} className="mt-3" />
-        <ReviseBar busy={busy} focus={startTweak} onChat={() => void toChat()} chatting={chatting} onRevise={(t) => void write(false, t)} onFresh={(t) => void write(true, t)} />
+        <div className="mt-3 flex items-center gap-1.5">
+          <AssistPill className="min-w-0 flex-1" inputRef={askRef} actions={reviseActions({ busy, running, from: 'what it is about', onRevise: (t) => void write(false, t), onFresh: (t) => void write(true, t) })}
+            field={{ label: 'What should change in this draft?', placeholder: busy ? (running === 'fresh' ? WRITING_NEW : REVISING) : WHAT_CHANGES }} />
+          <button onClick={() => void toChat()} disabled={chatting} title="Continue in Ask SleePO: questions about this draft, and longer changes" aria-label="Continue in Ask SleePO" className={btnClass('outline', 'icon', 'size-9 bg-panel')}>
+            {chatting ? <RefreshCw size={15} className="animate-spin" aria-hidden /> : <MessageSquare size={15} aria-hidden />}</button>
+        </div>
       </>}
     </div>
   )

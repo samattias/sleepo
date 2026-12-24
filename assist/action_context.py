@@ -53,9 +53,10 @@ SENSITIVE = re.compile(r"\b(confidential|replacement for|departure|termination|r
 
 def _words_of(body, n):
     """A message's own words: above the quoted history, without the signature block, clipped."""
+    from .mailtext import readable
     from .replies import _own_text
     t = _own_text("\n" + (body or ""))
-    return _clip(SIGNATURE.split("\n" + t, maxsplit=1)[0], n)
+    return _clip(readable(SIGNATURE.split("\n" + t, maxsplit=1)[0]), n)
 
 
 def _addr(x):
@@ -275,8 +276,8 @@ def _org_lines(con):
 
 
 def _read(rel, n):
-    p = db.ASSIST / rel
-    return _clip(re.sub(r"^---.*?---\s*", "", p.read_text(), flags=re.S), n) if p.exists() else ""
+    from . import soul
+    return _clip(re.sub(r"^---.*?---\s*", "", soul.read(rel), flags=re.S), n)
 
 
 def pack(con, row, action):

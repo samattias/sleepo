@@ -2,6 +2,7 @@
 holds, named as not read when it cannot open them, and a file Sam adds stands in for the link. Then the hand-offs of a reply
 draft and a document plan to the chat (replies.to_chat, deliverables.to_chat). The chat store is mocked.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import base64
 import json
 import os
@@ -20,7 +21,7 @@ BODY = ("Hi Milo-san, Sam-san,\n\nThe page you asked for is here.\n\n\u200b[http
         "launch_timeline.html<https://acmellc.sharepoint.com/:u:/s/Partner-Team/EaAaBbCc1?e=aa1>\u200b\n\n"
         "The deck: Q4_plan.pptx<https://acmellc.sharepoint.com/sites/Partner-Team/Shared%20Documents/Partner/Q4_plan.pptx?web=1>\n"
         "Folder: \u200bMCP<https://acmellc.sharepoint.com/:f:/s/Partner-Team/EbBbCcDd2?e=bb2>\n\nBest regards,\nKai\n\n"
-        "[Employee photo]<https://acme.example/>\n[Linkedin Icon]<https://company556.com/company/acme/>\n"
+        "[Employee photo]<https://acme.example/>\n[Linkedin Icon]<https://www.linkedin.com/company/acme/>\n"
         "[Photo]<https://www.acme.example/agentic-process-foundation/>\nkai.sutton@acme.example<mailto:>")
 PAGE = "<html><head><style>p{}</style></head><body><h1>launch timeline</h1><p>8 Oct: first review</p>" \
        "<p>Waiting on Acme: price list &amp; launch date</p><script>x()</script></body></html>"
@@ -39,6 +40,18 @@ class Find(unittest.TestCase):
                          "<https://acmellc.sharepoint.com/:w:/s/Events/EdDd4?e=2> and here<https://acmellc.sharepoint.com/:p:/r/sites/"
                          "Partner-Team/_layouts/15/Doc.aspx?sourcedoc=%7BC1%7D&file=Partner_Offer.pptx&action=edit>")
         self.assertEqual([x["name"] for x in got], ["2026 Partner DAY - Acme EN.pptx", "speaker notes v2.docx", "Partner_Offer.pptx"])
+
+    def test_a_link_that_names_nothing_is_called_by_what_it_is(self):
+        """24 Dec 2026: file cards were called "attached", "here" and "example.sharepoint.com"."""
+        f = lambda t: [(x["label"], x["name"]) for x in links.find(t)]
+        self.assertEqual(f("The policy is attached<https://example.sharepoint.com/:w:/s/Team/EaBcD?e=1>."), [("Word file on SharePoint", "")])
+        self.assertEqual(f("https://example-my.sharepoint.com/:p:/p/pat/EzZz"), [("PowerPoint file on OneDrive", "")])
+        self.assertEqual(f("See Tracker<https://example.sharepoint.com/:x:/s/Team/Eqq>"), [("Tracker", "Tracker")])   # a name, if a short one
+        self.assertEqual(f("here<https://example.sharepoint.com/sites/T/Docs/Q4%20plan.xlsx>"), [("here", "Q4 plan.xlsx")])   # the address names it
+
+    def test_a_mail_filters_wrapper_says_where_the_link_goes(self):
+        self.assertEqual(links._unwrap("https://linkprotect.cudasvc.com/url?a=https%3a%2f%2fx.example%2fplan&c=E,1,abc&typo=1"), "https://x.example/plan")
+        self.assertEqual(links._unwrap("https://linkprotect.cudasvc.com/url?a=javascript%3aalert(1)"), "https://linkprotect.cudasvc.com/url?a=javascript%3aalert(1)")
 
     def test_safe_links_are_unwrapped(self):
         got = links.find("See https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Facme.atlassian.net%2Fbrowse%2FPLT-77&data=x")
@@ -149,7 +162,7 @@ class Linked(Base):
         self.assertTrue(title.startswith("Reply: contoso"))
         self.assertIn(f"```email {self.mid}\nHi Kai,", answer)
         self.assertIn("```followups", answer)
-        self.assertIn("{workspace}/Reply context.md", seed)
+        self.assertIn("“Reply context.md” (in {workspace})", seed)
         self.assertIn("launch_timeline.html", files["Reply context.md"])
         self.assertNotIn("Return ONLY a JSON", files["Reply context.md"])
 
@@ -162,7 +175,7 @@ class Linked(Base):
         title, question, answer, seed, files = seen["args"]
         self.assertEqual(title, "Document: contoso response")
         self.assertIn("1. Where we are", answer)
-        self.assertIn("{workspace}/Document context.md", seed)
+        self.assertIn("“Document context.md” (in\n{workspace})", seed)
         self.assertIn("launch_timeline.html", files["Document context.md"])
 
 

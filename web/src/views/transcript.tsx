@@ -8,7 +8,7 @@ import { Link } from '@tanstack/react-router'
 import { ChevronDown, ChevronUp, ExternalLink, FileText, MessageSquareText, Search, Users, Video } from 'lucide-react'
 import { api, type Shot, type Turn } from '@/lib/api'
 import { cn } from '@/lib/util'
-import { Avatar, btnClass, Empty, Input, Loading, Markdown, selectClass } from '@/components/ui'
+import { Avatar, btnClass, Empty, Input, Markdown, selectClass, Wait } from '@/components/ui'
 import { Segmented } from '@/components/FilterBar'
 import { ItemLinks } from '@/components/ItemLinks'
 import { ShotRow, ShotViewer } from '@/components/MeetingShots'
@@ -80,8 +80,7 @@ export function TranscriptPage({ id, q: initial, at }: { id: string; q?: string;
     return at
   }, [shots, turns])
 
-  if (q.isError) return <Empty>This meeting has no transcript to show.</Empty>
-  if (!t) return <Loading />
+  if (!t) return <Wait q={q} gone="This meeting has no transcript to show." />
   const me = people.data?.find((p) => p.status === 'me')
   const other = people.data?.find((p) => p.name === t.other_label)
   const words = t.words ?? { me: 0, others: 0 }
@@ -143,7 +142,7 @@ export function TranscriptPage({ id, q: initial, at }: { id: string; q?: string;
             : <Segmented value={who} onChange={setWho} options={[['all', 'Everyone'], ['me', 'You'], ['others', speakers[0]?.name ?? otherName]]} />}
           <div className="relative ml-auto flex items-center gap-1">
             <Search size={14} className="pointer-events-none absolute left-2.5 text-ink2" />
-            <Input placeholder="find in transcript" value={term} onChange={(e) => setTerm(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && step(e.shiftKey ? -1 : 1)} className="w-56 pl-8" />
+            <Input aria-label="Find in the transcript" placeholder="find in transcript" value={term} onChange={(e) => setTerm(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && step(e.shiftKey ? -1 : 1)} className="w-56 pl-8" />
             {re && <span className="w-14 text-center text-[12.5px] tabular-nums text-ink2">{total ? `${cur + 1}/${total}` : '0'}</span>}
             {re && <><button aria-label="Previous match" onClick={() => step(-1)} className={btnClass('outline', 'icon')}><ChevronUp size={15} /></button>
               <button aria-label="Next match" onClick={() => step(1)} className={btnClass('outline', 'icon')}><ChevronDown size={15} /></button></>}

@@ -1,6 +1,7 @@
 """Known gaps (assist/gaps.py): each is stamped when a pull reports it, only recent ones are current, a gap reported again
 is current again, clearing removes both rows, and recording an unchanged gap writes nothing.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile

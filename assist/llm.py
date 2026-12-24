@@ -3,21 +3,39 @@
 - No tools and no MCP servers by default, so untrusted text in a prompt cannot make the model act.
 - Model per purpose: settings key llm_model_<purpose>, else llm_model_default, else the Claude Code default.
   (A small model suits classification; briefs and drafts want the strongest.)
+- Effort is set here, never inherited (Sam, 23 Dec 2026: "Cut the noise"): Claude Code's own setting is the user's for coding,
+  and at xhigh a brief took 220 seconds instead of 20. settings llm_effort_<purpose>, else llm_effort_default, else EFFORT.
+- Tool-free runs ask once, so their prompt is not written to the prompt cache, which costs twice the plain price and was
+  never read back (23 Dec 2026, five real prompts: 32 to 45% cheaper, the same output).
 - Every call is logged in llm_calls: purpose, model, duration, tokens and cost (from claude's JSON output).
 - parse_json() pulls the first JSON object or array out of a reply, so callers validate one way.
+- A tool-free run (tools="") starts in an empty folder (SCRATCH) with SleePO's own system prompt (promptkit.system_prompt),
+  whatever folder the caller names (review of 14 Dec 2026, DESIGN-MEMORY-REVIEW.md 4.1): Claude Code loads CLAUDE.md from
+  the folder it starts in, and the Assist folder's is about 55,000 tokens of developer notes that went ahead of every
+  pack. Runs with tools keep the caller's folder (skills, pulls and the chat need theirs).
 - Pictures (images=[{media_type, data}]) go in as image blocks before the prompt, still with no tools (19 Nov 2026: the
   pictures in an email, assist/mail_images.py): the prompt then travels on stdin as one stream-json message.
+- A Session is a tool-free run of several rounds in one process: the model asks for lookups in words, the caller's code does
+  them and answers in the next round (assist/research.py). Its prompt is cached for five minutes, so later rounds re-read
+  it for a tenth of the price.
 """
 import base64
 import inspect
 import json
 import os
+import queue
 import re
+import shutil
 import subprocess
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 
 CLAUDE = os.path.expanduser("~/.local/bin/claude")
+EFFORT = "medium"
+NO_CLAUDE = "Claude Code isn't on this Mac yet. Install it and sign in (Account › Run setup again shows how), then try again."
+SCRATCH = "/tmp/assist-pull/llm"   # where tool-free runs start: an empty folder, so no CLAUDE.md is loaded
 
 
 def _now():
@@ -39,6 +57,14 @@ def model_for(con, purpose):
         if r and r["value"]:
             return r["value"]
     return None
+
+
+def effort_for(con, purpose):
+    for key in (f"llm_effort_{purpose}", "llm_effort_default"):
+        r = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        if r and r["value"] in ("low", "medium", "high", "xhigh", "max"):
+            return r["value"]
+    return EFFORT
 
 
 def _message(prompt, images):
@@ -68,6 +94,7 @@ def run(prompt, cwd, timeout=420, purpose=None, model=None, tools="", images=Non
     con = db.connect()
     try:
         model = model or model_for(con, purpose)
+        effort = effort_for(con, purpose)
     finally:
         con.close()
     exe = CLAUDE if os.path.exists(CLAUDE) else "claude"
@@ -78,10 +105,18 @@ def run(prompt, cwd, timeout=420, purpose=None, model=None, tools="", images=Non
         cmd = [exe, "-p", prompt, "--output-format", "json", "--tools", tools, "--strict-mcp-config"]
     if model:
         cmd += ["--model", model]
+    cmd += ["--effort", effort]
+    env = None
+    if not tools:   # tool-free: an empty folder and SleePO's own system prompt, never the project's CLAUDE.md
+        from . import promptkit
+        cwd = SCRATCH
+        os.makedirs(cwd, exist_ok=True)
+        cmd += ["--system-prompt", promptkit.system_prompt()]
+        env = {**os.environ, "DISABLE_PROMPT_CACHING": "1"}
     started, t0 = _now(), time.time()
     rec = {"purpose": purpose, "model": model, "started_at": started, "prompt_chars": len(prompt), "ok": 0}
     try:
-        p = _call(cmd, cwd, timeout, purpose, stdin=_message(prompt, images) if images else None)
+        p = _call(cmd, cwd, timeout, purpose, stdin=_message(prompt, images) if images else None, env=env)
         if images:
             d = _result(p.stdout)
         else:
@@ -104,6 +139,9 @@ def run(prompt, cwd, timeout=420, purpose=None, model=None, tools="", images=Non
     except subprocess.TimeoutExpired:
         rec["error"] = f"timed out after {timeout}s"
         raise RuntimeError(rec["error"])
+    except RuntimeError as e:
+        rec.setdefault("error", str(e))
+        raise
     finally:
         rec.update(finished_at=_now(), secs=round(time.time() - t0, 1))
         _record(rec)
@@ -125,11 +163,22 @@ def running_purpose(pid):
         return None
 
 
-def _call(cmd, cwd, timeout, purpose, stdin=None):
+def popen(cmd, **kw):
+    """Start a Claude run. On a Mac without Claude Code it says so in words (24 Dec 2026: a new install's pages showed
+    "[Errno 2] No such file or directory: 'claude'")."""
+    try:
+        return subprocess.Popen(cmd, **kw)
+    except FileNotFoundError:
+        if os.path.exists(cmd[0]) or shutil.which(cmd[0]):   # something else is missing: the folder it starts in
+            raise
+        raise RuntimeError(NO_CLAUDE)
+
+
+def _call(cmd, cwd, timeout, purpose, stdin=None, env=None):
     """subprocess.run(cmd, capture_output, text, timeout), with the process's purpose on file while it runs; stdin, when
     given, is written to the process (a stream-json message)."""
-    p = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                         stdin=subprocess.PIPE if stdin is not None else None)
+    p = popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+              stdin=subprocess.PIPE if stdin is not None else None, env=env)
     mark = running_dir() / f"{p.pid}.json"
     try:
         mark.parent.mkdir(parents=True, exist_ok=True)
@@ -149,6 +198,110 @@ def _call(cmd, cwd, timeout, purpose, stdin=None):
             except OSError:
                 pass
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+class Session:
+    """One tool-free Claude run that goes on for several rounds: ask() sends a message and returns the answer, with everything
+    said before still in front of the model. Nothing is kept on disk, and the whole session is one row in llm_calls. Use it
+    as a context manager (or call close())."""
+    def __init__(self, purpose, model=None, system=None):
+        from . import db, promptkit
+        con = db.connect()
+        try:
+            model = model or model_for(con, purpose)
+            effort = effort_for(con, purpose)
+        finally:
+            con.close()
+        os.makedirs(SCRATCH, exist_ok=True)
+        cmd = [CLAUDE if os.path.exists(CLAUDE) else "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--tools", "", "--strict-mcp-config", "--no-session-persistence"] + (["--model", model] if model else []) + \
+              ["--effort", effort, "--system-prompt", system or promptkit.system_prompt()]
+        env = {k: v for k, v in os.environ.items() if k != "DISABLE_PROMPT_CACHING"}
+        env["FORCE_PROMPT_CACHING_5M"] = "1"   # the default keeps it an hour, at a higher price to write
+        self.rec = {"purpose": purpose, "model": model, "started_at": _now(), "prompt_chars": 0, "ok": 0}
+        self.t0, self.rounds, self.use = time.time(), 0, {}
+        self.err = tempfile.TemporaryFile("w+")
+        self.p = popen(cmd, cwd=SCRATCH, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, text=True, bufsize=1, env=env)
+        self.mark = running_dir() / f"{self.p.pid}.json"
+        try:
+            self.mark.parent.mkdir(parents=True, exist_ok=True)
+            self.mark.write_text(json.dumps({"purpose": purpose, "started": _now()}))
+        except OSError:
+            self.mark = None
+        self.got = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        try:
+            for line in self.p.stdout:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("type") == "result":
+                    self.got.put(ev)
+        except ValueError:   # closed while reading
+            pass
+        self.got.put(None)   # the process ended
+
+    def ask(self, text, images=None, timeout=300):
+        """One round. RuntimeError when the run fails, ends or takes too long (the session is then over)."""
+        images = [im for im in (images or []) if im.get("data") and im.get("media_type")]
+        self.rec["prompt_chars"] += len(text)
+        try:
+            self.p.stdin.write(_message(text, images))
+            self.p.stdin.flush()
+            ev = self.got.get(timeout=timeout)
+        except queue.Empty:
+            self._fail(f"timed out after {timeout}s")
+        except (BrokenPipeError, ValueError, OSError):
+            ev = None
+        if ev is None:
+            self.err.seek(0)
+            self._fail((self.err.read() or "claude ended without an answer").strip()[-400:])
+        u = ev.get("usage") or {}
+        for col, k in (("input_tokens", "input_tokens"), ("output_tokens", "output_tokens"), ("cache_read_tokens", "cache_read_input_tokens"),
+                       ("cache_write_tokens", "cache_creation_input_tokens")):
+            self.use[col] = self.use.get(col, 0) + (u.get(k) or 0)
+        self.rec["cost_usd"] = ev.get("total_cost_usd")   # the session's so far, not the round's
+        self.rec["model"] = self.rec["model"] or next(iter(ev.get("modelUsage") or {}), None)
+        if ev.get("is_error") or "result" not in ev:
+            self._fail(str(ev.get("result") or ev.get("subtype") or "claude failed")[-400:])
+        self.rounds += 1
+        self.rec.update(ok=1, output_chars=self.rec.get("output_chars", 0) + len(ev["result"]))
+        return ev["result"]
+
+    def _fail(self, why):
+        self.rec.update(ok=0, error=why)
+        self.close()
+        raise RuntimeError(why)
+
+    def close(self):
+        if self.p is None:
+            return
+        p, self.p = self.p, None
+        for f in (p.stdin.close, lambda: p.wait(timeout=5)):
+            try:
+                f()
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        self.err.close()
+        if self.mark:
+            try:
+                self.mark.unlink()
+            except OSError:
+                pass
+        self.rec.update(self.use, finished_at=_now(), secs=round(time.time() - self.t0, 1))
+        _record(self.rec)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
 
 
 def _record(rec):

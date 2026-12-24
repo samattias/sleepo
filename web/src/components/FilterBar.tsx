@@ -27,7 +27,7 @@ export function FilterBar({ search, onSearch, placeholder = 'Search', tokens = [
         {children && (
           <button onClick={() => setOpen(!open)} aria-expanded={open}
             className={cn('inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12.5px] font-medium', open || n ? 'border-ink text-ink' : 'border-line text-ink2 hover:border-ink hover:text-ink')}>
-            <SlidersHorizontal size={13} aria-hidden />Filters{n > 0 && <span className="grid size-4 place-items-center rounded-full bg-accent text-[10.5px] font-semibold text-onaccent">{n}</span>}
+            <SlidersHorizontal size={13} aria-hidden />Filters{n > 0 && <span className="grid size-4 place-items-center rounded-full bg-accent text-[12px] font-semibold text-onaccent">{n}</span>}
             <ChevronDown size={12} aria-hidden className={cn('transition-transform', open && 'rotate-180')} />
           </button>)}
         {tokens.map((t) => (
@@ -55,7 +55,7 @@ export function FilterRow({ label, children }: { label: string; children: ReactN
 // A small option button for the filter panel (lighter than Chip).
 export function Opt({ on, onClick, children, count }: { on?: boolean; onClick: () => void; children: ReactNode; count?: number }) {
   return (
-    <button onClick={onClick} className={cn('rounded-full border px-2 py-px text-[12px]', on ? 'border-ink bg-ink text-bg' : 'border-line text-ink hover:border-ink')}>
+    <button onClick={onClick} aria-pressed={!!on} className={cn('rounded-full border px-2 py-px text-[12px]', on ? 'border-ink bg-ink text-bg' : 'border-line text-ink hover:border-ink')}>
       {children}{count != null && <span className={cn('ml-1', on ? 'opacity-70' : 'text-ink3')}>{count}</span>}
     </button>
   )

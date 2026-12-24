@@ -1,7 +1,10 @@
 """One definition of source freshness (assist/source_status.py), shared by the Today widget, the Sources pages and the brief.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import tempfile
+import re
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -49,6 +52,28 @@ class SourceStatus(unittest.TestCase):
         self.assertEqual(sysmap["outlook"]["state"], "fresh")
         self.assertEqual(sysmap["outlook"]["via"], "Apple Mail")
         self.assertEqual(sysmap["sharepoint"]["label"], "Stale")
+
+
+class About(unittest.TestCase):
+    """24 Dec 2026: the page said "Mail bodies are never stored" about mail whose text SleePO holds."""
+
+    def test_every_source_says_how_it_is_read_and_what_it_needs(self):
+        for s in ("granola", "outlook", "calendar", "teams", "slack", "sharepoint", "salesforce", "local"):
+            x = source_status.about(s)
+            self.assertTrue(x["how"] and x["auth"], s)
+            self.assertNotRegex(x["how"] + x["auth"], r"\.py\b|inbox/|/mcp|never stored", s)   # for a reader, not a developer
+        self.assertEqual(source_status.about("something-else"), {})   # its own import describes it
+
+    def test_mail_text_is_said_to_be_kept(self):
+        self.assertIn("kept on this Mac", source_status.about("outlook")["how"])
+
+    def test_the_crm_connector_comes_from_the_org_pack(self):
+        with mock.patch.object(source_status.org, "section", return_value={"connector": "Acme_CRM"}):
+            self.assertIn("Acme CRM", source_status.about("salesforce")["how"])
+
+    def test_no_company_is_named_in_the_code(self):
+        src = Path(source_status.__file__).read_text()
+        self.assertFalse(re.search(r"acme", src.split("ABOUT = {")[1].split("def _age_hours")[0], re.I))
 
 
 if __name__ == "__main__":

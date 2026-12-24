@@ -243,15 +243,22 @@ def png_size(data):
 # ---- placing a screenshot in the transcript ----------------------------------------------------------------------------
 
 def local_secs(iso_utc):
-    """Seconds since local midnight (Europe/London) of a UTC timestamp: the transcript files' [HH:MM:SS] clock."""
+    """Seconds since local midnight (the user's zone now) of a UTC timestamp, as the transcript files' [HH:MM:SS] clock."""
     from zoneinfo import ZoneInfo
     d = datetime.fromisoformat(iso_utc.replace("Z", "+00:00")).astimezone(profile.zone())
     return d.hour * 3600 + d.minute * 60 + d.second
 
 
-def rel_seconds(iso_utc, start_secs):
-    """Seconds from the start of the recording (the first transcript line), as the transcript view counts them."""
+def rel_seconds(iso_utc, start_secs, began=None):
+    """Seconds from the start of the recording (the first transcript line), as the transcript view counts them. began: when
+    the recording started (UTC). A transcript keeps the clock of where the user was when it was written, so one from London
+    read in Paris is an hour out: when the first line is not near `began` here, the whole hours between them are used."""
     s = local_secs(iso_utc)
+    if began:
+        apart = lambda a, b: (a - b + 43200) % 86400 - 43200   # across midnight too
+        off = apart(start_secs, local_secs(began))
+        if abs(off) >= 2700:
+            s = (s + round(off / 3600) * 3600) % 86400
     return s - start_secs if s >= start_secs - 300 else s + 86400 - start_secs   # meetings that cross midnight
 
 
@@ -377,10 +384,15 @@ def for_meeting(con, meeting_id, start_secs=None):
         rows = con.execute("SELECT * FROM meeting_shots WHERE meeting_id=? ORDER BY captured_at", (meeting_id,)).fetchall()
     except Exception:   # table not migrated yet
         return []
+    try:
+        m = con.execute("SELECT starts_at FROM meetings WHERE id=?", (meeting_id,)).fetchone() if rows else None
+    except Exception:
+        m = None
+    began = m[0] if m else None
     out = []
     for r in rows:
         out.append({"id": r["id"], "captured_at": r["captured_at"], "description": r["description"] or "",
-                    "t": rel_seconds(r["captured_at"], start_secs) if start_secs is not None and r["captured_at"] else None,
+                    "t": rel_seconds(r["captured_at"], start_secs, began) if start_secs is not None and r["captured_at"] else None,
                     "available": bool(r["file"] and Path(r["file"]).exists()), "width": r["width"], "height": r["height"],
                     "sensitive": r["retention"] == "hr_legal"})
     return out

@@ -41,8 +41,8 @@ export function NewSince({ kind, id, what, className, data }: { kind: GraphKind;
         {why && <ul className="mt-1.5 space-y-1.5 border-l-2 border-line pl-3">
           {r!.facts.map((f, i) => (
             <li key={i} className="leading-snug">
-              <span className="text-ink">{f.text}</span><span className="text-[11.5px]"> · {f.certainty}</span>
-              {f.items.map((it) => <a key={it.item_id} href={it.app || undefined} className="block text-[11.5px] font-normal text-ink2 no-underline hover:underline">
+              <span className="text-ink">{f.text}</span><span className="text-[12px]"> · {f.certainty}</span>
+              {f.items.map((it) => <a key={it.item_id} href={it.app || undefined} className="block text-[12px] font-normal text-ink2 no-underline hover:underline">
                 {it.who || it.label} · {it.label.toLowerCase()}{it.title ? ` · ${it.title}` : ''}{it.ts ? ` · ${dayTime(it.ts)}` : ''}</a>)}
             </li>))}
         </ul>}
@@ -60,9 +60,9 @@ export function NewSince({ kind, id, what, className, data }: { kind: GraphKind;
               <a href={i.app || undefined} className="font-normal text-ink no-underline hover:underline">{i.who ? <span className="font-medium">{i.who}</span> : i.label}
                 {i.title && <> · {i.title}</>}</a>
               <span className="tabular-nums"> · {i.label.toLowerCase()} · {i.ts ? dayTime(i.ts) : ''}</span>
-              {i.via && <span className="block text-[11.5px]">{i.via}</span>}
+              {i.via && <span className="block text-[12px]">{i.via}</span>}
             </li>))}
-          {d.count > d.items.length && <li className="text-[11.5px]">and {d.count - d.items.length} more</li>}
+          {d.count > d.items.length && <li className="text-[12px]">and {d.count - d.items.length} more</li>}
         </ul>}
       </div>}
     </div>

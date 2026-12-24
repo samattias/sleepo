@@ -8,7 +8,7 @@ import { Link, useRouterState } from '@tanstack/react-router'
 import { Check, ChevronRight, FileText, Loader2, RotateCw, Sparkles, X } from 'lucide-react'
 import { api, type ProfileArea, type ProfileData } from '@/lib/api'
 import { useSearchSync } from '@/lib/nav'
-import { Button, inputClass, Loading, PageTabs, popoverClass, selectClass } from '@/components/ui'
+import { Button, inputClass, PageTabs, popoverClass, selectClass, Wait } from '@/components/ui'
 import { cn } from '@/lib/util'
 import { day } from '@/lib/time'
 
@@ -42,7 +42,7 @@ const GROUPS: Record<Exclude<Tab, 'work' | 'org'>, Group[]> = {
   }],
   calendar: [
     { title: 'Time and meetings', note: 'Times are shown and reasoned in your zone; drafts only offer slots inside your meeting hours.', fields: [
-      { key: 'timezone', label: 'Time zone', kind: 'zone' },
+      { key: 'timezone', label: 'Time zone', kind: 'zone', help: 'Follows this Mac, travel included, unless you pick another.' },
       { key: 'locale', label: 'Date format', kind: 'select', options: [['en-GB', 'English (UK) · 22 Oct'], ['en-US', 'English (US) · Oct 22'], ['fr-FR', 'Français'], ['de-DE', 'Deutsch'], ['ja-JP', '日本語']] },
       { key: 'meeting_days', label: 'Meeting days', kind: 'days' },
       { key: 'meeting_hours', label: 'Meeting hours', placeholder: '09:00-17:00' },
@@ -156,6 +156,7 @@ export function Personalisation() {
   const nChanges = changed.length + extra.filter(Boolean).length
 
   const save = useMutation({
+    meta: { quiet: true },
     mutationFn: () => {
       const byKey = Object.fromEntries(ALL.map((f) => [f.key, f]))
       const fields = Object.fromEntries(changed.map((k) => {
@@ -173,7 +174,7 @@ export function Personalisation() {
     onSuccess: (r) => { if (r.restarting) { setPhase('restarting'); setTimeout(() => window.location.reload(), 6000) } else setMsg(r.reason ?? 'Could not restart now.') },
   })
 
-  if (!q.data) return <Loading />
+  if (!q.data) return <Wait q={q} />
   const d = q.data
   const set = (k: string) => (v: string) => { setVals((x) => ({ ...x, [k]: v })); if (phase === 'saved') setPhase('idle') }
   const source = (k: string) => (!(k in d.stored) && FROM_RECORD.has(k) && vals[k] ? (k.startsWith('manager') ? 'From the org chart.' : 'From your People record.') : undefined)

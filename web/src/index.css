@@ -17,6 +17,8 @@
   --color-accentbg: var(--accent-bg);
   --color-onaccent: #0a0a0a;
   --color-hot: var(--hot);
+  --text-color-hot: var(--hot-text);   /* pink words: a step darker (lighter in dark mode) so small text reads, 4.5:1 or more even on a pink tint */
+  --color-onhot: var(--on-hot);
   /* status maps onto the two neons: volt = fine, hot = needs attention */
   --color-good: var(--accent);
   --color-warn: var(--hot);
@@ -24,11 +26,11 @@
   --color-critical: var(--hot);
 }
 
-:root { color-scheme: light; --bg:#fafafa; --panel:#ffffff; --panel2:#f3f3f3; --ink:#0a0a0a; --ink2:#1c1c1c; --ink3:#3a3a3a; --line:#e4e4e4; --line2:#eeeeee; --accent:#c8ff00; --accent-bg:#f0f0f0; --hot:#e0006f; --link:#0a0a0a; --link-thick:.42em; --link-offset:-.22em; }
+:root { color-scheme: light; --bg:#fafafa; --panel:#ffffff; --panel2:#f3f3f3; --ink:#0a0a0a; --ink2:#1c1c1c; --ink3:#3a3a3a; --line:#e4e4e4; --line2:#eeeeee; --accent:#c8ff00; --accent-bg:#f0f0f0; --hot:#e0006f; --hot-text:#b80059; --on-hot:#ffffff; --link:#0a0a0a; --link-thick:.42em; --link-offset:-.22em; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { color-scheme: dark; --bg:#17181a; --panel:#1e1f22; --panel2:#26272b; --ink:#ececec; --ink2:#dcdcdc; --ink3:#b4b4b6; --line:#34353a; --line2:#2a2b2f; --accent:#c8ff00; --accent-bg:#2c2d31; --hot:#ff2e88; --link:#c8ff00; --link-thick:1px; --link-offset:3px; }
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg:#17181a; --panel:#1e1f22; --panel2:#26272b; --ink:#ececec; --ink2:#dcdcdc; --ink3:#b4b4b6; --line:#34353a; --line2:#2a2b2f; --accent:#c8ff00; --accent-bg:#2c2d31; --hot:#ff2e88; --hot-text:#ff6eae; --on-hot:#0a0a0a; --link:#c8ff00; --link-thick:1px; --link-offset:3px; }
 }
-:root[data-theme="dark"] { color-scheme: dark; --bg:#17181a; --panel:#1e1f22; --panel2:#26272b; --ink:#ececec; --ink2:#dcdcdc; --ink3:#b4b4b6; --line:#34353a; --line2:#2a2b2f; --accent:#c8ff00; --accent-bg:#2c2d31; --hot:#ff2e88; --link:#c8ff00; --link-thick:1px; --link-offset:3px; }
+:root[data-theme="dark"] { color-scheme: dark; --bg:#17181a; --panel:#1e1f22; --panel2:#26272b; --ink:#ececec; --ink2:#dcdcdc; --ink3:#b4b4b6; --line:#34353a; --line2:#2a2b2f; --accent:#c8ff00; --accent-bg:#2c2d31; --hot:#ff2e88; --hot-text:#ff6eae; --on-hot:#0a0a0a; --link:#c8ff00; --link-thick:1px; --link-offset:3px; }
 
 @layer base {
   html, body { background: var(--bg); color: var(--ink); overscroll-behavior: none; }   /* no rubber-band bounce at the ends of a page (Sam, 22 Oct 2026) */
@@ -38,8 +40,14 @@
   a:hover { background: var(--accent); color: #0a0a0a; text-decoration: none; }
   /* nav, rows, chips and other "object" links are not hyperlinks */
   a.no-underline, a.no-underline:hover { background: none; color: inherit; font-weight: inherit; text-decoration: none; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }   /* where the keyboard is, on anything that does not draw its own */
+  main:focus, [role="dialog"]:focus { outline: none; }
   ::selection { background: var(--accent); color: #0a0a0a; }
 }
+
+/* A button that shows on hover also shows when the keyboard reaches it, whatever its own classes say (23 Dec 2026) */
+.opacity-0:is(a, button):focus-visible, .opacity-0:has(:focus-visible) { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 
 /* rendered markdown */
 .md h1 { font-size: 22px; font-weight: 650; margin: .1em 0 .5em; }
@@ -76,10 +84,10 @@ mark { background: var(--accent); color: #0a0a0a; }
 .assist-cal .rbc-off-range { color: var(--ink3); opacity: .55; }
 .assist-cal .rbc-today { background: var(--accent-bg); }
 .assist-cal .rbc-current-time-indicator { background: var(--hot); height: 2px; }
-.assist-cal .rbc-time-gutter .rbc-label { color: var(--ink3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.assist-cal .rbc-time-gutter .rbc-label { color: var(--ink3); font-size: 12px; font-variant-numeric: tabular-nums; }
 /* two clocks side by side: UK, then Portland lighter (views/calendar.tsx SlotWrapper, GutterHeader) */
 .assist-cal .two-clock { display: grid; grid-template-columns: 44px 44px; column-gap: 6px; justify-items: end; white-space: nowrap; }
-.assist-cal .rbc-time-gutter .rbc-label.two-clock { font-size: 11.5px; }
+.assist-cal .rbc-time-gutter .rbc-label.two-clock { font-size: 12px; }
 .assist-cal .rbc-time-gutter, .assist-cal .rbc-time-header-gutter { min-width: 112px; }
 /* custom toolbar replaces rbc's; hide any default one */
 .assist-cal .rbc-toolbar { display: none; }
@@ -103,7 +111,7 @@ mark { background: var(--accent); color: #0a0a0a; }
 .assist-cal .rbc-allday-cell { min-height: 22px; }
 .assist-cal .rbc-time-content { border-top: 1px solid var(--line); }
 .assist-cal .rbc-current-time-indicator::before { content: ''; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 9999px; background: var(--hot); }
-.assist-cal .rbc-month-view .rbc-header { padding: 6px 4px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; color: var(--ink3); }
+.assist-cal .rbc-month-view .rbc-header { padding: 6px 4px; font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: .04em; color: var(--ink3); }
 .assist-cal .rbc-date-cell { padding: 4px 6px 2px; text-align: right; }
 .assist-cal .rbc-date-cell.rbc-off-range { opacity: .45; }
 
@@ -114,10 +122,10 @@ mark { background: var(--accent); color: #0a0a0a; }
 .assist-cal .rbc-day-slot .rbc-event { border: 0; border-left: 3px solid var(--ink3); }
 .assist-cal .rbc-event.rbc-selected, .assist-cal .rbc-event:focus { outline: 2px solid var(--ink); outline-offset: -2px; }
 .assist-cal .rbc-event:hover { box-shadow: inset 0 0 0 1px var(--ink); }
-.assist-cal .rbc-month-view .rbc-event { padding: 1px 5px; font-size: 11.5px; }
+.assist-cal .rbc-month-view .rbc-event { padding: 1px 5px; font-size: 12px; }
 .assist-cal .rbc-month-view .rbc-event-content { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .assist-cal .rbc-row-segment { padding: 0 3px 2px 2px; }
-.assist-cal .rbc-show-more { font-size: 11.5px; color: var(--ink2); padding-left: 4px; }
+.assist-cal .rbc-show-more { font-size: 12px; color: var(--ink2); padding-left: 4px; }
 .ev-recorded, .assist-cal .rbc-event.ev-recorded { border-left-color: var(--accent) !important; background: color-mix(in oklab, var(--accent) 14%, var(--panel)); }
 .ev-granola-only, .assist-cal .rbc-event.ev-granola-only { border-left-color: var(--accent) !important; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); outline: 1px dashed color-mix(in oklab, var(--ink) 35%, transparent); outline-offset: -1px; }
 .ev-missed, .assist-cal .rbc-event.ev-missed { border-left-color: var(--hot) !important; background: color-mix(in oklab, var(--hot) 8%, var(--panel)); }
@@ -200,3 +208,10 @@ mark { background: var(--accent); color: #0a0a0a; }
 
 /* The mini month beside the Meetings grid (views/calendar.tsx MiniMonth): the week the grid shows, as a pale volt band. */
 .mini-band { background: light-dark(color-mix(in oklab, var(--accent) 26%, var(--panel)), color-mix(in oklab, var(--accent) 14%, var(--panel))); }
+
+/* A pane that scrolls is the frame of what is placed inside it. The words only a screen reader reads (sr-only) are placed
+   absolutely: in a pane that was not their frame they hung below the page, and the whole Inbox could be scrolled out of
+   place (24 Dec 2026). In the components layer, so fixed, absolute and sticky panes keep their own position. */
+@layer components {
+  .overflow-auto, .overflow-y-auto, .overflow-x-auto, .overflow-scroll { position: relative; }
+}

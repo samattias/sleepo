@@ -60,12 +60,20 @@ def _settings(con):
         return {}
 
 
+def _fits(pack):
+    """The pack with a value of the wrong shape left out (24 Dec 2026: a company file written by hand with "about" as one
+    sentence stopped SleePO from starting at all); a plain "about" is what the company does."""
+    if isinstance(pack.get("about"), str):
+        pack = {**pack, "about": {"what": pack["about"].strip().rstrip(".")}}
+    return {k: v for k, v in pack.items() if k not in DEFAULTS or isinstance(v, type(DEFAULTS[k]))}
+
+
 def _load(con):
     out = json.loads(json.dumps(DEFAULTS))
     p = pack_path(con)
     try:
         v = json.loads(p.read_text()) if p.exists() else {}
-        out.update({k: x for k, x in (v if isinstance(v, dict) else {}).items() if not k.startswith("_")})
+        out.update({k: x for k, x in _fits(v if isinstance(v, dict) else {}).items() if not k.startswith("_")})
     except (OSError, ValueError):
         pass
     if con is not None:

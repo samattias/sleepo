@@ -14,6 +14,9 @@ Proactive: what SleePO recommends the user start.
   promises   what the user said they would do and has not done (the register's promises, as tasks of origin register)
   next       the other suggested next steps (chases, decisions, preparation, documents), ranked by the Tasks frame
 
+Since 23 Dec 2026 (Sam: "Cut the noise"; it asked for 96 things) the page opens on `top`: at most TOP rows that clear a bar, and
+none when nothing does. The sections above stay behind "Show everything".
+
 A view, never a list of its own (CLAUDE.md: Tasks is the one list): every row is an email, a register item or a task step,
 each shown once (the first section that holds it), and what the user does on a row acts on that thing through its own
 routes. Reads only: building it writes nothing (/api/events would reload every tab).
@@ -28,6 +31,7 @@ from .promptkit import USER
 FOLLOWUP_DAYS = 14   # follow-ups from meetings older than this are left to Tasks (suggestions expire at 30 days)
 EMAIL_DAYS = 14      # the Inbox's own window for Needs response
 STALE_DAYS = 3       # waiting longer than this is marked
+TOP = 5              # rows the page opens on
 LONG_OVERDUE = 7     # a date gone by more than this is likely overtaken: shown, not pushed to the top
 
 
@@ -40,6 +44,9 @@ def _rank(score, due, ts, suggested, today, now):
     if suggested:
         score -= min(_days_since(ts, now) or 0, 30) * 0.4
     return score
+
+
+READY = re.compile(r"ready$")   # the tag of a step whose email or message is written
 
 
 def _now():
@@ -317,8 +324,9 @@ def promises(con, moves, taken, today, now=None):
             r["person_id"] = loop["person_id"] or r["person_id"]
             r["made"] = loop["origin_at"]
             said = json.loads(loop["said_json"] or "null")
-            if isinstance(said, dict) and said.get("url"):
-                r["said"] = {"label": _clip(said.get("label") or said.get("quote") or "", 160), "url": said["url"]}
+            if isinstance(said, dict) and said.get("meeting_id") and said.get("quote"):   # the moment in the meeting (assist/speakers.py)
+                r["said"] = {"label": f"{'You' if said.get('me') else said.get('name') or 'Someone'} at {said.get('clock') or ''}: “{_clip(said['quote'], 130)}”",
+                             "url": f"/meetings/m-{said['meeting_id']}?t={said.get('t') or 0}"}
             if not r.get("due") and loop["due"]:
                 r["due"] = loop["due"]
                 tag, hot = _due_tag(loop["due"], today)
@@ -358,9 +366,64 @@ def nexts(con, moves, taken, today, now=None):
     return out
 
 
+# ------------------------------------------------------------------------------------------------ what matters now
+CAPS = {"email": 3, "message": 2, "promise": 2, "send": 1, "followup": 1, "list": 3}   # so one kind never fills the page
+
+
+def yours(con, moves, today):
+    """Steps already on the user's own list whose date is here or went by within LONG_OVERDUE days."""
+    out = []
+    for s, t in moves:
+        if s["status"] != "open" or t["status"] != "open":
+            continue
+        r = _step_row(s, t, "next", today)
+        days = _due_days(r["due"], today)
+        if days is not None and -LONG_OVERDUE <= days <= 1:
+            out.append(r)
+    return out
+
+
+def top(con, out, mine, ceo, today, now=None, n=TOP):
+    """The few rows that matter now, most important first; empty when nothing clears the bar. In: mail and messages from
+    people the user knows; steps of the user's own list and promises that are due; and of SleePO's own ideas only one that is written
+    and due today or tomorrow. A suggestion with no date, or for a meeting that has passed, never gets here."""
+    now = now or _now()
+    picks = []
+
+    def add(kind, r, score):
+        picks.append((score + (15 if r.get("person_id") in ceo else 0), kind, r))
+    for r in out["reactive"]["emails"]:
+        if r["person_id"]:
+            add("email", r, 50 + min(_days_since(r["ts"], now) or 0, 7) + (6 if any(t.startswith(("Outside", "External")) for t in r["tags"]) else 0))
+    for r in out["reactive"]["messages"]:
+        if r["person_id"] and (_days_since(r["ts"], now) or 0) <= EMAIL_DAYS:
+            add("message", r, 50 + min(_days_since(r["ts"], now) or 0, 7))
+    for r in mine:
+        add("list", r, 56 + (4 if (_due_days(r["due"], today) or 0) < 0 else 0))
+    for r in out["proactive"]["promises"]:
+        days = _due_days(r.get("due"), today)
+        if days is not None and -LONG_OVERDUE <= days <= 1:
+            add("promise", r, 54 if days <= 0 else 48)
+    for kind, rows in (("send", out["proactive"]["send"]), ("followup", out["reactive"]["followups"])):
+        for r in rows:
+            if _due_days(r.get("due"), today) in (0, 1) and any(READY.search(t) for t in r["tags"]):
+                add(kind, r, 44)
+    picks.sort(key=lambda p: -p[0])   # stable: each section's own order breaks ties
+    seen, used, got = set(), {}, []
+    for _, kind, r in picks:
+        if r["key"] in seen or used.get(kind, 0) >= CAPS[kind]:
+            continue
+        seen.add(r["key"])
+        used[kind] = used.get(kind, 0) + 1
+        got.append(r)
+        if len(got) == n:
+            break
+    return got
+
+
 # ------------------------------------------------------------------------------------------------ the page
 def build(con, now=None):
-    """{reactive: {emails, messages, followups}, proactive: {send, promises, next}, counts}. Reads only."""
+    """{top, reactive: {emails, messages, followups}, proactive: {send, promises, next}, counts}. Reads only."""
     from . import tasks
     now = now or _now()
     today = now.astimezone().date().isoformat()
@@ -373,6 +436,7 @@ def build(con, now=None):
            "proactive": {"send": send(con, moves, taken, today, now)}}
     out["proactive"]["promises"] = promises(con, moves, taken, today, now)
     out["proactive"]["next"] = nexts(con, moves, taken, today, now)
+    out["top"] = top(con, out, yours(con, moves, today), ceo, today, now)
     for side in ("reactive", "proactive"):
         for rows in out[side].values():
             for r in rows:

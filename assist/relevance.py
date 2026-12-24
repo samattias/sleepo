@@ -15,11 +15,11 @@ from datetime import datetime, timedelta, timezone
 from . import db
 from . import org
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
-from . import profile
+from . import mailtext, profile
 
 try:
     from zoneinfo import ZoneInfo
-    LONDON = profile.zone()
+    LONDON = profile.HERE
 except Exception:  # pragma: no cover
     LONDON = None
 
@@ -156,13 +156,22 @@ def keywords(*texts, n=8, con=None):
             lw = w.lower()
             if lw not in STOP and lw not in names and lw not in words and not re.match(r"^(re|fw|fwd)$", lw):
                 words.append(lw)
-    return words[:n]
+    try:   # the rarest words first: they say what the text is about (assist/retrieve.py rank_terms)
+        from . import retrieve
+        return retrieve.rank_terms(words, n)
+    except Exception:
+        return words[:n]
 
 
-def topic_lines(con, query_words, exclude_refs=(), kinds=None, limit=10):
-    """Top search hits for the topic words (any-word match), as 'kind · title · date · snippet · link' lines."""
+def topic_lines(con, query_words, exclude_refs=(), kinds=None, limit=10, about=(), screen=None):
+    """Top search hits for the topic words, as 'kind · title · date · snippet · link' lines (passage retrieval when its
+    index is built: the snippet is the passage that matched). screen: for a draft to others, what they may not see
+    (assist/people_matters.py Screen)."""
     if not query_words:
         return []
+    got = _retrieved(con, query_words, kinds, max(limit * 3, 30), about)
+    if got is not None:
+        return _lines(got, exclude_refs, limit, screen)
     from . import search
     from itertools import combinations
     w = [x for x in query_words if len(x) > 2][:6]
@@ -179,16 +188,24 @@ def topic_lines(con, query_words, exclude_refs=(), kinds=None, limit=10):
                 hits.append(h)
         if len(hits) >= 60:
             break
-    res = {"results": hits}
+    return _lines(hits, exclude_refs, limit, screen)
+
+
+def _lines(hits, exclude_refs, limit, screen=None):
+    """Hits as pack lines, minus calendar events, briefs SleePO wrote and invitation replies."""
     out = []
-    for r in res.get("results", []):
+    for r in hits:
         if r["kind"] == "event":
             continue
         if r.get("ref") in exclude_refs or str(r.get("ref", "")).startswith(("prep/", "drafts/prep")) or (r.get("title") or "").startswith("Prep ·"):
             continue
         if r["kind"] == "email" and re.match(r"(?i)^(accepted|declined|tentative|canceled|cancelled|updated invitation|invitation)\b", r.get("title") or ""):
             continue
+        if screen and screen.hit(r):
+            continue
         sn = re.sub(r"[\x02\x03]", "", r.get("snippet") or "")
+        if r["kind"] == "email":   # not the mail system's notes, picture names and link wrappers
+            sn = re.sub(r"\s+", " ", mailtext.readable(sn))
         out.append(f"- {r['kind']} · {r['title'][:140]} · {(r.get('ts') or '')[:10]}" + (f" · {sn[:220]}" if sn else "") + (f" · [open](#{r['url']})" if r.get("url") else ""))
         if len(out) >= limit:
             break
@@ -250,12 +267,28 @@ def company_facts(root, n=2500):
     p = root / "memory" / "context" / "company.md"
     if not p.exists():
         return ""
-    t = re.sub(r"^---.*?---\s*", "", p.read_text(), flags=re.S)
+    from . import soul
+    t = re.sub(r"^---.*?---\s*", "", soul.filled(p.read_text()), flags=re.S)
     return t[:n]
 
 
-def topic_hits(con, query_words, kinds=None, limit=30):
-    """Like topic_lines, but the raw hits (kind, ref, title, ts, url), for callers that fetch more detail themselves."""
+def _retrieved(con, query_words, kinds=None, limit=30, about=()):
+    """Passage retrieval for a pack (assist/retrieve.py), or None when its index is not built (then the old path runs)."""
+    from . import retrieve
+    if not retrieve.available() or not query_words:
+        return None
+    try:
+        return retrieve.records(con, " ".join(query_words), k=limit, kinds=kinds, about=about)
+    except Exception:
+        return None
+
+
+def topic_hits(con, query_words, kinds=None, limit=30, about=()):
+    """Like topic_lines, but the raw hits (kind, ref, title, ts, url), for callers that fetch more detail themselves.
+    Since 14 Dec 2026 one ranked retrieval (assist/retrieve.py) instead of many small AND searches concatenated unranked."""
+    got = _retrieved(con, query_words, kinds, limit, about)
+    if got is not None:
+        return got
     from . import search
     from itertools import combinations
     w = [x for x in query_words if len(x) > 2][:6]

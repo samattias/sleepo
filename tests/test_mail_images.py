@@ -3,6 +3,7 @@ pictures are found in the message and in the files Apple Mail saved beside it, l
 out, and they reach the model as image blocks before the prompt with no tools (llm.run), or as files beside the chat's context.
 Apple Mail and the model are mocked; nothing here reads the real mailbox or the live database.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import struct
@@ -103,7 +104,7 @@ class Runner(unittest.TestCase):
     def test_pictures_go_before_the_prompt_with_no_tools(self):
         seen = {}
 
-        def call(cmd, cwd, timeout, purpose, stdin=None):
+        def call(cmd, cwd, timeout, purpose, stdin=None, env=None):
             seen.update(cmd=cmd, stdin=stdin)
             out = json.dumps({"type": "system", "tools": []}) + "\n" + json.dumps({"type": "result", "result": "Blue", "usage": {}, "total_cost_usd": 0.001})
             return mock.Mock(returncode=0, stdout=out, stderr="")
@@ -122,7 +123,7 @@ class Runner(unittest.TestCase):
     def test_without_pictures_nothing_changes(self):
         seen = {}
 
-        def call(cmd, cwd, timeout, purpose, stdin=None):
+        def call(cmd, cwd, timeout, purpose, stdin=None, env=None):
             seen.update(cmd=cmd, stdin=stdin)
             return mock.Mock(returncode=0, stdout=json.dumps({"result": "ok", "usage": {}}), stderr="")
         with mock.patch.object(llm, "_call", side_effect=call), mock.patch.object(llm, "_record"), mock.patch("assist.db.connect"):

@@ -136,8 +136,9 @@ def _build(d, con):
             pid_of.setdefault(alias.lower(), f"p-{pid}")
     firsts = {}
     for k, v in list(pid_of.items()):
-        if " " in k:
-            firsts.setdefault(k.split()[0], set()).add(v)
+        words = k.split()
+        if len(words) > 1:   # a blank alias (" ") has no first word
+            firsts.setdefault(words[0], set()).add(v)
 
     def person(name):
         n = (name or "").strip().lower()

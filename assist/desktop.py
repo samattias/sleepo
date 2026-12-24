@@ -40,6 +40,7 @@ import shutil
 import sqlite3
 import subprocess
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -88,10 +89,16 @@ def _rel(p):
         return None
 
 
+def _fold(p):
+    """A path as the Mac's disk compares it: capitals and accents' spelling do not matter ("library" is Library), so a rule
+    about a folder holds however the plan writes it (23 Dec 2026)."""
+    return tuple(unicodedata.normalize("NFC", x).casefold() for x in Path(p).parts)
+
+
 def onedrive(p):
     """True for a path in OneDrive or a synced SharePoint library (~/Library/CloudStorage)."""
-    r = _rel(p)
-    return bool(r and r.parts[:2] == ("Library", "CloudStorage"))
+    f, h = _fold(p), _fold(_home())
+    return f[:len(h) + 2] == h + ("library", "cloudstorage")
 
 
 def _protected():
@@ -122,10 +129,11 @@ def check(path, must_exist=True):
         raise ValueError("that is your home folder itself")
     if any(part.startswith(".") for part in r.parts):
         raise ValueError(f"{path} is a hidden file or folder")
-    if r.parts[0] == "Library" and r.parts[1:2] != ("CloudStorage",):
+    f = _fold(r)
+    if f[0] == "library" and f[1:2] != ("cloudstorage",):
         raise ValueError(f"{path} is in Library, which holds apps' and macOS's own files")
     for q in _protected():
-        if p == q or q in p.parents:
+        if _fold(p)[:len(q.parts)] == _fold(q):
             raise ValueError(f"{path} is SleePO's own code or data")
     from .chat_tools import EXCLUDED
     if EXCLUDED.search(str(p)):
@@ -146,7 +154,7 @@ def where(p, ws=None):
     if r is None:
         return str(p)
     parts = list(r.parts)
-    if parts[:2] == ["Library", "CloudStorage"] and len(parts) > 2:
+    if onedrive(p) and len(parts) > 2:
         lib = parts[2]
         name = "SharePoint (synced)" if "SharedLibraries" in lib else "OneDrive" if lib.startswith("OneDrive") else lib.split("-")[0]
         parts = [name] + parts[3:]

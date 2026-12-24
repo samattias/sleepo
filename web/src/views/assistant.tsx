@@ -24,7 +24,7 @@ export function Assistant() {
             <Plus size={15} aria-hidden />New conversation</button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto pb-2"><ThreadList compact onPick={() => setList(false)} /></div>
-        <p className="shrink-0 border-t border-line px-4 py-2 text-[11.5px] text-ink3">{c.threads.length} saved · kept <RetentionDays /> days</p>
+        <p className="shrink-0 border-t border-line px-4 py-2 text-[12px] text-ink3">{c.threads.length} saved · kept <RetentionDays /> days</p>
       </aside>
 
       <section className={cn('min-w-0 flex-1 flex-col bg-panel', list ? 'hidden md:flex' : 'flex')}>

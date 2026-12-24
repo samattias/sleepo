@@ -18,7 +18,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, ExternalLink, FolderSearch, KeyRound, ListChecks, Loader2, Plug, Plus, RotateCw, ScanSearch,
   Settings2, Upload, X } from 'lucide-react'
-import { api, type Conf, type Onboard, type OnboardBet, type OnboardPerson, type OnboardQuestion, type ScanState, type SetupCheck, type SetupState } from '@/lib/api'
+import { api, type Conf, type Onboard, type OnboardBet, type OnboardPerson, type OnboardQuestion, type OnboardRole, type ScanState, type SetupCheck, type SetupState } from '@/lib/api'
 import { cn } from '@/lib/util'
 import { Logo } from '@/components/Logo'
 import { DictateButton } from '@/components/Dictate'
@@ -96,7 +96,7 @@ function Stepper({ at, onGo }: { at: number; onGo: (s: Step) => void }) {
           <li key={k} className="flex min-w-0 flex-1 flex-col gap-1.5">
             <button onClick={() => onGo(k)} disabled={!done} aria-current={cur ? 'step' : undefined}
               className={cn('h-1 rounded-full transition-colors', done ? 'bg-ink hover:bg-ink2' : cur ? 'bg-accent' : 'bg-line')} aria-label={LABEL[k]} />
-            <span className={cn('hidden truncate text-[11.5px] sm:block', cur ? 'font-medium text-ink' : 'text-ink3')}>{LABEL[k]}</span>
+            <span className={cn('hidden truncate text-[12px] sm:block', cur ? 'font-medium text-ink' : 'text-ink3')}>{LABEL[k]}</span>
           </li>)
       })}
     </ol>
@@ -137,7 +137,7 @@ function Says({ children, live, className }: { children: ReactNode; live?: boole
 
 function DemoTag() {
   return <a href="#/account" title="A separate copy for trying setup as a new user: your real SleePO, its data and settings are untouched"
-    className="ml-1 rounded-full border border-accent bg-accent/15 px-2.5 py-0.5 text-[11.5px] font-medium text-ink no-underline hover:bg-accent">Demo copy</a>
+    className="ml-1 rounded-full border border-accent bg-accent/15 px-2.5 py-0.5 text-[12px] font-medium text-ink no-underline hover:bg-accent">Demo copy</a>
 }
 
 // ---------------------------------------------------------------- Welcome
@@ -155,7 +155,7 @@ function Welcome({ demo, onStart }: { demo: boolean; onStart: () => void }) {
         {steps.map(([Icon, t, d], n) => (
           <li key={t} className="border border-line bg-panel p-4">
             <div className="flex items-center gap-2">
-              <span className="grid size-6 place-items-center rounded-full bg-ink text-[11.5px] font-semibold text-bg">{n + 1}</span>
+              <span className="grid size-6 place-items-center rounded-full bg-ink text-[12px] font-semibold text-bg">{n + 1}</span>
               <Icon size={16} strokeWidth={1.75} className="text-ink3" aria-hidden />
             </div>
             <div className="mt-2.5 text-[13.5px] font-semibold">{t}</div>
@@ -166,7 +166,7 @@ function Welcome({ demo, onStart }: { demo: boolean; onStart: () => void }) {
         I work best with <AppName id="granola" /> for your meeting notes and <AppName id="fluidvoice" /> so you can talk to me
         instead of typing. If you don't have them yet, install them now: we'll connect them in the next step.</p>
       <Button variant="primary" size="md" onClick={onStart} className="mt-7 px-5 py-2 text-[14px]">Let's start <ArrowRight size={15} /></Button>
-      <p className="mt-4 text-[12.5px] text-ink3">About five minutes. Everything stays on this Mac, and SleePO never sends anything.</p>
+      <p className="mt-4 text-[12.5px] text-ink3">About five minutes. Your data is kept on this Mac; Claude reads what I need it to, under your own Claude account. I never send anything for you.</p>
       {demo && <p className="mt-1 text-[12.5px] text-ink3">This is the demo copy: what you set up here stays in it. Reset it from Account.</p>}
     </div>
   )
@@ -180,15 +180,15 @@ function Connect({ s, scan, onBack, onRead }: { s: SetupState; scan?: ScanState;
   const recheck = async () => { setChecking(true); await qc.invalidateQueries({ queryKey: ['setup'] }); setChecking(false) }
   const ok = (id: string) => s.checks.find((c) => c.id === id)?.status === 'ok'
   const claude = ok('claude'), something = ok('disk') || ok('granola') || chat
-  const me = s.profile.emails[0] || s.suggest.emails?.[0]
-  const start = useMutation({ mutationFn: () => api.setupScanStart(chat), onSuccess: (d) => { qc.setQueryData(['setupScan'], d); onRead() } })
+  const cal = s.suggest.emails?.[0], me = s.profile.emails[0] || cal
+  const start = useMutation({ meta: { quiet: true }, mutationFn: () => api.setupScanStart(chat), onSuccess: (d) => { qc.setQueryData(['setupScan'], d); onRead() } })
   const running = !!scan?.running
   return <>
     <Says className="mb-5">
-      {me ? <>I can already see your calendar: you're <span className="font-semibold">{me}</span>. Connect everything else you use, and I'll read it all.</>
+      {me ? <>{cal ? "I can already see your calendar: you're" : "You're"} <span className="font-semibold">{me}</span>. Connect {cal ? 'everything else' : 'what'} you use, and I'll read it all.</>
         : <>First, connect what you'd like me to read. The more I can see, the less I'll need to ask you.</>}
     </Says>
-    <Card title="Connect your sources" lead="Everything is read only and stays on this Mac. Connect what you use; the rest can be added later."
+    <Card title="Connect your sources" lead="I only read, and I keep it all on this Mac. Connect what you use; the rest can be added later."
       foot={<Foot onBack={onBack} next={() => (running ? onRead() : start.mutate())} nextLabel={running ? 'Back to reading' : 'Start reading'} busy={start.isPending}
         disabled={!running && (!claude || !something)}
         extra={<Button onClick={recheck} size="md" disabled={checking}><RotateCw size={14} className={checking ? 'animate-spin' : ''} /> Check again</Button>} />}>
@@ -211,7 +211,7 @@ const MARK: Record<SetupCheck['status'], ReactNode> = {
 
 function CheckRow({ c, onChanged, chat, setChat }: { c: SetupCheck; onChanged: () => void; chat: boolean; setChat: (on: boolean) => void }) {
   const [key, setKey] = useState('')
-  const granola = useMutation({ mutationFn: () => api.setupGranola(key), onSuccess: () => { setKey(''); onChanged() } })
+  const granola = useMutation({ meta: { quiet: true }, mutationFn: () => api.setupGranola(key), onSuccess: () => { setKey(''); onChanged() } })
   const open = (what: 'disk' | 'python') => api.setupOpen(what).catch(() => {})
   const connectors = c.id === 'connectors'
   const status = connectors && chat ? 'ok' : c.status
@@ -266,6 +266,7 @@ function CompanyRow({ s }: { s: SetupState }) {
   const qc = useQueryClient()
   const file = useRef<HTMLInputElement>(null)
   const pack = useMutation({
+    meta: { quiet: true },
     mutationFn: async (f: File) => { let d: unknown; try { d = JSON.parse(await f.text()) } catch { throw new Error('That file is not a SleePO company file (JSON).') } return api.setupPack(d) },
     onSuccess: (d) => qc.setQueryData(['setup'], d),
   })
@@ -351,7 +352,7 @@ function Tick({ state, small }: { state: 'done' | 'running' | 'failed' | 'pendin
   const s = small ? 'size-4' : 'size-6'
   if (state === 'done') return <span className={cn('grid shrink-0 place-items-center rounded-full bg-accent text-onaccent', s)}><Check size={small ? 10 : 14} strokeWidth={3} /></span>
   if (state === 'running') return <Loader2 className={cn('shrink-0 animate-spin text-ink', s)} />
-  if (state === 'failed') return <span className={cn('grid shrink-0 place-items-center rounded-full bg-hot text-white', s)}><X size={small ? 10 : 14} strokeWidth={3} /></span>
+  if (state === 'failed') return <span className={cn('grid shrink-0 place-items-center rounded-full bg-hot text-onhot', s)}><X size={small ? 10 : 14} strokeWidth={3} /></span>
   return <span className={cn('shrink-0 rounded-full border-2 border-line', s)} />
 }
 
@@ -375,11 +376,12 @@ type Draft = {
   company: { name: string; domains: string[] }
   timezone: string
   manager: { name: string; title: string } | null
-  team: OnboardPerson[]; key_people: OnboardPerson[]; bets: OnboardBet[]
-  voice: { signoff: string; spelling: '' | 'British' | 'American'; notes: string[] }
+  team: OnboardPerson[]; key_people: OnboardPerson[]; bets: OnboardBet[]; role: OnboardRole
+  voice: { signoff: string; spelling: '' | 'British' | 'American'; summary: string; email: string[]; chat: string[] }
   calendar: { meeting_days: string; meeting_hours: string; meeting_minutes: number }
   personal_meetings: string[]
 }
+const dots = (xs?: string[]) => (xs ?? []).map((x) => `• ${x}`)   // the server takes the dots off again (onboard_agent._lines)
 const toDraft = (r: Onboard, s: SetupState): Draft => ({
   summary: r.summary,
   identity: { full_name: r.identity.full_name || s.profile.full_name, first_name: r.identity.first_name || s.profile.first_name,
@@ -387,8 +389,8 @@ const toDraft = (r: Onboard, s: SetupState): Draft => ({
   company: s.org.pack ? { name: s.org.name, domains: s.org.domains } : { name: r.company.name || s.org.name, domains: r.company.domains.length ? r.company.domains : s.org.domains },
   timezone: r.timezone || s.profile.timezone,
   manager: r.manager ? { name: r.manager.name, title: r.manager.title } : null,
-  team: r.team, key_people: r.key_people, bets: r.bets,
-  voice: { signoff: r.voice.signoff || s.profile.signoff, spelling: r.voice.spelling, notes: r.voice.notes },
+  team: r.team, key_people: r.key_people, bets: r.bets, role: { job: dots(r.role?.job), decides: dots(r.role?.decides), traps: dots(r.role?.traps) },
+  voice: { signoff: r.voice.signoff || s.profile.signoff, spelling: r.voice.spelling, summary: r.voice.summary ?? '', email: dots(r.voice.email), chat: dots(r.voice.chat) },
   calendar: { meeting_days: r.calendar.meeting_days || 'mon,tue,wed,thu,fri', meeting_hours: r.calendar.meeting_hours || '09:00-17:00', meeting_minutes: r.calendar.meeting_minutes || 30 },
   personal_meetings: r.personal_meetings.map((p) => p.title),
 })
@@ -425,6 +427,7 @@ function Review({ s, scan, onRead, onConnect, onDone }: { s: SetupState; scan?: 
   useEffect(() => { if (r && !d) setD(toDraft(r, s)) }, [r]) // eslint-disable-line react-hooks/exhaustive-deps
   const again = useMutation({ mutationFn: () => api.setupScanStart(!!scan?.chat), onSuccess: (x) => { qc.setQueryData(['setupScan'], x); onRead() } })
   const save = useMutation({
+    meta: { quiet: true },
     mutationFn: () => api.setupApply({ ...d!, identity: { ...d!.identity, first_name: d!.identity.full_name.split(/\s+/).includes(d!.identity.first_name) ? d!.identity.first_name : '' } }),
     onSuccess: (x) => { qc.setQueryData(['setup'], x); void qc.invalidateQueries({ queryKey: ['meta'] }); onDone() },
   })
@@ -484,6 +487,19 @@ function Review({ s, scan, onRead, onConnect, onDone }: { s: SetupState; scan?: 
       {d.bets.length < 8 && <Button onClick={() => set({ bets: [...d.bets, { name: '', goal: '', weight: 3, refs: [] }] })} className="mt-3"><Plus size={14} /> Add a bet</Button>}
     </Section>
 
+    {(r.role?.job.length || r.role?.decides.length || r.role?.traps.length) ? (
+      <Section title="What good looks like in your role" hint="I rank your work by this, say what to hand over, and tell you when a plan falls into one of the traps. A first draft for your role, not about you: make it yours.">
+        {([['job', 'What the job is'], ['decides', 'How to decide'], ['traps', 'Traps to watch for']] as const).map(([k, label]) => (
+          <Row key={k} label={label}><Lines label={label} value={d.role[k]} onChange={(xs) => set({ role: { ...d.role, [k]: xs } })} /></Row>))}
+      </Section>) : null}
+
+    {(r.voice.summary || r.voice.email?.length || r.voice.chat?.length) ? (
+      <Section title="How you write" hint="From emails and messages you wrote. Every draft follows this, so correct what doesn't sound like you.">
+        <Row label="In short"><textarea value={d.voice.summary} onChange={(e) => set({ voice: { ...d.voice, summary: e.target.value } })} aria-label="How you write, in short" className={lines} /></Row>
+        <Row label="In email"><Lines label="How you write email" value={d.voice.email} onChange={(email) => set({ voice: { ...d.voice, email } })} /></Row>
+        {(r.voice.chat?.length ?? 0) > 0 && <Row label="In chat"><Lines label="How you write in Teams and Slack" value={d.voice.chat} onChange={(chat) => set({ voice: { ...d.voice, chat } })} /></Row>}
+      </Section>) : null}
+
     <Section title="How you work" hint="From your calendar and your sent mail. I use it when I propose times and write drafts.">
       <Row label="Meeting days">
         <div className="flex flex-wrap gap-1 px-1">{['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((k) => { const on = d.calendar.meeting_days.split(',').includes(k)
@@ -501,8 +517,6 @@ function Review({ s, scan, onRead, onConnect, onDone }: { s: SetupState; scan?: 
       <Row label="Email sign-off"><input value={d.voice.signoff} onChange={(e) => set({ voice: { ...d.voice, signoff: e.target.value } })} placeholder="-Milo" aria-label="Email sign-off" className={quiet} /></Row>
       <Row label="Spelling"><div className="px-1"><Segmented label="Spelling" value={d.voice.spelling || 'British'} onChange={(x) => set({ voice: { ...d.voice, spelling: x } })}
         options={[['British', 'British'], ['American', 'American']] as const} /></div></Row>
-      {d.voice.notes.length > 0 && <Row label="How you write">
-        <ul className="space-y-0.5 px-3 text-[13.5px] text-ink2">{d.voice.notes.map((n) => <li key={n}>{n}</li>)}</ul></Row>}
     </Section>
 
     {d.personal_meetings.length > 0 && <Section title="Kept out" hint="Personal entries on your calendar: never in briefs, tasks or drafts.">
@@ -547,12 +561,17 @@ function Why({ conf, text, refs = [], labels = {} }: { conf?: Conf; text?: strin
   if (!conf && !text && !named.length) return null
   return (
     <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 text-[12px] text-ink3" title={named.length ? `Based on:\n${named.join('\n')}` : undefined}>
-      {conf && <span className={cn('rounded-full px-1.5 py-px text-[11px] font-medium', CONF[conf][1])}>{CONF[conf][0]}</span>}
+      {conf && <span className={cn('rounded-full px-1.5 py-px text-[12px] font-medium', CONF[conf][1])}>{CONF[conf][0]}</span>}
       {text && <span>{text}</span>}
       {!text && named.length > 0 && <span>from {named.slice(0, 2).join(' · ')}{named.length > 2 ? ` and ${named.length - 2} more` : ''}</span>}
     </p>
   )
 }
+
+// a short list, one entry a line, edited as text
+const lines = cn(quiet, 'block resize-none rounded-xl text-[13.5px] leading-relaxed text-ink2 [field-sizing:content]')
+const Lines = ({ label, value, onChange }: { label: string; value: string[]; onChange: (xs: string[]) => void }) => (
+  <textarea value={value.join('\n')} onChange={(e) => onChange(e.target.value.split('\n'))} aria-label={label} placeholder="One per line" className={lines} />)
 
 const RemoveBtn = ({ label, onClick }: { label: string; onClick: () => void }) => (
   <button onClick={onClick} title={label} aria-label={label} className="grid size-6 shrink-0 place-items-center rounded-full text-ink3 hover:bg-panel2 hover:text-ink"><X size={13} /></button>)
@@ -624,7 +643,7 @@ function Questions({ qs, onAnswer, className }: { qs: OnboardQuestion[]; onAnswe
   const pick = (v: string) => (q.multi ? setSel(sel.includes(v) ? sel.filter((x) => x !== v) : [...sel, v]) : setSel([v]))
   const said = (x: OnboardQuestion) => (ans[x.id] ?? []).map((v) => x.options.find((o) => o.value === v)?.label ?? v).join(', ') || 'None'
   const row = (on: boolean) => cn('flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors', on ? 'border-ink bg-accentbg' : 'border-line hover:border-ink hover:bg-panel2')
-  const mark = (on: boolean, n: number) => <span aria-hidden className={cn('mt-px grid size-5 shrink-0 place-items-center text-[11px] font-semibold tabular-nums', q.multi ? 'rounded-[5px] border' : 'rounded-full border',
+  const mark = (on: boolean, n: number) => <span aria-hidden className={cn('mt-px grid size-5 shrink-0 place-items-center text-[12px] font-semibold tabular-nums', q.multi ? 'rounded-[5px] border' : 'rounded-full border',
     on ? 'border-ink bg-ink text-bg' : 'border-line text-ink2')}>{on ? <Check size={12} /> : n}</span>
   const onKey = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).tagName === 'INPUT' || e.metaKey || e.ctrlKey || done) return
@@ -637,7 +656,7 @@ function Questions({ qs, onAnswer, className }: { qs: OnboardQuestion[]; onAnswe
       <div className="flex flex-wrap items-center gap-1.5 border-b border-line2 px-4 py-2.5">
         <span className="mr-1 text-[13px] font-semibold">{done ? 'Thanks: your answers are in below' : qs.length > 1 ? `${qs.length} questions for you` : 'A question for you'}</span>
         {qs.map((x, n) => <button key={x.id} onClick={() => setI(n)} aria-current={!done && n === i ? 'step' : undefined} title={x.question}
-          className={cn('inline-flex items-center gap-1 rounded-full px-2 py-px text-[11.5px] font-medium transition-colors', !done && n === i ? 'bg-ink text-bg' : ans[x.id] ? 'bg-accentbg text-ink' : 'bg-panel2 text-ink2 hover:text-ink')}>
+          className={cn('inline-flex items-center gap-1 rounded-full px-2 py-px text-[12px] font-medium transition-colors', !done && n === i ? 'bg-ink text-bg' : ans[x.id] ? 'bg-accentbg text-ink' : 'bg-panel2 text-ink2 hover:text-ink')}>
           {ans[x.id] && (done || n !== i) && <Check size={11} aria-hidden />}{x.header}</button>)}
       </div>
       {done ? (
@@ -651,7 +670,7 @@ function Questions({ qs, onAnswer, className }: { qs: OnboardQuestion[]; onAnswe
         <div className="px-4 py-3">
           <div className="mb-2 flex items-baseline gap-2">
             <h3 className="text-[14px] font-semibold leading-snug">{q.question}</h3>
-            {q.multi && <span className="shrink-0 text-[11.5px] text-ink3">pick any</span>}
+            {q.multi && <span className="shrink-0 text-[12px] text-ink3">pick any</span>}
           </div>
           <div role={q.multi ? 'group' : 'radiogroup'} aria-label={q.question} className="space-y-1">
             {q.options.map((o, n) => { const on = sel.includes(o.value); return (
@@ -668,7 +687,7 @@ function Questions({ qs, onAnswer, className }: { qs: OnboardQuestion[]; onAnswe
           </div>
           <div className="mt-2.5 flex items-center gap-1.5">
             {i > 0 && <button onClick={() => setI(i - 1)} className="inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-[12.5px] font-medium text-ink2 hover:bg-panel2 hover:text-ink"><ChevronLeft size={13} aria-hidden />Back</button>}
-            <span className="text-[11.5px] text-ink3 max-sm:hidden">{i + 1} of {qs.length} · 1–{q.options.length} to pick · Enter</span>
+            <span className="text-[12px] text-ink3 max-sm:hidden">{i + 1} of {qs.length} · 1–{q.options.length} to pick · Enter</span>
             <button onClick={() => commit([])} className="ml-auto rounded-full px-2.5 py-1 text-[12.5px] font-medium text-ink2 hover:bg-panel2 hover:text-ink">{q.multi ? 'None of these' : 'Skip'}</button>
             <Button variant="primary" onClick={() => commit(other.trim() ? [other.trim()] : sel)} disabled={!q.multi && !sel.length && !other.trim()}>{q.multi ? 'Confirm' : 'Answer'}</Button>
           </div>
@@ -682,14 +701,15 @@ function Done({ s }: { s: SetupState }) {
   const [busy, setBusy] = useState(false)
   const first = s.profile.first_name
   const tips = useMemo(() => [
-    ['Today', 'Your day: meetings, what you owe and what is next.'],
+    ['Actions', 'What people are waiting on you for, and what I suggest you start.'],
     ['Inbox', 'Mail that needs a response, each with a recommended reply.'],
+    ['Meetings', 'A brief before each one, and the follow-ups after it.'],
     ['⌘J', 'Ask SleePO about whatever is on screen: an email, a conversation, a meeting.'],
     ['You', 'Everything I set up is in Personalisation, in the menu under your picture.']] as const, [])
   const open = async () => {
     setBusy(true)
     const r = await api.setupFinish(true).catch(() => ({ restarting: false }))
-    if (r.restarting) {   // the server restarts so every prompt reads the new profile: wait for it, then open Today
+    if (r.restarting) {   // the server restarts so every prompt reads the new profile: wait for it, then open the first page
       await new Promise((ok) => setTimeout(ok, 2500))
       for (let n = 0; n < 40; n++) { try { if ((await fetch('/status', { cache: 'no-store' })).ok) break } catch { /* restarting */ } await new Promise((ok) => setTimeout(ok, 500)) }
     }
@@ -700,7 +720,7 @@ function Done({ s }: { s: SetupState }) {
       {s.demo ? ' This demo copy runs nothing by itself: imports happen when you press Refresh.' : ' From now on I refresh every weekday morning, and every half hour through the day.'}</Says>
     <Card foot={<><span className="flex-1" /><Button variant="primary" size="md" onClick={open} disabled={busy}>{busy ? <><Loader2 size={14} className="animate-spin" /> Starting SleePO…</> : <>Open SleePO <ArrowRight size={14} /></>}</Button></>}>
       <ul className="divide-y divide-line2">
-        {tips.map(([k, t]) => <li key={k} className="flex items-baseline gap-4 py-3 first:pt-0"><span className="w-14 shrink-0 text-[13px] font-semibold">{k}</span><span className="text-[13.5px] text-ink2">{t}</span></li>)}
+        {tips.map(([k, t]) => <li key={k} className="flex items-baseline gap-4 py-3 first:pt-0"><span className="w-16 shrink-0 text-[13px] font-semibold">{k}</span><span className="text-[13.5px] text-ink2">{t}</span></li>)}
       </ul>
     </Card>
   </>

@@ -103,7 +103,7 @@ function PastTask({ t, data, run, merging, onMerge, onPick, onRemove }: { t: His
         <div className="min-w-0 flex-1">
           {editing
             ? <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setEditing(false); if (title.trim() && title !== t.title) run(() => api.taskHistoryEdit(t.id, { title: title.trim() })) }}>
-                <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className={cn(inputClass, 'min-w-0 flex-1 text-[14px]')} />
+                <input autoFocus aria-label="Task title" value={title} onChange={(e) => setTitle(e.target.value)} className={cn(inputClass, 'min-w-0 flex-1 text-[14px]')} />
                 <button className={btnClass('primary')}>Save</button><button type="button" onClick={() => { setEditing(false); setTitle(t.title) }} className={btnClass('ghost')}>Cancel</button>
               </form>
             : <button onClick={() => !pickable && setOpen(!open)} onDoubleClick={() => setEditing(true)} className="flex w-full items-start gap-1.5 text-left" aria-expanded={open}>
@@ -149,7 +149,7 @@ function PastStep({ s, run }: { s: HistoryStep; run: (f: () => Promise<unknown>)
         <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-ink3" aria-hidden />
         <span className="flex-1">{s.title}{s.owner && <span className="text-ink2"> · {s.owner}</span>}</span>
         <button onClick={() => run(() => api.taskHistorySplit(s.id))} title="Make this step a task of its own"
-          className="invisible shrink-0 text-ink3 hover:text-ink group-hover:visible"><Split size={13} aria-label="Split into its own task" /></button>
+          className="shrink-0 text-ink3 opacity-0 hover:text-ink group-hover:opacity-100"><Split size={13} aria-label="Split into its own task" /></button>
       </div>
       <div className="ml-3.5 mt-1 flex flex-wrap gap-1.5">
         {s.actions.map((a) => <ActionChip key={a.ref} a={a} onRemove={() => run(() => api.taskHistoryMove(a.ref, null))} />)}

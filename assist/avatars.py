@@ -11,8 +11,9 @@ import hashlib
 from collections import Counter
 from pathlib import Path
 
-from . import db
+from . import db, org
 
+FIXES = org.section("org_chart", {}).get("name_fixes", {})   # how the export writes a name -> how the company does
 AVATARS = db.db_path().parent / "avatars"
 
 
@@ -47,7 +48,7 @@ def import_avatars(con, pdf):
         if not below:
             continue
         name = sorted(below, key=lambda b: b[1])[0][4].strip().splitlines()[0]
-        name = {"Jory Quayle": "Jory Quayle"}.get(name, name)
+        name = FIXES.get(name, name)
         pid = db.resolve_person(con, name)
         if not pid:
             continue

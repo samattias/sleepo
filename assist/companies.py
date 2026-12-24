@@ -25,7 +25,8 @@ ORDER = ("ours", "partner", "customer", "prospect", "investor", "vendor", "other
 LABEL = {"ours": "Our company", "partner": "Partners", "customer": "Customers", "prospect": "Prospects", "investor": "Investors & board",
          "vendor": "Vendors", "other": "Other"}
 CUSTOMER_SALES = set(org.section("crm", {}).get("customer_sales") or [])   # the org pack
-SHOWN = "(COALESCE(m.verdict, '') = 'confirmed' OR (m.verdict IS NULL AND m.confidence >= 0.6))"
+def _shown():
+    return entities.shown_sql("m")   # the one display rule (entities.shown_sql)
 
 
 def _now():
@@ -88,7 +89,7 @@ def listing(con, logos=True):
     orgs, deals_by = _orgs(con), _deals(con)
     act = {r[0]: (r[1], r[2]) for r in con.execute(
         "SELECT m.entity_id, COUNT(DISTINCT m.ref_id), MAX(i.ts) FROM mentions m JOIN items i ON i.id=m.ref_id "
-        f"WHERE m.ref_type='item' AND m.entity_type='org' AND {SHOWN} AND i.noise=0 AND i.kind != 'opportunity' AND i.ts <= ? GROUP BY m.entity_id", (_now(),))}
+        f"WHERE m.ref_type='item' AND m.entity_type='org' AND {_shown()} AND i.noise=0 AND i.kind != 'opportunity' AND i.ts <= ? GROUP BY m.entity_id", (_now(),))}
     ppl = _their_people(con)
     groups = defaultdict(list)
     for oid in orgs:
@@ -153,7 +154,7 @@ def page(con, org_id):
     counts = defaultdict(int)
     for pid, n in con.execute(
             "SELECT m2.entity_id, COUNT(DISTINCT m.ref_id) FROM mentions m JOIN mentions m2 ON m2.ref_type='item' AND m2.ref_id=m.ref_id AND m2.entity_type='person' "
-            f"WHERE m.ref_type='item' AND m.entity_type='org' AND m.entity_id IN ({q}) AND {SHOWN} GROUP BY m2.entity_id", members):
+            f"WHERE m.ref_type='item' AND m.entity_type='org' AND m.entity_id IN ({q}) AND {_shown()} GROUP BY m2.entity_id", members):
         counts[pid] += n
     for pid in mine:
         counts[pid] += 1
@@ -182,7 +183,7 @@ def page(con, org_id):
     inis = [dict(x) for x in con.execute(
         "SELECT ini.id, ini.slug, ini.name, COUNT(DISTINCT m.ref_id) AS n FROM mentions m JOIN mentions m2 ON m2.ref_type='item' AND m2.ref_id=m.ref_id "
         "AND m2.entity_type='initiative' JOIN initiatives ini ON ini.id=m2.entity_id AND ini.active=1 "
-        f"WHERE m.ref_type='item' AND m.entity_type='org' AND m.entity_id IN ({q}) AND {SHOWN} GROUP BY ini.id ORDER BY n DESC LIMIT 4", members)]
+        f"WHERE m.ref_type='item' AND m.entity_type='org' AND m.entity_id IN ({q}) AND {_shown()} GROUP BY ini.id ORDER BY n DESC LIMIT 4", members)]
     order = lambda d: (not d.get("is_open"), d.get("close_date") or "")
     return {"id": rid, "name": r["name"], "relation": rel, "relation_by": "you" if r["relation"] else "sleepo", "kind": r["kind"], "region": r["region"],
             "sf_type": next((orgs[m]["sf_type"] for m in members if orgs[m].get("sf_type")), None),

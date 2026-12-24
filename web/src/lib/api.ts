@@ -1,8 +1,11 @@
 // Typed access to the FastAPI back end. Types mirror assist/views.py.
 export type Link = { label: string; url: string }
 export type Task = { id: string; title: string; context: string; links: Link[]; group: 'active' | 'waiting' | 'someday' | 'done'; kind: string; origin: string; person: string | null; done: boolean; due: string | null; initiatives: string[] }
-export type RefreshPhase = { name: string; status: 'pending' | 'running' | 'done' | 'skipped' | 'failed'; started: number | null; secs: number | null }
-export type RefreshStatus = { running: boolean; mode: string | null; started: string | null; finished: string | null; ok: boolean | null; log: string
+export type RefreshPhase = { name: string; status: 'pending' | 'running' | 'done' | 'skipped' | 'failed'; started: number | null; secs: number | null; note?: string }
+export type RefreshFailure = { phase: string; why: string }
+// the last full refresh, kept by the server: the quick sync takes over the live state every half hour
+export type LastFull = { started: string | null; finished: string; ok: boolean; total: number; asleep: number | null; failures: RefreshFailure[] | null; missing: string[] | null }
+export type RefreshStatus = { running: boolean; mode: string | null; started: string | null; finished: string | null; ok: boolean | null; log: string; failures?: RefreshFailure[]; last_full?: LastFull | null
   phases?: RefreshPhase[]; progress: number | null; eta_secs: number | null; elapsed_secs: number | null; tools?: number ; pulls?: Record<string, { name: string; ok: boolean; pulled: number | null; newest: string | null; note: string }>}
 export type IniUpdate = { id: number; health: string | null; status: string | null; progress: string | null; blockers: string | null; next: string | null; scope: string | null; sources: { label: string; url: string }[]; drafted_at: string | null; approved_at: string | null; edited: boolean; drafted_by: string | null }
 export type IniPerson = { name: string; count: number; key: boolean; id: string | null; title: string }
@@ -31,7 +34,7 @@ export type TopicPage = Topic & { current: boolean; days_window: number; work: I
 // where an initiative's or a topic's page sends its work (routes/initiative_work.py)
 export const workBase = (s: { slug: string } | { topic: number }) => 'topic' in s ? `/api/topics/${s.topic}/work` : `/api/initiatives/${encodeURIComponent(s.slug)}`
 export type TopicList = { topics: Topic[]; run_at: string | null; days: number; running: boolean; error: string | null; stale: string | null }
-export type IniDetail = IniSummary & { timeline: IniLink[]; suggestions: IniLink[]; open_loops: { owed_by_me: IniLink[]; owed_to_me: IniLink[] }; documents: IniLink[]; profile_md: string; updates: IniUpdate[]; merged: string[]; work?: IniWork }
+export type IniDetail = IniSummary & { active?: boolean; filling?: string | null; words?: string[] | null; timeline: IniLink[]; suggestions: IniLink[]; open_loops: { owed_by_me: IniLink[]; owed_to_me: IniLink[] }; documents: IniLink[]; profile_md: string; updates: IniUpdate[]; merged: string[]; work?: IniWork }
 // Working on an initiative from its page (assist/initiative_work.py; Sam, 29 Oct 2026): one linked item read in place, what is
 // in progress on it (new emails started there, decide steps), and a decision laid out by SleePO for Sam to take.
 export type IniRead = { kind: string; title: string; who: string; to?: string; ts: string | null; text: string; earlier: { who: string; ts: string | null; text: string }[]
@@ -42,7 +45,8 @@ export type IniJob = { id: string; kind: string; running: boolean; ok: boolean |
 export type Person = { id: string; name: string; title: string; role: string; department: string; location: string; manager: string; reports: number; my_org: boolean; status: string; relationship: string; threads: number; last: string; meetings: number; kb: string; avatar: string; affiliation: string; org: string; affiliation_note: string; directs: string[]; profile?: string; open_items?: number; last_contact?: string }
 export type Meeting = { id: string; start: string; end: string; event_item_id: number | null; match: string; date: string; when: string; title: string; with: string[]; segments: number; status: string; granola: string; transcript: string; calendar: string; organizer: string; outlook: string; initiatives: string[] }
 export type CalEvent = { join_url?: string; id: string; subject: string; date: string; day: string; time: string; minutes: number; organizer: string; attendees: string[]; cancelled: boolean; webLink: string; location: string; recorded: boolean; unrecorded: boolean; skip: string; meeting_id: string; start: string; end: string; all_day: boolean; agenda?: string; showAs?: string; reply?: '' | 'accepted' | 'tentative' | 'not answered' | 'declined' | 'organizer' }
-export type MailItem = { id: number; source_id: string; ts: string; from_name: string | null; from_address: string | null; subject: string | null; text: string | null; noise: number; preview: string | null; to: string[]; has_attachments: number | null; is_read: number | null; importance: string | null; conversation_id: string | null; web_link: string | null; full: number; task?: { task_id: number; title: string } | null; task_proposed?: boolean }
+// a row of the Inbox's list; the server leaves out what is empty (is_read 0: unread)
+export type MailItem = { id: number; ts: string; from_name?: string; from_address?: string; subject?: string; noise?: number; preview?: string; to?: string[]; has_attachments?: number; is_read?: number; importance?: string; conversation_id?: string; full?: number; task?: { task_id: number; title: string } | null; task_proposed?: boolean }
 export type Addr = { name: string; address: string }
 export type MailAttachment = { id: number; name: string; content_type: string; size: number; is_inline: number; content_id: string | null; kind: string; available: boolean; has_text?: boolean; on_disk?: boolean; original?: boolean }   // original: Apple Mail holds the file itself
 export type ThreadMsg = { from: string; date: string; to: string; cc: string; subject: string; text: string; latest: boolean; me: boolean }
@@ -97,7 +101,7 @@ export type BriefingJob = { running: boolean; ok: boolean | null; error: string;
 export type ItemTask = { task_id: number; title: string; status: string; done_when: string | null; url: string; source: 'thread' | 'model' | 'sam'; confidence: number; why: string | null; suggested: boolean }
 export type MsgRefresh = { running: boolean; started: string | null; finished: string | null; ok: boolean | null; note: string; last: string | null }
 export type Predraft = { item_id: number; status: 'ok' | 'error'; subject: string | null; body: string | null; notes: string | null; length: number | null; created_at: string; error: string | null
-  mode: 'reply' | 'replyall' | 'forward' | null; recipients: string | null; why: string | null }   // mode: the response the draft chose; recipients: JSON list
+  mode: 'reply' | 'replyall' | 'forward' | null; recipients: string | null; why: string | null; found?: DraftFound | null }   // mode: the response the draft chose; recipients: JSON list
 export type CompanyRelation = 'ours' | 'partner' | 'customer' | 'prospect' | 'investor' | 'vendor' | 'other' | 'hidden'
 export type CompanyRow = { id: number; name: string; relation: CompanyRelation; relation_by: 'you' | 'sleepo'; region: string | null; merged: string[]
   links: number; last: string | null; people: number; deals_open: number; open_usd: number; won_usd: number; logo: string | null; logo_px: number | null }
@@ -110,9 +114,9 @@ export type CompanyPage = { id: number; name: string; relation: CompanyRelation;
   deals: CompanyDeal[]; activity: { id: number; kind: string; label: string; ts: string; from: string; title: string; url: string; mine?: boolean; where?: string }[]
   initiatives: { id: number; slug: string; name: string; n: number }[] }
 // an answer running on the server (assist/chat.py live_events): its events since `after`, and where to ask from next
-export type ChatLiveEvent = { type: string; text?: string; label?: string; desktop?: boolean; file?: string; run?: string; error?: string
+export type ChatLiveEvent = { type: string; text?: string; units?: number; label?: string; desktop?: boolean; file?: string; run?: string; error?: string
   files?: { name: string; size: number }[]; secs?: number; thread?: string }
-export type ChatLive = { job: string; thread: string; events: ChatLiveEvent[]; next: number; done: boolean }
+export type ChatLive = { job: string; thread: string; events: ChatLiveEvent[]; next: number; done: boolean; secs?: number }   // secs: how long it has been running
 export type ChatDraftSaved = { mail?: number; to?: string; cc?: string; subject?: string; body?: string; edited_at?: string; sent?: boolean; outlook_id?: string; outlook_link?: string
   kind?: 'teams' | 'slack'; item?: number }   // kind: a Teams or Slack reply (```teams <item id>), not an email
 export type FillQuestion = { id: string; header: string; question: string; multi: boolean; options: { label: string; detail: string }[]; fills: string[] }
@@ -130,7 +134,13 @@ export type DraftChat = { thread: string | null; items: DraftRequest[] }
 export type DraftShown = { to?: string[]; cc?: string[]; subject?: string; body: string }
 // an email's message in English (assist/translate.py): lang is the language it was written in; cut when only its first part was translated
 export type Translation = { lang: string; subject: string; text: string; cut?: boolean; created_at?: string }
-export type ReplyJob = { running: boolean; ok: boolean | null; subject: string; body: string; notes: string; error: string; reply_to: string; revised?: boolean; unchanged?: boolean }
+// what a draft was checked against while it was written (assist/research.py, 24 Dec 2026): facts with their source, what was not
+// found and who would know, the position taken and others; looked: what SleePO looked at, in plain words, also while it works
+export type FoundFact = { point: string; sure: 'confirmed' | 'likely' | 'unverified'; ref: string; kind: string; title: string; ts: string; who: string; url: string; quote: string; at?: string }
+export type LookedUp = { do: string; text: string; n?: number; ref?: string }
+export type DraftFound = { checked: FoundFact[]; unknown: { what: string; who: string }[]; call?: string; stance: string; others: string[]; looked: LookedUp[] }
+export type ReplyJob = { looked?: LookedUp[]; found?: DraftFound | null; running: boolean; ok: boolean | null; subject: string; body: string; notes: string; error: string; reply_to: string; revised?: boolean; unchanged?: boolean
+  held?: boolean }   // he changed the text while it was being written: his was kept, this version is offered (assist/reply_working.py keep_result)
 // Inbox › Drafts (assist/new_mail.py, Sam 26 Oct 2026): Outlook's drafts (read from Apple Mail, never stored), new emails written in
 // SleePO, replies in progress, and new emails SleePO recommends (email actions on task steps)
 export type OutlookDraft = { key: string; subject: string; to: Addr[]; cc: Addr[]; ts: string; body: string; quoted: string
@@ -138,7 +148,7 @@ export type OutlookDraft = { key: string; subject: string; to: Addr[]; cc: Addr[
 export type SleepoDraft = { id: number; key: string; origin: 'sam' | 'mail'; to: string[]; cc: string[]; subject: string; body: string; ask: string
   length: number | null; notes: string | null; prev_body: string | null; first_body: string | null; mail_key: string | null
   outlook: { id: string; web_link: string | null } | null; job: string | null; status: 'draft' | 'sent' | 'discarded'; created_at: string; updated_at: string
-  in_outlook?: string; initiative_id?: number | null; focus?: string[] }
+  in_outlook?: string; initiative_id?: number | null; focus?: string[]; found?: DraftFound | null }
 export type ReplyInProgress = { key: string; item_id: number; subject: string; body: string; mode: string; source: 'chat' | 'edit' | 'generated'; ts: string; to: Addr[] }
 // most important first (new_mail._rank): level 'high' is what to send first, rank_why says why
 export type RecommendedEmail = { key: string; step_id: number; index: number; task_id: number; task_title: string; step_title: string; suggested: boolean
@@ -156,10 +166,11 @@ export type ActionItem = { key: string; kind: ActionKind; title: string; line: s
   draft?: string | null; index?: number; level?: 'high' | 'normal' | 'low'; rank_why?: string[]; made?: string | null
   said?: { label: string; url: string } | null; meeting?: { id: number; title: string; at: string | null; url: string }
   sources?: { label: string; url: string }[]; action?: { type: string; label?: string; to?: string[]; cc?: string[]; subject?: string; channel?: string; user?: string } | null }
-export type ActionsData = { reactive: { emails: ActionItem[]; messages: ActionItem[]; followups: ActionItem[] }
+export type ActionsData = { top: ActionItem[]   // what matters now, at most five (assist/actions_view.py top)
+  reactive: { emails: ActionItem[]; messages: ActionItem[]; followups: ActionItem[] }
   proactive: { send: ActionItem[]; promises: ActionItem[]; next: ActionItem[] }; counts: { reactive: number; proactive: number } }
 export type DraftsData = { outlook: OutlookDraft[]; sleepo: SleepoDraft[]; replies: ReplyInProgress[]; recommended: RecommendedEmail[]; outlook_error: string; suggest: DraftsSuggest }
-export type DraftJob = { running: boolean; ok: boolean | null; subject: string; body: string; notes: string; error: string; revised: boolean; unchanged?: boolean; to?: string[] }
+export type DraftJob = { looked?: LookedUp[]; found?: DraftFound | null; running: boolean; ok: boolean | null; subject: string; body: string; notes: string; error: string; revised: boolean; unchanged?: boolean; held?: boolean; to?: string[] }
 export type SearchHit = { kind: string; ref: string; title: string; title_hl: string; ts: string; url: string; sub: string; snippet: string; score: number; how: string; more?: number }
 export type SearchResult = { query: string; results: SearchHit[]; counts: Record<string, number>; total: number; expanded: string[]; mode: string; hinted?: string[]; filters: { types: string[]; from: string[]; after: string | null; before: string | null } }
 // the graph puts people in the middle: Sam is `me`; each person carries their days in touch with Sam (90 days) and open items
@@ -194,9 +205,8 @@ export type GraphFact = { text: string; certainty: 'confirmed' | 'likely' | 'unv
 export type GraphReview = { at: string; verdict: 'no change' | 'changed'; applied: 'status' | 'topic' | 'brief' | null; current: boolean; facts: GraphFact[]; read: number }
 export type GraphChanges = { kind: GraphKind; id: number; record_at: string | null; count: number; hops: { '1': number; '2': number }; items: GraphChange[];
   unreviewed: number; refreshing: boolean; review: GraphReview | null }
-export type System = { id: string; name: string; vendor: string; color: string; mono: string; logo: string; kind: string; how: string; auth: string; connect: string; keys: string[]; streams: Stream[]; status?: SourceStatus | null }
-export type CoverageRow = { key: string; source: string; available: string | number; digested: string | number; analysed: string | number; health: string; last_seen: string; note: string }
-export type Coverage = { sources: CoverageRow[]; gaps: string[]; freshness_rule: string; updated: string }
+export type System = { id: string; name: string; vendor: string; color: string; mono: string; logo: string; kind: string; how: string; auth: string; keys: string[]; streams: Stream[]; status?: SourceStatus | null }
+export type Coverage = { gaps: string[]; freshness_rule: string; updated: string }
 // assist/gaps.py: a gap with when a pull last reported it; current = in the last 3 days
 export type SourceGap = { text: string; seen: string | null; current: boolean }
 // api._source_pulls: per system, pulls that brought something in (newest first) and the quiet checks counted
@@ -204,12 +214,16 @@ export type SourcePull = { stream: string; at: string; available: number | null;
 export type SourcePulls = { total: number; quiet_week: number; last: string | null; recent: SourcePull[] }
 export type StreamTable = { title: string; mtime: string; heading: string; headers: string[]; rows: { c: string[]; l: Link[] }[] }
 export type Brief = { title: string; today: string; sources_line: string; sections: Record<string, string>; path: string; actions?: Record<string, unknown>[] }
-export type MsgItem = { id: number; source_id: string; kind: string; ts: string; from_name: string | null; subject: string | null; text: string | null; thread: string | null; url: string | null; noise: number; conv_kind?: string | null; conv_id?: string | null; conv_title?: string | null }
+// The Messages page (assist/conversations.py): the list without message text, and the newest messages of one conversation
+export type ChatConv = { key: string; kind: 'dm' | 'group' | 'meeting' | 'channel'; title: string; person: string | null; last: string; newest: number; count: number
+  apps: Partial<Record<'teams' | 'slack', { count: number; newest: number; link: string | null }>>; senders: string[] }
+export type ChatConvs = { conversations: ChatConv[]; hidden: Record<'teams' | 'slack', number> }
 export type RecentConv = { key: string; kind: 'dm' | 'group' | 'meeting' | 'channel'; title: string; person: string | null; apps: ('teams' | 'slack')[]; count: number
   item_id: number; app: 'teams' | 'slack'; sent_at: string; author: string | null; mine: boolean; text: string; files: number; people: string[] }
 export type MessageCard = { item_id: number; app: 'teams' | 'slack'; author: string | null; sent_at: string; body: string; link: string | null; conversation: string | null
   attachments: { id: number; name: string; content_type: string | null; size: number | null; url: string | null; read: boolean; reviewable: boolean; review: { comments: number } | null }[] }
-export type ChatFull = { body: string | null; links: { url: string; title: string }[]; attachments: { id: number; name: string; content_type: string | null; size: number | null; url: string | null; read?: boolean }[]; sent_at: string }   // read: SleePO holds the file's text
+export type ChatMsg = { id: number; source_id: string; ts: string; from_name: string | null; url: string | null; noise: number; topic: string; body: string | null; links: { url: string; title: string }[]
+  attachments: { id: number; name: string; content_type: string | null; size: number | null; url: string | null; read?: boolean; review?: unknown }[] }   // read: SleePO holds the file's text
 export type TodoItem = { id: string; rank: number; priority: 'now' | 'today' | 'this_week'; category: string; title: string; why: string | null; effort_min: number | null; due: string | null
   status: 'open' | 'done' | 'dismissed' | 'snoozed'; snooze_until: string | null; updated_at: string; sources: { ref: string; label: string; url: string }[]; actions: import('@/components/Actions').Action[] }
 // Tasks (assist/tasks.py): initiative → task → sub-task (step) → action. A step owned by someone else is a wait on them.
@@ -295,6 +309,7 @@ export type RetRenewal = { id: string; item_id: number; url: string | null; acco
 export type Retention = { today: string; pulled: string | null; since: string; year: number; min_n: number; repaper_days: number; fx: Record<string, number>
   base_now: { arr: number; contracts: number; accounts: number; by_region: Record<string, number> }
   bases: { recorded: RetBasis; adjusted: RetBasis }; closed: RetRenewal[]; upcoming: RetRenewal[]
+  region_labels?: Record<string, string>; base_note?: string   // the company's own words (its org pack)
   notes: { loss_reasons: number; lost_renewals: number; repapers: number; regions_other: string[] } }
 export type AgentRunning = { key: string; what: string; started: string | null; elapsed: number | null; progress?: number | null; eta_secs?: number | null; phases?: { name: string; status: string }[]; manual?: boolean }
 export type AgentInfo = { key: string; name: string; what: string; trigger: string; page: string; running: boolean; last: string | null; ok: boolean | null; error: string | null; runs_24h: number; avg_secs?: number | null; avg_n?: number; runnable?: boolean; not_runnable?: string | null; has_log?: boolean; manual?: { started: string | null; finished: string | null; ok: boolean | null; running: boolean } | null }
@@ -347,6 +362,7 @@ export type SetupState = { needed: boolean; done: boolean; demo: boolean; import
 // The onboarding agent (assist/onboard_agent.py): what it read and what it inferred, for the Welcome page to confirm
 export type OnboardPerson = { name: string; title?: string; why?: string; evidence?: string; refs: string[] }
 export type OnboardBet = { name: string; goal: string; weight: number; why?: string; refs: string[] }
+export type OnboardRole = { job: string[]; decides: string[]; traps: string[] }
 export type OnboardOption = { label: string; value: string; description?: string }
 export type OnboardQuestion = { id: string; field: 'role' | 'manager' | 'team' | 'bets' | 'top_bet' | 'personal' | 'company'; header: string; question: string; multi: boolean; options: OnboardOption[] }
 export type Conf = 'confirmed' | 'likely' | 'unverified'
@@ -355,7 +371,8 @@ export type Onboard = { summary: string
   company: { name: string; domains: string[]; about: string; confidence: Conf; refs: string[] }
   manager: { name: string; title: string; confidence: Conf; evidence: string; refs: string[] } | null
   team: OnboardPerson[]; key_people: OnboardPerson[]; bets: OnboardBet[]
-  voice: { signoff: string; spelling: '' | 'British' | 'American'; notes: string[]; refs: string[] }
+  role?: OnboardRole   // what good looks like in a role like theirs, for their role page
+  voice: { signoff: string; spelling: '' | 'British' | 'American'; summary?: string; email?: string[]; chat?: string[]; refs: string[] }   // how they write, for their voice page
   personal_meetings: { title: string; why: string }[]
   calendar: { meeting_days?: string; meeting_hours?: string; meeting_minutes?: number }
   timezone: string; questions: OnboardQuestion[]; ref_labels: Record<string, string> }
@@ -366,8 +383,29 @@ export type DemoState = { running: boolean; url: string; folder: string; created
 export type Meta = { built: string; built_iso: string; initiatives: string[]; logos: Record<string, string>; db: string; retention_days: number; counts: Record<string, number>; last_data?: string | null; last_agents?: string | null; profile?: import('./profile').Profile; org?: import('./profile').Org; app_name?: string
   demo?: boolean; setup?: { needed: boolean; done: boolean } }
 
+
+// reading the room (assist/dynamics.py, assist/positions.py; DESIGN-DYNAMICS.md, 17 Dec 2026): where people stand, with their own words
+export type Stance = 'supports' | 'concerned' | 'opposes' | 'asks' | 'proposes'
+export type Position = { id: number; person_id: number; person: string; subject_type: 'initiative' | 'topic'; subject_id: number; subject: string
+  stance: Stance; summary: string; quote: string; at: string; label: 'likely' | 'confirmed'; verdict: 'right' | 'wrong' | null; source: string; href: string
+  moved?: { from: Stance; at: string; summary: string }; history?: Position[] }
+export type RoomPerson = { id: number; name: string; relation: string; label: string; why: string; consulted: boolean
+  last: { ts: string; how: string; title: string } | null; positions: Position[] }
+export type Room = { people: RoomPerson[]; bet_id?: number | null; window_days?: number; private?: boolean }
+export type PersonRoom = { relation: string; label: string; in_circle: boolean; stake: { title: string; owns: string; bets: string[] }
+  record: { n: number; line: string }; replies: { line: string; slower?: boolean }; talk: { line: string }; contact: { line: string; quiet?: boolean }
+  positions: Position[] }
+export type Usage = { on: boolean; days: number; since: string | null; pages: { page: string; views: number; minutes: number; days: number; last: string }[] }   // assist/usage.py
+export type LandingNote = { kind: 'audience' | 'commitment' | 'left_out' | 'channel' | 'culture' | 'acknowledge' | 'tone'; note: string; fix: string }
+export type Escalation = { item_id: number; thread_item_id: number; ts: string; subject: string; by: string; line: string; widened: number
+  added: { id: number; name: string; why: string }[] }
+
+// while the page is closing or reloading, a save still has to reach the server (lib/saveSoon.ts); browsers allow 64 KB for these
+let leaving = false
+window.addEventListener('pagehide', () => { leaving = true }, { capture: true })
+window.addEventListener('pageshow', () => { leaving = false })
 async function post<T>(path: string, body?: unknown): Promise<T> {
-  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+  const r = await fetch(path, { method: 'POST', keepalive: leaving, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.detail ?? `${r.status} ${path}`)
   return r.json()
 }
@@ -378,11 +416,11 @@ export type DesktopStep = { do: 'folder' | 'copy' | 'move' | 'rename' | 'trash' 
 export type DesktopReq = { id: string; thread: string; run: string; created_at: string; why: string; status: 'pending' | 'running' | 'done' | 'declined' | 'expired' | 'stopped'
   steps: DesktopStep[]; answer?: { approve: boolean; steps: number[]; by: 'you' | 'expired' | 'stopped'; at: string } | null; lost?: boolean }
 
-export type SoulUse = { agent: string; label: string; how: 'carried' | 'reads' | 'inline' | 'summary'; sections: string[]; chars: number | null; missing: string[]; note: string | null }
+export type SoulUse = { agent: string; label: string; how: 'carried' | 'reads' | 'inline' | 'summary' | 'system'; sections: string[]; chars: number | null; missing: string[]; note: string | null }
 export type Souls = Record<'company' | 'cpo' | 'sleepo', { file: string; exists: boolean; updated: string | null; chars: number; used_by: SoulUse[] }>
 
 async function send<T>(method: string, path: string, body: unknown): Promise<T> {
-  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const r = await fetch(path, { method, keepalive: leaving, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).detail ?? m } catch { /* plain text */ } throw new Error(m) }
   return r.json()
 }
@@ -404,8 +442,9 @@ export type TimelineItem = { id: number; kind: string; label: string; source: st
 export type EntityView = { type: 'person' | 'org' | 'initiative' | 'doc' | 'product' | 'roadmap' | 'ticket'; entity: { id: number; name: string; kind?: string; title?: string; role?: string; region?: string | null
   domains?: string[]; opportunities?: { name: string; stage: string; close_date: string; acv: number; currency: string; sale_type: string; is_open: boolean | null }[]
   people?: { id: number; name: string; n: number }[]; url?: string; key?: string; status?: string | null; issue_type?: string | null; links?: ItemLink[] }; open: Loop[]; timeline: TimelineItem[]; last_activity: string | null; spoke?: Spoke[] }
-export type LinkSample = { item_id: number; entity_type: 'person' | 'org'; entity_id: number; name: string; role: string | null; reason: string | null; confidence: number; kind: string; label: string; ts: string; from: string; title: string; snippet: string; url: string }
-export type LinkQuality = { precision: Record<string, { reviewed: number; precision: number | null }>; recall: { confirmed: number; found_and_shown: number; hidden_right: number; recall: number | null }; coverage: Record<string, { items: number; person: number; org: number; initiative: number }> }
+export type LinkSample = { item_id: number; entity_type: 'person' | 'org' | 'initiative'; entity_id: number; name: string; role: string | null; reason: string | null; confidence: number; band: string | null; source: string; made_by: string; kind: string; label: string; ts: string; from: string; title: string; snippet: string; url: string }
+export type LinkQuality = { precision: Record<string, { reviewed: number; precision: number | null }>; recall: { confirmed: number; found_and_shown: number; hidden_right: number; recall: number | null }; coverage: Record<string, { items: number; person: number; org: number; initiative: number }>
+  bands?: Record<string, { reviewed: number; precision: number }>; thresholds?: Record<string, number | null> }
 export type ItemLink = { entity_type: string; entity_id: number; confidence: number; role: string | null; reason: string | null; verdict: 'confirmed' | 'rejected' | null; name: string | null }
 export type Point = { t: number; clock: string; text: string }
 export type Spoke = { meeting_id: number; title: string; starts_at: string; words: number; turns: number; share: number; points: Point[] }   // a meeting where the person spoke
@@ -461,6 +500,12 @@ export type Memory = { id: number; text: string; kind: MemoryKind; scope: string
 export type MemoryList = { memories: Memory[]; retention_days: number; learning: { running: boolean; last_run: string | null; read_until: string | null } }
 export type MemoryIn = { text?: string; kind?: MemoryKind; scope?: string[]; people?: number[] }
 
+// Knowledge › Summary (assist/knowledge_summary.py): everything SleePO holds, counted. Each tile opens the page that lists it.
+export type KnowledgeTile = { key: string; label: string; n: number; to: string; parts: { label: string; n: number }[]
+  new: number | null; last: string | null; when: string; note: string }
+export type KnowledgeSummary = { built: string; week: number; total: number; new: number; people: number; companies: number; links: number
+  first: string | null; last: string | null; groups: { key: string; label: string; note?: string; tiles: KnowledgeTile[] }[] }
+
 export const api = {
   memory: () => get<MemoryList>('/api/memory'),
   memoryAdd: (b: MemoryIn) => post<{ id: number }>('/api/memory', b),
@@ -468,6 +513,7 @@ export const api = {
   memoryOp: (id: number, op: 'keep' | 'delete' | 'restore') => post<{ ok: boolean }>(`/api/memory/${id}/${op}`),
   memoryLearn: () => post<{ started: boolean }>('/api/memory/learn'),
   meta: () => get<Meta>('/api/meta'),
+  knowledgeSummary: () => get<KnowledgeSummary>('/api/knowledge/summary'),
   account: () => get<Account>('/api/account'),
   updates: () => get<Updates>('/api/updates'),
   updatesCheck: () => post<Updates>('/api/updates/check'),
@@ -490,11 +536,16 @@ export const api = {
   setupFinish: (restart = true) => post<{ ok: boolean; restarting: boolean }>('/api/setup/finish', { restart }),
   demo: () => get<DemoState>('/api/demo'),
   demoAction: (action: 'start' | 'stop' | 'reset') => post<{ ok: boolean }>(`/api/demo/${action}`),
-  today: () => get<{ brief: Brief | null; calendar_today: CalEvent[]; built_iso: string; sources: System[]; coverage: Coverage; meetings_status: Record<string, number> }>('/api/today'),
+  today: () => get<{ brief: Brief | null; calendar_today: CalEvent[]; built_iso: string; sources: System[]; meetings_status: Record<string, number> }>('/api/today'),
   commitments: () => get<Task[]>('/api/commitments'),
   initiatives: () => get<Initiative[]>('/api/initiatives'),
   portfolio: () => get<IniSummary[]>('/api/initiatives'),
   initiative: (slug: string) => get<IniDetail>(`/api/initiatives/${encodeURIComponent(slug)}`),
+  betAdd: (b: { name: string; goal: string; weight: number }) => post<{ slug: string; job: string }>('/api/initiatives', b),   // assist/bets.py
+  betEdit: (slug: string, b: { name?: string; goal?: string; weight?: number; words?: string }) => post<{ ok: boolean; job: string | null }>(`/api/initiatives/${encodeURIComponent(slug)}/edit`, b),
+  betAside: (slug: string, aside: boolean) => post<{ ok: boolean }>(`/api/initiatives/${encodeURIComponent(slug)}/aside`, { aside }),
+  betFill: (slug: string) => post<{ job: string }>(`/api/initiatives/${encodeURIComponent(slug)}/fill`, {}),
+  betsAside: () => get<{ slug: string; name: string }[]>('/api/initiatives/aside'),
   iniJob: (id: string) => get<IniJob>(`/api/initiatives/jobs/${id}`),
   topics: (initiative?: number) => get<TopicList>(`/api/topics${initiative ? `?initiative=${initiative}` : ''}`),
   topicsRefresh: (auto = false) => post<{ started: boolean }>(`/api/topics/refresh${auto ? '?auto=1' : ''}`),
@@ -515,7 +566,10 @@ export const api = {
   nextActionStart: (base: string, dismiss = false) => post<{ job: string }>(`${base}/next`, { dismiss }),
   nextActionTake: (base: string) => post<{ thread: string; prompt: string }>(`${base}/next/take`, {}),
   topic: (id: number) => get<TopicPage>(`/api/topics/${id}`),
-  linksReview: (n = 20) => get<{ sample: LinkSample[]; quality: LinkQuality; history: { at: string; precision: number | null; recall: number | null }[] }>(`/api/links/review?n=${n}`),
+  linksReview: (n = 20) => get<{ sample: LinkSample[]; quality: LinkQuality; in_use: Record<string, number>; default: number; history: { at: string; precision: number | null; recall: number | null }[] }>(`/api/links/review?n=${n}`),
+  linkThresholds: (thresholds: Record<string, number | null>) => post<{ thresholds: Record<string, number> }>('/api/links/thresholds', { thresholds }),
+  peopleSame: () => get<{ pairs: { a: { id: number; name: string; org: string | null }; b: { id: number; name: string; org: string | null }; why: string }[] }>('/api/same-person'),
+  peopleSameAnswer: (a: number, b: number, same: boolean) => post<{ ok: boolean }>('/api/same-person', { a, b, same }),
   itemLinks: (id: number) => get<ItemLink[]>(`/api/items/${id}/links`),
   linkVerdictAny: (ref_id: number, entity_type: string, entity_id: number, verdict: 'confirmed' | 'rejected' | null) => post<{ ok: boolean }>('/api/links', { ref_type: 'item', ref_id, entity_type, entity_id, verdict }),
   linkVerdict: (ref_id: number, entity_type: 'person' | 'org' | 'initiative', entity_id: number, verdict: 'confirmed' | 'rejected' | null) =>
@@ -586,10 +640,9 @@ export const api = {
     const r = await fetch(`/api/todo/${encodeURIComponent(id)}/act`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, prompt }) })
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText); return r.json() as Promise<ActResult>
   },
-  chat: () => get<Record<string, ChatFull>>('/api/chat'),
   // Ask SleePO (components/Chat.tsx). Asking returns at once with the answer's job; the answer runs on the server on its own
   // (assist/chat.py start) and the page fetches what it has said since event `after` (Sam, 25 Nov 2026: answers in parallel).
-  chatStart: (b: { message: string; thread: string | null; page: { path: string; title: string; context?: { kind: string; ref: string } } | null }) =>
+  chatStart: (b: { message: string; thread: string | null; replace?: boolean; page: { path: string; title: string; context?: { kind: string; ref: string } } | null }) =>
     post<{ thread: string; job: string }>('/api/chat', b),
   chatLive: (job: string, after: number) => get<ChatLive>(`/api/chat/live/${job}?after=${after}`),
   chatStopJob: (job: string) => post<{ stopped: boolean }>(`/api/chat/live/${job}/stop`),
@@ -603,7 +656,9 @@ export const api = {
   // an email the chat wrote, as Sam edits it (assist/chat.py save_draft), and as a draft in his Outlook (a new email)
   chatDraftSave: (tid: string, body: { key: string; mail: number | null; to: string; cc: string; subject: string; body: string; kind?: 'teams' | 'slack'; item?: number }) => post<ChatDraftSaved>(`/api/chat/threads/${tid}/drafts`, body),
   chatDraftOutlook: (tid: string, body: { key: string; to: string[]; cc: string[]; subject: string; body: string }) => post<{ id: string; web_link: string | null }>(`/api/chat/threads/${tid}/drafts/outlook`, body),
-  chatDelete: (tid: string) => send<{ ok: boolean }>('DELETE', `/api/chat/threads/${tid}`, undefined),
+  chatDelete: (tid: string) => send<{ deleted: boolean }>('DELETE', `/api/chat/threads/${tid}`, undefined),
+  chatRestore: (tid: string) => post<{ ok: boolean }>(`/api/chat/threads/${tid}/restore`),   // within a day of deleting it
+  chatSearch: (q: string) => get<{ found: { id: string; snippet: string }[] }>(`/api/chat/search?q=${encodeURIComponent(q)}`),
   chatStop: (run: string) => post<{ ok: boolean }>(`/api/chat/stop/${run}`),
   chatHandoff: (tid: string, ask: string) => post<{ files: string[] }>(`/api/chat/threads/${tid}/handoff`, { ask }),
   chatFileOpen: (tid: string, name: string, reveal: boolean) => post<{ ok: boolean }>(`/api/chat/threads/${tid}/files/open`, { name, reveal }),
@@ -619,7 +674,13 @@ export const api = {
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? (r.status === 409 ? 'a refresh is already running' : r.statusText))
     return r.json() as Promise<unknown>
   },
-  items: (source: 'teams' | 'slack') => get<MsgItem[]>(`/api/items?source=${source}&limit=5000`),
+  conversations: (noise: boolean, q: string) => get<ChatConvs>(`/api/messages/conversations?noise=${noise ? 1 : 0}&q=${encodeURIComponent(q)}`),
+  conversation: (key: string, o: { noise: boolean; q: string; app: string; limit: number; include: number | null }) =>
+    get<{ key: string; items: ChatMsg[]; earlier: number }>(`/api/messages/conversation?key=${encodeURIComponent(key)}&noise=${o.noise ? 1 : 0}&q=${encodeURIComponent(o.q)}&app=${o.app}&limit=${o.limit}${o.include ? `&include=${o.include}` : ''}`),
+  findMessage: (id: number, noise: boolean) => get<{ key: string; item: number; noise: boolean }>(`/api/messages/find/${id}?noise=${noise ? 1 : 0}`),
+  usage: () => get<Usage>('/api/usage'),
+  usageSwitch: (on: boolean) => post<{ on: boolean }>('/api/usage/switch', { on }),
+  usageForget: () => send<{ ok: boolean }>('DELETE', '/api/usage', {}),
   mail: (folder: 'inbox' | 'sent') => get<MailItem[]>(`/api/mail?folder=${folder}`),
   mailOne: (id: number) => get<MailFull>(`/api/mail/${id}`),
   mailConversation: (id: number) => get<{ messages: ThreadMsg[] }>(`/api/mail/${id}/conversation`),
@@ -767,9 +828,9 @@ export const api = {
   // the recommended reply SleePO wrote in the background for an email waiting on Sam (assist/replies.py predraft)
   replyPredraft: (id: number) => get<{ predraft: Predraft | null }>(`/api/replies/${id}/predraft`),
   // the reply Sam is working on for an email, kept across leaving it (assist/reply_working.py): Use in reply, or his edits
-  replyWorking: (id: number) => get<{ working: { body: string; mode: string | null; source: 'chat' | 'edit'; updated_at: string } | null }>(`/api/replies/${id}/working`),
-  replyWorkingPut: async (id: number, w: { body: string; mode?: string | null; source: 'chat' | 'edit' }) => {
-    const r = await fetch(`/api/replies/${id}/working`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(w) })
+  replyWorking: (id: number) => get<{ working: { body: string; mode: string | null; recipients: string[]; source: 'chat' | 'edit' | 'generated'; updated_at: string } | null; response: { mode: string | null; recipients: string[] }; found?: DraftFound | null }>(`/api/replies/${id}/working`),
+  replyWorkingPut: async (id: number, w: { body: string; mode?: string | null; recipients?: string[]; source: 'chat' | 'edit' }) => {
+    const r = await fetch(`/api/replies/${id}/working`, { method: 'PUT', keepalive: leaving, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(w) })
     if (!r.ok) throw new Error(await r.text()); return r.json() as Promise<{ ok: boolean }> },
   // a deck, document or workbook that answers an email: SleePO plans it, Claude Cowork builds it (assist/deliverables.py)
   deliverablePlan: async (item_id: number, ask: string, format: string | null) => {
@@ -796,6 +857,7 @@ export const api = {
   reviewReply: (att: number) => get<{ instructions: string }>(`/api/reviews/${att}/reply`),
   reviewChat: (att: number) => send<{ thread: string; job: string | null; new: boolean }>('POST', `/api/reviews/${att}/chat`, {}),   // its Ask SleePO conversation
   reviewEdits: (att: number, edits: { where?: string; what?: string; find: string; replace: string }[]) => send<{ ids: string[] }>('POST', `/api/reviews/${att}/edits`, { edits }),
+  messageTo: (name: string) => get<{ name: string; link: string }>(`/api/messages/to?name=${encodeURIComponent(name)}`),
   messageLink: (item: number) => get<{ app: 'teams' | 'slack'; link: string | null; conversation: string | null; author: string | null }>(`/api/messages/${item}/link`),
   // a Teams or Slack message opened in Ask SleePO (assist/message_chat.py): its conversation, and the message card's data
   messageChat: (item: number) => send<{ thread: string; new: boolean }>('POST', `/api/messages/${item}/chat`, {}),
@@ -835,4 +897,12 @@ export const api = {
   connectionsOpen: (what: string) => post<{ ok: boolean }>('/api/connections/open', { what }),
   connectionsLogin: (key: string) => post<ConnLogin>('/api/connections/login', { key }),
   graphChanges: (kind: GraphKind, id: number) => get<GraphChanges>(`/api/graph-memory/changes/${kind}/${id}`),
+  roomInitiative: (slug: string) => get<Room>(`/api/dynamics/initiative/${encodeURIComponent(slug)}`),
+  roomTopic: (id: number) => get<Room>(`/api/dynamics/topic/${id}`),
+  roomPerson: (id: number | string) => get<PersonRoom>(`/api/dynamics/person/${encodeURIComponent(String(id))}`),
+  escalations: () => get<{ escalations: Escalation[] }>('/api/dynamics/escalations'),
+  positionVerdict: (id: number, verdict: 'right' | 'wrong' | null) => post<{ ok: boolean }>(`/api/positions/${id}/verdict`, { verdict }),
+  landing: (b: { text: string; subject?: string; item_id?: number; mode?: string; add?: string[]; to?: string[]; cc?: string[]; channel?: 'email' | 'teams' | 'slack'; force?: boolean }) =>
+    post<{ reasons: string[]; job: string | null }>('/api/dynamics/landing', b),
+  landingJob: (job: string) => get<ReplyJob & { landing: LandingNote[]; reasons: string[] }>(`/api/replies/jobs/${job}`),
 }

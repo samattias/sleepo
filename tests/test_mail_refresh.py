@@ -1,5 +1,6 @@
 """The Replies page's mail refresh and the formatted original read from Apple Mail (assist/api.py, assist/applemail.py).
 Apple Mail and the CLI are mocked; the database is a temporary one. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import subprocess
 import tempfile
 import unittest

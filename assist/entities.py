@@ -6,7 +6,7 @@ chat, meetings, calendar, documents and Salesforce, and prep, the brief and sear
 How each link is made (strongest first; confidence in brackets):
 - People: email addresses on mail (from/to/cc) and calendar invites, resolved through people_aliases (1.0); the sender
   already resolved at ingest (1.0); chat authors by full name (0.9); a meeting inherits its calendar event's people (1.0).
-  A name written in the text: a full name or another full name they go by (KNOWN_ALIASES: Glen Selby, West Foster) anywhere (0.7); a first name only when one person has it and it is not an ordinary word, in notes, chats,
+  A name written in the text: a full name or another full name they go by (KNOWN_ALIASES: Shay Alder, Ellis Yates) anywhere (0.7); a first name only when one person has it and it is not an ordinary word, in notes, chats,
   invites and subject lines (0.6). Never "Glen" or "Finley": the company has four Daniels and two Scotts. Shared mailboxes
   (jira@, gitlab@, lists) are nobody's alias; the person named on a Jira or GitLab notification is a hint only (0.5).
 - Organisations: Salesforce accounts become orgs (kind 'account'); an opportunity links to its account (1.0). External
@@ -18,13 +18,14 @@ How each link is made (strongest first; confidence in brackets):
 Incremental: items newer than the last pass (by id) or re-pulled since it are linked; `link(con, full=True)` redoes all.
 Company and deal data only from Salesforce (org policy): orgs carry the account name, nothing about individuals.
 """
+import functools
 import json
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 
 from . import db
-from . import org
+from . import org, profile
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
 
 ME = db.ME_STRICT   # the one definition, assist/db.py
@@ -45,8 +46,7 @@ INTERNAL = set(org.domains())   # the company's own mail domains (the org pack)
 SYSTEM = re.compile(r"no-?reply|notifications?|mailer|bounce|digest|calendar|marketing|newsletter|news\.|^e\.|^mg\.|^mail\.|^email\.|"
                     r"microsoft|office365|sharepoint|teams\.mail|gitlab|atlassian|jira|salesforce|granola|surveymonkey|"
                     r"linkedin|google|zoom|docusign|slack|hubspot|mailchimp|sendgrid|amazonses|intralinks" + org.alt("noise_senders"), re.I)
-FREE_MAIL = {"gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "me.com", "live.com", "aol.com", "proton.me",
-             "protonmail.com", "gmx.de", "gmx.net", "web.de", "orange.fr", "free.fr", "btinternet.com"}
+FREE_MAIL = profile.PUBLIC_MAIL
 LEGAL = re.compile(r"\b(gmbh|ag|inc|llc|ltd|limited|plc|sa|sas|s\.a\.|srl|bv|nv|ab|as|oy|kk|k\.k\.|co|corp|corporation|company|group|"
                    r"holding|holdings|the|of|and|und|et)\b\.?", re.I)
 TWO_LEVEL = {"co.uk", "co.jp", "com.au", "co.nz", "com.br", "co.in", "ne.jp", "or.jp", "ac.uk", "gov.uk", "com.sg", "com.cn"}
@@ -207,6 +207,44 @@ def ascii_name(s):
     return unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode()
 
 
+OWN_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")   # Japanese, Chinese and Korean: written without spaces
+
+
+def name_finder(names):
+    """names {full name in lower case: id} -> find(text): [(id, the text it was found in, the words found)], each person once.
+    A name in plain letters is looked for without its accents. One in another script has no plain-letter spelling and is looked for
+    as it is written (24 Dec 2026: "山田 太郎" had become a single space, which 3,887 texts "mentioned"); in Japanese, Chinese and
+    Korean also without its space, and with an honorific straight after it."""
+    plain, own = {}, {}
+    for n, pid in names.items():
+        p = re.sub(r"\s+", " ", ascii_name(n)).strip()
+        if len(p.split()) == len(n.split()) and re.search(r"[a-z]{2}", p):
+            plain[p] = pid
+        else:
+            own["".join(n.split())] = (pid, n.split())
+
+    def rx(parts):
+        if not OWN_SCRIPT.search("".join(parts)):
+            return r"(?<!\w)" + r"\s+".join(map(re.escape, parts)) + r"(?!\w)"
+        return (r"\s*" if len("".join(parts)) > 2 else r"\s+").join(map(re.escape, parts))   # two characters in all could be any word
+
+    longest = lambda d: sorted(d, key=len, reverse=True)
+    plain_re = re.compile(r"(?<![a-z])(" + "|".join(map(re.escape, longest(plain))) + r")(?![a-z])") if plain else None
+    own_re = re.compile("|".join(rx(own[k][1]) for k in longest(own))) if own else None
+
+    def find(text):
+        found = {}
+        if plain_re is not None:
+            bare = ascii_name(text)
+            for hit in set(plain_re.findall(bare.lower())):
+                found.setdefault(plain[hit], (bare, hit))
+        if own_re is not None:
+            for hit in {m.group(0) for m in own_re.finditer(text.lower())}:
+                found.setdefault(own["".join(hit.split())][0], (text, hit))
+        return [(pid, src, hit) for pid, (src, hit) in found.items()]
+    return find
+
+
 def clean_name(s):
     """A display name as a person's name: 'Gray Selby (Jira)', 'Dex Norwood (@mcintken)', 'Group: ELT', 'Irving, Quinn', 'Quinn.irving'."""
     s = re.sub(r"\s*\((?:jira|confluence|@[^)]*|external|guest)\)\s*$", "", (s or "").strip().strip("'\""), flags=re.I)
@@ -228,6 +266,12 @@ def sync_aliases(con, log=print):
         if not personal_address(a):
             con.execute("DELETE FROM people_aliases WHERE alias=?", (a,))
             removed += 1
+    # an alias with no letter or digit names no one (16 Dec 2026: a name written only in Japanese script left " " in plain
+    # letters, and the Explore graph failed on it)
+    for (a,) in con.execute("SELECT alias FROM people_aliases").fetchall():
+        if not re.search(r"\w", a or ""):
+            con.execute("DELETE FROM people_aliases WHERE alias=?", (a,))
+            removed += 1
     before = con.execute("SELECT COUNT(*) FROM people_aliases").fetchone()[0]
     people = {r["name"]: r["id"] for r in con.execute("SELECT id, name FROM people")}
     for name, alts in KNOWN_ALIASES.items():
@@ -236,9 +280,10 @@ def sync_aliases(con, log=print):
                 con.execute("INSERT OR IGNORE INTO people_aliases (alias, person_id) VALUES (?, ?)", (a.lower(), people[name]))
     by_local = {}
     for name, pid in people.items():
-        plain = ascii_name(name).lower()
+        plain = re.sub(r"\s+", " ", ascii_name(name).lower()).strip()
         for v in {plain, plain.replace("-", " ")}:
-            con.execute("INSERT OR IGNORE INTO people_aliases (alias, person_id) VALUES (?, ?)", (v, pid))
+            if re.search(r"[a-z0-9]", v):   # "山田 太郎" has no plain-letter spelling
+                con.execute("INSERT OR IGNORE INTO people_aliases (alias, person_id) VALUES (?, ?)", (v, pid))
         parts = plain.split()
         if len(parts) >= 2:
             for local in {f"{parts[0]}.{''.join(parts[1:])}", f"{parts[0]}.{'-'.join(parts[1:])}", f"{parts[0]}.{parts[-1]}"}:
@@ -262,7 +307,7 @@ def sync_aliases(con, log=print):
         local = ascii_name(a.split("@")[0])
         for key in (local, re.sub(r"\.([a-z])[a-z]*\.", r".", local)):   # first.middle.last
             pids = by_local.get(key) or set()
-            if not pids and alias.get(key.replace(".", " ")):   # reese.easton@ for someone also known as Reese Easton
+            if not pids and alias.get(key.replace(".", " ")):   # west.talbot@ for someone also known as West Talbot
                 pids = {alias[key.replace(".", " ")]}
             if len(pids) == 1:
                 con.execute("INSERT OR IGNORE INTO people_aliases (alias, person_id) VALUES (?, ?)", (a, next(iter(pids))))
@@ -295,6 +340,18 @@ def _words():
     return _WORDS
 
 
+@functools.lru_cache(maxsize=256)
+def words_re(pattern):
+    """A bet's search words (initiatives.match_regex) as one pattern: each a whole word, singular or plural, capitals ignored
+    (until 24 Dec 2026 most places minded capitals, so "Roadmap review" was not about the roadmap). None when there are no
+    words, or the pattern is not valid."""
+    p = re.sub(r"^\(\?i\)", "", pattern or "")
+    try:
+        return re.compile(bounded(p), re.I) if p else None
+    except re.error:
+        return None
+
+
 def bounded(pattern):
     """Each top-level alternative of an initiative regex as a whole word: 'org' must not match inside 'organisation'."""
     alts, depth, cur = [], 0, ""
@@ -308,7 +365,7 @@ def bounded(pattern):
         else:
             cur += ch
     alts.append(cur)
-    return "|".join(rf"(?<![A-Za-z0-9])(?:{a})(?![A-Za-z0-9])" for a in alts if a)
+    return "|".join(rf"(?<![A-Za-z0-9])(?:{a})s?(?![A-Za-z0-9])" for a in alts if a)
 
 
 def _account_regex(con):
@@ -339,10 +396,9 @@ def link(con, full=False, log=print):
     inis = []
     has_active = "active" in {r[1] for r in con.execute("PRAGMA table_info(initiatives)")}
     for r in con.execute("SELECT id, match_regex FROM initiatives WHERE match_regex IS NOT NULL AND match_regex != ''" + (" AND COALESCE(active, 1)=1" if has_active else "")):
-        try:
-            inis.append((r["id"], re.compile(bounded(r["match_regex"]))))
-        except re.error:
-            pass
+        rx = words_re(r["match_regex"])
+        if rx:
+            inis.append((r["id"], rx))
     acct_re, acct_ids = _account_regex(con)
 
     mark = con.execute("SELECT value FROM settings WHERE key='entities:mark'").fetchone()
@@ -370,9 +426,9 @@ def link(con, full=False, log=print):
             pid = full_names.get(re.sub(r"@.*$", "", k).replace(".", " ").replace("_", " "))
         return pid if pid and pid != me else None
 
-    # Names that can be found in text: every full name and other full-length name (Glen Selby, Dale
+    # Names that can be found in text: every full name and other full-length name (Shay Alder, Dale
     # Bristow), and a first name as written ("Noel") when only one person has it and it is not an ordinary word.
-    note_names = {n: pid for n, pid in alias.items() if "@" not in n and " " in n and pid != me}
+    find_names = name_finder({n: pid for n, pid in alias.items() if "@" not in n and len(n.split()) > 1 and pid != me})
     firsts = {}
     for n, pid in full_names.items():
         firsts.setdefault(n.split(" ")[0], set()).add(pid)
@@ -382,8 +438,6 @@ def link(con, full=False, log=print):
     note_firsts = {f.capitalize(): next(iter(ids)) for f, ids in firsts.items()
                    if len(ids) == 1 and next(iter(ids)) not in taught and len(f) >= 3 and f not in _common_words() and next(iter(ids)) != me
                    and f == ascii_name(f) and any(full.split(" ")[0] == f for full in full_names if full_names[full] in ids)}
-    note_names_plain = {ascii_name(n): pid for n, pid in note_names.items()}
-    name_re = re.compile(r"(?<![a-z])(" + "|".join(map(re.escape, sorted(note_names_plain, key=len, reverse=True))) + r")(?![a-z])") if note_names_plain else None
     first_re = re.compile(r"(?<![A-Za-z])(" + "|".join(map(re.escape, sorted(note_firsts, key=len, reverse=True))) + r")(?![A-Za-z])") if note_firsts else None
 
     def named(nm):   # a name in a chat's title: a full name, or a first name nobody else has ("Glen" could be four people)
@@ -453,6 +507,7 @@ def link(con, full=False, log=print):
     ref_res, ticket_re, ticket_id = refs.matchers(con, _now())
 
     n_links, max_id = 0, mark["id"]
+    merged = {r[0]: r[1] for r in con.execute("SELECT id, merged_into FROM orgs WHERE merged_into IS NOT NULL")}
     for it in rows:
         max_id = max(max_id, it["id"])
         links = {}   # (entity_type, id) -> confidence
@@ -462,6 +517,8 @@ def link(con, full=False, log=print):
             mentioned); `why` is the evidence shown with the link (an address, a quoted line)."""
             if not i:
                 return
+            if t == "org":   # a company merged into another is linked as that one (integrity check, 14 Dec 2026)
+                i = merged.get(i, i)
             old = links.get((t, i))
             if not old or (c, ROLE_RANK.get(role, 0)) > (old[0], ROLE_RANK.get(old[1], 0)):
                 links[(t, i)] = (c, role, why[:200])
@@ -534,14 +591,12 @@ def link(con, full=False, log=print):
         if it["kind"] == "note" and doc_title_re is not None:   # a meeting's notes name a document
             for hit in set(doc_title_re.findall((it["text"] or "")[:20000].lower())):
                 add("doc", doc_titles[hit], 0.6, "mentioned", around(it["text"] or "", hit))
-        # Names written in it. Full names (and other full names: Glen Selby) anywhere in a note, chat or invite, in an
+        # Names written in it. Full names (and other full names: Shay Alder) anywhere in a note, chat or invite, in an
         # email's subject or body, a document's title; a first name only one person has in a note, a chat or a subject line.
         if not WARNING.match(it["subject"] or ""):
             scope = it["subject"] or "" if it["kind"] in ("doc", "opportunity") else text[:20000]
-            if name_re is not None:
-                plain = ascii_name(scope)
-                for hit in set(name_re.findall(plain.lower())):
-                    add("person", note_names_plain[hit], 0.7, "mentioned", around(plain, hit))
+            for pid, src, hit in find_names(scope):
+                add("person", pid, 0.7, "mentioned", around(src, hit))
             if first_re is not None:
                 firsts_in = text[:20000] if it["kind"] in ("note", "chat", "channel", "teams", "event") else it["subject"] or ""
                 for hit in set(first_re.findall(firsts_in)):
@@ -607,9 +662,46 @@ def item_link(it):
     return it.get("url") or ""
 
 
+SHOW = 0.6   # the display threshold for an unreviewed link, per source unless settings link_thresholds says otherwise
+_TH = {"at": 0.0, "v": {}}
+
+
+def thresholds():
+    """{source: threshold}: settings link_thresholds (JSON, e.g. {"claude": 0.8}), set from the precision measured on the
+    Check links page (evals.eval_links "thresholds"); a source not named uses SHOW. Read at most once a minute."""
+    import time
+    if time.time() - _TH["at"] > 60:
+        v = {}
+        try:
+            from . import db
+            c = db.connect()
+            try:
+                r = c.execute("SELECT value FROM settings WHERE key='link_thresholds'").fetchone()
+                v = {k: float(x) for k, x in json.loads(r[0]).items()} if r and r[0] else {}
+            finally:
+                c.close()
+        except Exception:
+            v = {}
+        _TH.update(at=time.time(), v=v)
+    return dict(_TH["v"])
+
+
+def threshold_for(source):
+    return thresholds().get(source or "entities", SHOW)
+
+
+def shown_sql(a="m"):
+    """The one display rule (review of 14 Dec 2026, DESIGN-MEMORY-REVIEW.md 4.5: it was copied with 0.6 into six modules):
+    confirmed, or unreviewed at or above its source's threshold; never rejected."""
+    th = {k: v for k, v in thresholds().items() if re.fullmatch(r"[a-z_]+", k)}
+    need = (f"CASE COALESCE({a}.source, 'entities') " + " ".join(f"WHEN '{k}' THEN {v:.3f}" for k, v in sorted(th.items()))
+            + f" ELSE {SHOW} END") if th else str(SHOW)
+    return f"(COALESCE({a}.verdict, '') = 'confirmed' OR ({a}.verdict IS NULL AND {a}.confidence >= {need}))"
+
+
 def _shown():
-    """The display rule shared with the initiative page: confirmed, or unreviewed with confidence >= 0.6; never rejected."""
-    return "(COALESCE(m.verdict, '') = 'confirmed' OR (m.verdict IS NULL AND m.confidence >= 0.6))"
+    """The display rule shared with the initiative page (shown_sql for alias m)."""
+    return shown_sql("m")
 
 
 def _has_verdict(con):
@@ -671,32 +763,47 @@ def set_verdict(con, ref_type, ref_id, entity_type, entity_id, verdict, role=Non
     return True
 
 
+BANDS = ((0.35, 0.6, "0.35–0.6"), (0.6, 0.8, "0.6–0.8"), (0.8, 1.01, "0.8+"))   # how sure the linker was
+SOURCES = {"entities": "rules", "claude": "model", "regex": "bet words", "speakers": "speaker check"}   # who made an item link
+
+
+def band(conf):
+    for lo, hi, name in BANDS:
+        if lo <= (conf or 0) < hi:
+            return name
+    return None
+
+
 def review_sample(con, n=20, days=90):
-    """Links for Sam to check (the Check links page): unreviewed, shown, recent, spread across roles so the weak kinds
-    (first names, chat membership, domains) are sampled as often as the strong ones. His ticks and crosses become the
-    golden set for evals.eval_links()."""
+    """Links for the user to check (the Check links page): unreviewed and recent, spread evenly over who made the link
+    (rules, the model, bet words) and how sure it was (0.35–0.6, 0.6–0.8, 0.8+), for people, companies and bets alike.
+    Until 14 Dec 2026 only rule-made person and company links at 0.6 or more were sampled, so the model's 4,000 bet links
+    and every link below the display threshold were never measured (DESIGN-MEMORY-REVIEW.md 4.5). The ticks and crosses
+    are the golden set for evals.eval_links(), which reports precision per source and band."""
     import random
     since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = con.execute("SELECT m.ref_id, m.entity_type, m.entity_id, m.role, m.reason, m.confidence, i.kind, i.ts, i.subject, i.text, i.url, i.from_name, "
-                       "mt.id AS meeting_id, COALESCE(p.name, o.name) AS name FROM mentions m JOIN items i ON i.id=m.ref_id "
-                       "LEFT JOIN meetings mt ON mt.note_item_id=i.id LEFT JOIN people p ON m.entity_type='person' AND p.id=m.entity_id "
-                       "LEFT JOIN orgs o ON m.entity_type='org' AND o.id=m.entity_id WHERE m.ref_type='item' AND m.entity_type IN ('person','org') "
-                       "AND m.verdict IS NULL AND m.confidence >= 0.6 AND i.noise=0 AND i.kind != 'opportunity' AND i.ts >= ? AND i.ts <= ?",
-                       (since, _now())).fetchall()
-    by = {}
+    rows = con.execute("SELECT m.ref_id, m.entity_type, m.entity_id, m.role, m.reason, m.confidence, COALESCE(m.source, 'entities') AS source, "
+                       "i.kind, i.ts, i.subject, i.text, i.url, i.from_name, mt.id AS meeting_id, COALESCE(p.name, o.name, ini.name) AS name "
+                       "FROM mentions m JOIN items i ON i.id=m.ref_id LEFT JOIN meetings mt ON mt.note_item_id=i.id "
+                       "LEFT JOIN people p ON m.entity_type='person' AND p.id=m.entity_id LEFT JOIN orgs o ON m.entity_type='org' AND o.id=m.entity_id "
+                       "LEFT JOIN initiatives ini ON m.entity_type='initiative' AND ini.id=m.entity_id "
+                       "WHERE m.ref_type='item' AND m.entity_type IN ('person','org','initiative') AND m.verdict IS NULL AND m.confidence >= 0.35 "
+                       "AND i.noise=0 AND i.kind != 'opportunity' AND i.ts >= ? AND i.ts <= ?", (since, _now())).fetchall()
+    cells = {}
     for r in rows:
-        by.setdefault(r["role"] or "?", []).append(r)
+        if r["name"] and band(r["confidence"]):
+            cells.setdefault((r["source"], band(r["confidence"])), []).append(r)
     rnd = random.Random(datetime.now().strftime("%Y%m%d%H"))   # stable for an hour, so a reload does not reshuffle
-    for v in by.values():
+    for v in cells.values():
         rnd.shuffle(v)
-    out, k = [], 0
-    while len(out) < n and any(by.values()):
-        for role in sorted(by, key=lambda x: -ROLE_RANK.get(x, 0)):
-            if by[role] and len(out) < n:
-                out.append(by[role].pop())
-        k += 1
+    out = []
+    while len(out) < n and any(cells.values()):
+        for k in sorted(cells):
+            if cells[k] and len(out) < n:
+                out.append(cells[k].pop())
     return [{"item_id": r["ref_id"], "entity_type": r["entity_type"], "entity_id": r["entity_id"], "name": r["name"], "role": r["role"], "reason": r["reason"],
-             "confidence": r["confidence"], "kind": r["kind"], "label": KIND_LABEL.get(r["kind"], r["kind"]), "ts": r["ts"], "from": r["from_name"] or "",
+             "confidence": r["confidence"], "band": band(r["confidence"]), "source": r["source"], "made_by": SOURCES.get(r["source"], r["source"]),
+             "kind": r["kind"], "label": KIND_LABEL.get(r["kind"], r["kind"]), "ts": r["ts"], "from": r["from_name"] or "",
              "title": r["subject"] or "", "snippet": re.sub(r"\s+", " ", r["text"] or "")[:200], "url": item_link(dict(r, id=r["ref_id"]))} for r in out]
 
 

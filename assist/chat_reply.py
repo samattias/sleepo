@@ -61,6 +61,8 @@ def context(con, ids, app, person=None):
     from . import links
     L += links.context_lines(links.for_chat(con, [r["id"] for r in rows[-60:]]), budget=10000, per=6000, noun="message")
 
+    from . import people_matters
+    screen = people_matters.Screen(con, {r["from_name"] for r in rows if r["from_name"]})   # what is about somebody's job, health or pay stays with who saw it
     # who it is with: the person Sam picked, else whoever else wrote most here
     p = None
     if person and re.fullmatch(r"p-\d+", person):
@@ -77,8 +79,8 @@ def context(con, ids, app, person=None):
     L.append(f"# Who {USER.first} is replying to")
     if p:
         L.append(f"{p['name']} · {p['title'] or p['role'] or ''} · {p['affiliation'] or ''}")
-        if p["profile_md"]:
-            L.append(_clip(re.sub(r"(?m)^#{1,3} ", "#### ", re.sub(r"^# .*\n", "", p["profile_md"])), 1600))
+        from . import context as _ctx
+        L += _ctx.profile_block(con, p, 1600, draft=True)   # dated, with work facts (assist/context.py)
     if len(others) > 1 or not p:
         L.append("Others in this conversation: " + (", ".join(others[:12]) or "nobody else has written yet"))
     L.append("")
@@ -89,7 +91,7 @@ def context(con, ids, app, person=None):
         seen = set(ids)
         for r in con.execute(f"SELECT c.item_id, c.body_text FROM chat_messages c WHERE c.source_id=? AND {profile.sql_mentions('c.author')} "
                              "AND length(c.body_text) > 25 ORDER BY c.sent_at DESC LIMIT 40", (app,)):
-            if r["item_id"] not in seen and r["body_text"] not in mine:
+            if r["item_id"] not in seen and r["body_text"] not in mine and not people_matters.about(r["body_text"]):
                 mine.append(r["body_text"])
             if len(mine) >= 8:
                 break
@@ -102,23 +104,23 @@ def context(con, ids, app, person=None):
         try:
             from . import loops, tasks
             loops.ensure_schema(con)
-            items = loops.open_for_people(con, [p["id"]], limit=12)
+            items = screen.register(loops.open_for_people(con, [p["id"]], limit=12))
             if items:
                 L.append("# Open items with them (do not promise anything that contradicts these)")
                 L += [loops.line(x, f"L{x['id']}") for x in items]
-            L += tasks.block(con, [p["id"]], f"# {USER.first}'s tasks with them ({USER.his} plan; do not contradict it)")
+            L += tasks.block(con, [p["id"]], f"# {USER.first}'s tasks with them ({USER.his} plan; do not contradict it)", screen)
         except Exception:
             pass
         since = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        met = [r for r in con.execute("SELECT * FROM meetings WHERE status != 'personal' AND starts_at >= ? ORDER BY starts_at DESC", (since,))
+        met = [r for r in con.execute(f"SELECT m.* FROM meetings m WHERE {people_matters.MEETING_OK} AND m.starts_at >= ? ORDER BY m.starts_at DESC", (since,))
                if p["name"] in json.loads(r["attendees"] or "[]")][:3]
         if met:
             L.append("# Recent meetings with them (Granola summaries: names and numbers may be mistranscribed)")
             for r in met:
-                L += [f"## {r['title']} · {(r['starts_at'] or '')[:10]}", _clip(re.sub(r"(?m)^#{1,3} ", "#### ", R.meeting_notes(con, r, 1200)), 1200), ""]
+                L += [f"## {r['title']} · {(r['starts_at'] or '')[:10]}", _clip(re.sub(r"(?m)^#{1,3} ", "#### ", screen.notes(r["note_item_id"], R.meeting_notes(con, r, 1200))), 1200), ""]
     recent = " ".join((r["body_text"] or r["text"] or "") for r in rows[-6:])
     kw = R.keywords(recent, n=8, con=con)
-    rel = R.topic_lines(con, kw, exclude_refs={f"c-{i}" for i in ids} | {f"e-{i}" for i in ids}, kinds=["email", "chat", "commitment", "document"], limit=8) if kw else []
+    rel = R.topic_lines(con, kw, exclude_refs={f"c-{i}" for i in ids} | {f"e-{i}" for i in ids}, kinds=["email", "chat", "commitment", "document"], limit=8, screen=screen) if kw else []
     if rel:
         L.append("# The same topic elsewhere (email, other chats)")
         L += rel
@@ -139,11 +141,10 @@ def prompt(con, ids, app, instructions="", person=None, length=None):
     from . import relevance as R
     from . import soul
     name = APPS[app]
-    voice = db.ASSIST / "memory" / "context" / "preferences.md"
     p = (f"You are drafting a {name} message for {USER.name}, {USER.role} at {USER.company}: {USER.his} reply in the conversation below. "
          f"Write it exactly as {USER.first} writes in {name}.\n\n"
          f"# {USER.first}'s voice (follow these rules: the {name.split()[-1]} section and the audience rules, not the email section)\n"
-         + (voice.read_text() if voice.exists() else "") + "\n\n"
+         + soul.voice() + "\n\n"
          + soul.block("replies", level=1) + "\n\n"
          + _remembered(con, instructions, person) +
          "# Company facts (use only when the reply needs them; never volunteer confidential figures to external people)\n" + R.company_facts(db.ASSIST) + "\n\n"

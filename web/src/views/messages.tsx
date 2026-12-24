@@ -5,14 +5,16 @@
 // Direct, Groups, Channels). The open conversation reads like a chat (Sam, 22 Oct 2026): bubbles, his own on the right, date
 // chips that stay in view, and one conversation per person for direct messages however the pulls named them, across Teams and
 // Slack together (Sam, 22 Oct 2026: Gray on both is one conversation; Both | Teams | Slack inside it). The list is just photo,
-// name, the apps and the date. Read state stays in Teams and Slack: SleePO cannot sync it, so it shows none.
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+// name, the apps and the date. The server groups the messages into conversations (assist/conversations.py; Sam, 23 Dec 2026:
+// "Speed up Messages"): the page loads the list, and the newest messages of the one conversation it shows, with earlier ones
+// as he scrolls up. Read state stays in Teams and Slack: SleePO cannot sync it, so it shows none.
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, ChevronDown, ExternalLink, RefreshCw, FileText, Hash, Link2, MessageSquare, Paperclip, PenLine, Search as SearchIcon, Users as UsersIcon } from 'lucide-react'
-import { api, type ChatFull, type MsgItem, type Person } from '@/lib/api'
+import { api, type ChatConv, type ChatMsg, type Person } from '@/lib/api'
 import { cn, hue, usePersisted } from '@/lib/util'
-import { Avatar, Empty, Loading, Markdown, AvatarStack, Segmented } from '@/components/ui'
+import { Avatar, Empty, Markdown, AvatarStack, Segmented, btnClass, Wait } from '@/components/ui'
 import { AssistPill, type PillAction } from '@/components/AssistPill'
 import { openChatThread } from '@/components/Chat'
 import { Logo } from '@/components/Logo'
@@ -20,7 +22,7 @@ import { tidyChat as tidy } from '@/components/ChatMessage'
 import { ListResizer } from '@/components/ListResizer'
 import { TZ, ago, dayKey, hm as time, LOCALE } from '@/lib/time'
 import { usePageTitle, useSearchSync } from '@/lib/nav'
-import { isMe, mentionsMe } from '@/lib/profile'
+import { mentionsMe } from '@/lib/profile'
 import { PersonLink } from '@/components/PersonLink'
 
 const fullWhen = (ts: string) => new Intl.DateTimeFormat(LOCALE, { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ts))
@@ -40,7 +42,7 @@ const isSam = (n: string | null) => mentionsMe(n)   // the user (lib/profile)
 
 // A reviewed file's chip says so, and opens the conversation its review lives in (components/ChatReview.tsx). Reviews start
 // from Review beside a message's bubble, which opens the message in Ask SleePO (Bubble).
-function FullBody({ f, onReviewed }: { f: ChatFull; onReviewed?: (att: number) => void }) {
+function FullBody({ f, onReviewed }: { f: ChatMsg; onReviewed?: (att: number) => void }) {
   const shown = new Set((f.body ?? '').match(/https?:\/\/[^)\s]+/g) ?? [])
   const extra = f.links.filter((l) => !shown.has(l.url))
   return (
@@ -60,7 +62,7 @@ function FullBody({ f, onReviewed }: { f: ChatFull; onReviewed?: (att: number) =
     </div>)
 }
 
-type Kind = 'dm' | 'group' | 'channel'
+type Kind = 'dm' | 'group' | 'meeting' | 'channel'
 type Source = '' | 'teams' | 'slack'
 // Like Slack (Sam, 22 Oct 2026): direct messages with one person, and channels, which here also hold group chats. The list
 // shows them as two sections; the chips under the search narrow it to one.
@@ -71,47 +73,19 @@ const SECTION_LABEL: Record<Section, string> = { dm: 'Direct messages', channel:
 const SECTIONS: Section[] = ['dm', 'channel']
 const SOURCES: [Source, string][] = [['', 'All'], ['teams', 'Teams'], ['slack', 'Slack']]
 const SHOWS: [Show, string][] = [['', 'All'], ['dm', 'Direct messages'], ['channel', 'Channels']]
-const KIND_LABEL: Record<Kind, string> = { dm: 'Direct message', group: 'Group chat', channel: 'Channel' }
-// itemKind: the item's own kind from the pull ('channel' for channel posts) wins over the name, which can look like a DM
-// ("Acme All channel", "Acme Development (Slack bridge)").
-// convKind: the chat's type as the pull stored it (dm | group | channel | meeting), when there is one.
-function kindOf(thread: string, itemKind?: string, convKind?: string | null): Kind {
-  const t = thread.toLowerCase()
-  if (convKind === 'channel' || itemKind === 'channel' || t.startsWith('#') || /\bchannel\b|slack bridge/.test(t)) return 'channel'
-  // named as one person's chat ("1:1 chat Harper Brook", "DM Rowan", "Chat with Gray Selby (…)"): a DM, whatever the pull stored
-  if (/\b1:1\b|^dm\b|^chat with [^,/+]+$|^chat with [^,/+(]+\(/.test(t) && !/\bgroup\b/.test(t)) return 'dm'
-  if (convKind === 'group' || convKind === 'meeting' || /\bgroup\b|\bmeeting chat\b/.test(t) || /\S\s*\/\s*\S+\s*\/\s*\S/.test(t)) return 'group'   // "Gray / Tatum / Sam chat"
-  if (convKind === 'dm') return 'dm'
-  if (t.startsWith('group') || t.startsWith('meeting chat') || /\((group|meeting) chat\)\s*$/.test(t) || /,|\+\s*\d/.test(t)) return 'group'
-  return 'dm'
-}
-// "DM Gray" and "DM Gray Selby" are the same conversation; key on a normalised name.
-const convKey = (source: string, thread: string) => `${source}|${thread.trim().replace(/^DM\s+/i, 'DM ').toLowerCase().replace(/^(dm \S+)\s+\S+$/, '$1')}`
-const convTitle = (thread: string) => thread.trim() === 'DM' ? 'Direct messages (person not recorded)' : thread.replace(/^DM\s+/i, '').replace(/^Group DM\s+/i, '').replace(/^group chat\s+/i, '').replace(/^meeting chat\s+/i, '').replace(/^channel\s+/i, '') || 'Direct message'
-// The pulls name one DM many ways: "DM Gray", "DM: Finley Kirby", "DM with Rowan Lowell", "1:1 chat Ellis Ingram", "Chat with Gray
-// Selby (naming prefix)", "Noel Osborne DM", "Ellis Ingram (DM)". The name, and a trailing "(…)" other than "DM" as its topic.
-const DM_PREFIX = /^(?:dm\s*:?\s*(?:with\s+)?|1:1\s+chat\s+(?:with\s+)?|chat\s*:?\s*(?:with\s+)?|direct\s+message\s+(?:with\s+)?)/i
-function splitDm(thread: string) {
-  let t = thread.trim(), topic = ''
-  const m = t.match(/\s*\(([^)]*)\)\s*$/)
-  if (m) { t = t.slice(0, m.index).trim(); if (!/^dm$/i.test(m[1].trim())) topic = m[1].trim() }
-  // "Harper Brook 1:1", "Gray Selby chat", "Chat: Sam, West Foster", "Sam / Ellis Ingram": the other person's DM
-  const name = t.replace(DM_PREFIX, '').replace(/\s+(dm|1:1|chat)$/i, '').trim()
-  const parts = name.split(/\s*[,/]\s*/).filter((x) => x && !isMe(x))
-  return { name: parts.length === 1 ? parts[0] : name, topic }
-}
-
+const KIND_LABEL: Record<Kind, string> = { dm: 'Direct message', group: 'Group chat', meeting: 'Meeting chat', channel: 'Channel' }
 type App = 'teams' | 'slack'
 const APPS: App[] = ['teams', 'slack']
 const APP_NAME: Record<App, string> = { teams: 'Teams', slack: 'Slack' }
-type Conv = { key: string; sources: Set<App>; kind: Kind; title: string; person?: Person; items: MsgItem[]; topics: Map<number, string>; last: string }
+type Conv = Omit<ChatConv, 'person'> & { person?: Person }
+const PAGE = 80   // messages a conversation opens with, and how many more each scroll to the top brings
 
 function SourceLogo({ source, logos, size = 16 }: { source: string; logos: Record<string, string>; size?: number }) {
   const uri = logos[source]
   return uri ? <img src={uri} alt={source === 'teams' ? 'Teams' : 'Slack'} title={source === 'teams' ? 'Microsoft Teams' : 'Slack'} style={{ width: size, height: size }} className="shrink-0 object-contain" />
-    : <span className="text-[11px] text-ink3">{source}</span>
+    : <span className="text-[12px] text-ink3">{source}</span>
 }
-const KindIcon = ({ kind, size = 13 }: { kind: Kind; size?: number }) => kind === 'channel' ? <Hash size={size} aria-hidden className="shrink-0 text-ink2" /> : kind === 'group' ? <UsersIcon size={size} aria-hidden className="shrink-0 text-ink2" /> : <MessageSquare size={size} aria-hidden className="shrink-0 text-ink2" />
+const KindIcon = ({ kind, size = 13 }: { kind: Kind; size?: number }) => kind === 'channel' ? <Hash size={size} aria-hidden className="shrink-0 text-ink2" /> : kind === 'group' || kind === 'meeting' ? <UsersIcon size={size} aria-hidden className="shrink-0 text-ink2" /> : <MessageSquare size={size} aria-hidden className="shrink-0 text-ink2" />
 
 // Refresh: pull Teams and Slack now (Sam, 22 Oct 2026). The server runs the same connector pull as the morning refresh, in
 // the background (minutes); this polls it, then reloads the conversations. "pulled 2 h ago" says how fresh they are.
@@ -122,7 +96,7 @@ function ChatRefresh() {
   const was = useRef(false)
   const d = st.data
   useEffect(() => {   // a run just ended: reload what it brought in
-    if (was.current && d && !d.running) for (const k of ['items', 'chat', 'today', 'loops']) qc.invalidateQueries({ queryKey: [k] })
+    if (was.current && d && !d.running) for (const k of ['msgs', 'today', 'loops']) qc.invalidateQueries({ queryKey: [k] })
     was.current = !!d?.running
   }, [d?.running]) // eslint-disable-line react-hooks/exhaustive-deps
   const run = async () => {
@@ -132,87 +106,34 @@ function ChatRefresh() {
   const note = err || (d?.running ? '' : d?.finished && d.note ? d.note : d?.last ? ago(d.last) : '')
   return (
     <>
-      <span className={cn('ml-auto min-w-0 truncate text-[12px]', err || d?.ok === false ? 'text-hot' : 'text-ink3')} title={d?.note || (d?.last ? `Teams and Slack last pulled ${new Date(d.last).toLocaleString(LOCALE)}` : '')}>{note}</span>
+      <span className={cn('ml-auto min-w-0 truncate text-[12px]', err || d?.ok === false ? 'text-hot' : 'text-ink3')} title={d?.note || (d?.last ? `Teams and Slack last pulled ${new Date(d.last).toLocaleString(LOCALE, { timeZone: TZ })}` : '')}>{note}</span>
       <button onClick={run} disabled={!!d?.running} title={d?.running ? 'Pulling Teams and Slack: usually under a minute' : 'Pull new Teams and Slack messages now (usually under a minute; read only)'}
         className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[12.5px] font-medium text-ink transition-colors hover:bg-panel2 disabled:opacity-60">
-        <RefreshCw size={13} aria-hidden className={cn(d?.running && 'animate-spin')} />{d?.running ? 'Pulling…' : 'Refresh'}</button>
+        <RefreshCw size={13} aria-hidden className={cn(d?.running && 'animate-spin')} />{d?.running ? 'Checking…' : 'Check messages'}</button>
     </>
   )
 }
 
 export function Messages({ open }: { open?: number; review?: number } = {}) {   // review: an older link's ?review=, no longer used
-  const teams = useQuery({ queryKey: ['items', 'teams'], queryFn: () => api.items('teams') })
-  const slack = useQuery({ queryKey: ['items', 'slack'], queryFn: () => api.items('slack') })
   const meta = useQuery({ queryKey: ['meta'], queryFn: api.meta })
   const people = useQuery({ queryKey: ['people'], queryFn: api.people })
-  const full = useQuery({ queryKey: ['chat'], queryFn: api.chat })
   const [st, setSt] = usePersisted('assist-msgs-v4', { source: '' as Source, show: '' as Show, noise: false, folded: [] as Section[] })
+  const [typed, setTyped] = useState('')   // what the search box holds; q follows it once he pauses, because the server searches
   const [q, setQ] = useState('')
+  useEffect(() => { const t = setTimeout(() => setQ(typed.trim()), typed.trim() ? 180 : 0); return () => clearTimeout(t) }, [typed])
   const [sel, setSel] = useState<string | null>(null)
   const [listW, setListW] = usePersisted<number>('assist-messages-list-width', 0)   // dragged like the Inbox's list; 0: the default
 
+  const qc = useQueryClient()
+  const listQuery = useCallback((noise: boolean, find: string) => ({ queryKey: ['msgs', 'list', noise, find], queryFn: () => api.conversations(noise, find) }), [])
+  const list = useQuery({ ...listQuery(st.noise, q), placeholderData: keepPreviousData })
   const byName = useMemo(() => new Map((people.data ?? []).flatMap((p) => [[p.name.toLowerCase(), p], [p.name.split(' ')[0].toLowerCase(), p]] as const)), [people.data])
   const person = (n: string | null) => (n ? byName.get(n.toLowerCase()) ?? byName.get(n.split(' ')[0].toLowerCase()) : undefined)
-  // for merging DMs only a sure match counts: the full name, or a first name nobody else has
-  const surePerson = useMemo(() => {
-    const ps = (people.data ?? []).filter((p) => p.status !== 'me' && !isSam(p.name))
-    const full = new Map(ps.map((p) => [p.name.toLowerCase(), p]))
-    const firsts = new Map<string, Person[]>()
-    for (const p of ps) { const f = p.name.split(' ')[0].toLowerCase(); firsts.set(f, [...(firsts.get(f) ?? []), p]) }
-    return (n: string) => { const k = n.toLowerCase(); const one = firsts.get(k); return full.get(k) ?? (!k.includes(' ') && one?.length === 1 ? one[0] : undefined) }
-  }, [people.data])
-
-  const grouped = useMemo(() => {
-    const m = new Map<string, Conv>()
-    for (const it of [...(teams.data ?? []), ...(slack.data ?? [])]) {
-      if (!full.data?.[it.id]) continue   // only a summary is stored for it: not a message
-      if (!st.noise && it.noise) continue
-      const thread = it.thread || (it.source_id === 'slack' ? 'Slack' : 'Teams')
-      const kind = kindOf(thread, it.kind, it.conv_kind)
-      let k = convKey(it.source_id, thread), title = convTitle(thread), topic = '', p: Person | undefined
-      // a direct message with a known person is one conversation across Teams and Slack
-      if (kind === 'dm') { const d = splitDm(thread); p = d.name ? surePerson(d.name) : undefined; if (p) { k = `dm|${p.id}`; title = p.name; topic = d.topic } }
-      // a group or meeting chat is one conversation by its id, under one title (the server's conv_title: its topic, else who
-      // writes in it), however each pull named it (Sam, 17 Nov 2026: one chat had nine names, so nine rows; assist/chatsync.py)
-      else if (kind === 'group' && it.conv_id && it.conv_title) { k = `${it.source_id}|chat|${it.conv_id}`; title = it.conv_title }
-      let c = m.get(k)
-      if (!c) { c = { key: k, sources: new Set(), kind, title, person: p, items: [], topics: new Map(), last: it.ts }; m.set(k, c) }
-      c.sources.add(it.source_id as App)
-      c.items.push(it)
-      if (topic) c.topics.set(it.id, topic)
-      if (it.ts > c.last) c.last = it.ts
-      if (!c.person && kind === 'dm' && title.length > c.title.length) c.title = title
-    }
-    // Two pulls can store one message twice (Slack's own id and a made-up one): show it once. The same message is the same
-    // sender in the same app at the same second, or with the same text (20+ characters) within five minutes. The copy kept is
-    // the one that links back to the app; a link to the other opens it.
-    const alias = new Map<number, number>()
-    const bodyOf = (i: MsgItem) => (full.data?.[i.id]?.body ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
-    const better = (x: MsgItem, y: MsgItem) => Number(!!x.url) - Number(!!y.url)
-    for (const c of m.values()) {
-      c.items.sort((a, b) => a.ts.localeCompare(b.ts))
-      const kept: MsgItem[] = []
-      for (const i of c.items) {
-        const t = Date.parse(i.ts), exact = !dateOnly(i.ts) && !i.ts.endsWith(':00Z'), b = bodyOf(i)
-        let j = kept.length - 1
-        for (; j >= 0 && t - Date.parse(kept[j].ts) <= 5 * 60_000; j--) {
-          const k = kept[j]
-          if (k.source_id === i.source_id && k.from_name === i.from_name && ((exact && k.ts === i.ts) || (b.length >= 20 && bodyOf(k) === b))) break
-        }
-        const twin = j >= 0 && t - Date.parse(kept[j].ts) <= 5 * 60_000 ? kept[j] : undefined
-        if (!twin) kept.push(i)
-        else if (better(i, twin) > 0) { kept[j] = i; alias.set(twin.id, i.id) }
-        else alias.set(i.id, twin.id)
-      }
-      c.items = kept
-    }
-    return { list: [...m.values()].sort((a, b) => b.last.localeCompare(a.last)), alias }
-  }, [teams.data, slack.data, st.noise, surePerson, full.data])
-  const convs = grouped.list
-
-  const re = q.trim() ? new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null
-  const shown = convs.filter((c) => (!st.source || c.sources.has(st.source)) && (!st.show || sectionOf(c.kind) === st.show)
-    && (!re || re.test(c.title) || c.items.some((i) => re.test([i.subject, i.text, i.from_name, full.data?.[i.id]?.body].join(' ')))))
+  const convs = useMemo<Conv[]>(() => {
+    const byId = new Map((people.data ?? []).map((p) => [p.id, p]))
+    return (list.data?.conversations ?? []).map((c) => ({ ...c, person: c.person ? byId.get(c.person) : undefined }))
+  }, [list.data, people.data])
+  const shown = convs.filter((c) => (!st.source || c.apps[st.source]) && (!st.show || sectionOf(c.kind) === st.show))
   // nothing chosen: the first conversation as the list shows it (direct messages first, unless folded)
   const order = SECTIONS.filter((x) => !st.folded.includes(x)).flatMap((x) => shown.filter((c) => sectionOf(c.kind) === x))
   const cur = shown.find((c) => c.key === sel) ?? order[0] ?? shown[0]
@@ -220,84 +141,119 @@ export function Messages({ open }: { open?: number; review?: number } = {}) {   
   // inside a conversation on both apps: Both, Teams or Slack. It opens on the app chosen at the top, or Both.
   const [viewFor, setViewFor] = useState<{ key: string; v: Source } | null>(null)
   const view: Source = cur && viewFor?.key === cur.key ? viewFor.v : st.source
+  // the open conversation's messages: the newest ones, more as he scrolls up (want), and back to a linked message (hit)
+  const [hit, setHit] = useState<{ key: string; id: number } | null>(null)
+  const hitId = hit && hit.key === cur?.key ? hit.id : null
+  const [want, setWant] = useState<{ key: string; n: number }>({ key: '', n: PAGE })
+  const limit = want.key === cur?.key ? want.n : PAGE
+  const conv = useQuery({
+    queryKey: ['msgs', 'conv', cur?.key ?? '', st.noise, q, view, limit, hitId], enabled: !!cur,
+    queryFn: () => api.conversation(cur!.key, { noise: st.noise, q, app: view, limit, include: hitId }),
+    placeholderData: (prev) => (prev?.key === cur?.key ? prev : undefined),   // while more loads, never another conversation's
+  })
   // Review beside a bubble (Sam, 29 Oct 2026): the message, its files and their context open in Ask SleePO, which waits for
   // what he wants done (assist/message_chat.py); Reviewed on a file's chip reopens the conversation its review lives in
   const [reviewErr, setReviewErr] = useState('')
   const [opening, setOpening] = useState<number | null>(null)
-  const inChat = async (f: () => Promise<{ thread: string }>) => {
+  const inChat = useCallback(async (f: () => Promise<{ thread: string }>) => {
     setReviewErr('')
     try { openChatThread((await f()).thread) } catch (e) { setReviewErr(e instanceof Error ? e.message : String(e)) }
-  }
-  const openMessage = async (item: number) => { setOpening(item); await inChat(() => api.messageChat(item)); setOpening(null) }
-  const openReview = (att: number) => inChat(() => api.reviewChat(att))
+  }, [])
+  const openMessage = useCallback(async (item: number) => { setOpening(item); await inChat(() => api.messageChat(item)); setOpening(null) }, [inChat])
+  const openReview = useCallback((att: number) => { inChat(() => api.reviewChat(att)) }, [inChat])
 
   // Back returns here (lib/nav.ts, the header's Back button): the address keeps the open conversation as ?open=<its newest
   // message>, replacing the entry, and the page names it for the Back label.
   // Until a link in the address has opened its conversation, the address is left alone (the first conversation in the list
   // would otherwise overwrite it on load, and the two would fight).
   const opened = useRef<number | undefined>(undefined)
-  const newest = cur ? cur.items[cur.items.length - 1]?.id ?? null : null
+  const newest = cur?.newest ?? null
   useSearchSync('open', open && opened.current !== open ? open : newest)
   usePageTitle(cur?.title)
   // A link to one message (?open=<item id>, from the brief, open items, search, or Back): open its conversation and show it.
   // The address catching up with the conversation on screen is not a link. A conversation's newest message is where it
   // opens anyway, so only an earlier message is scrolled to and ringed.
-  const [hitId, setHitId] = useState<number | null>(null)
+  const looking = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (!open || opened.current === open || !teams.data || !slack.data || !full.data) return
+    if (!open || opened.current === open || looking.current === open || !list.data) return
     if (open === newest) { opened.current = open; return }
-    const target = grouped.alias.get(open) ?? open
-    const c = convs.find((x) => x.items.some((i) => i.id === target))
-    if (!c) { if (!st.noise) setSt({ ...st, noise: true }); return }   // maybe filtered as noise: show noise, then try again
-    opened.current = open
-    if ((st.source && !c.sources.has(st.source)) || (st.show && st.show !== sectionOf(c.kind))) setSt({ ...st, source: '', show: '' })
-    if (st.folded.includes(sectionOf(c.kind))) setSt({ ...st, folded: st.folded.filter((x) => x !== sectionOf(c.kind)) })   // unfold its section
-    setQ(''); setSel(c.key); setViewFor({ key: c.key, v: '' })
-    const last = c.items[c.items.length - 1]?.id === target
-    setHitId(last ? null : target)
-    if (!last) setTimeout(() => { pinned.current = false; document.getElementById(`msg-${target}`)?.scrollIntoView({ block: 'center' }) }, 80)
-  }, [open, convs]) // eslint-disable-line react-hooks/exhaustive-deps
+    looking.current = open
+    ;(async () => {
+      try {
+        const at = await api.findMessage(open, st.noise)
+        const noise = st.noise || at.noise   // a bot's or notification's message: show those too
+        const all = await qc.fetchQuery(listQuery(noise, ''))   // in hand before it is chosen, or the first one would win
+        const c = all.conversations.find((x) => x.key === at.key)
+        if (looking.current !== open || !c) return
+        const sec = sectionOf(c.kind), clear = (st.source && !c.apps[st.source]) || (st.show && st.show !== sec)
+        setSt({ ...st, noise, folded: st.folded.filter((x) => x !== sec), ...(clear && { source: '' as Source, show: '' as Show }) })
+        setTyped(''); setQ(''); setSel(c.key); setViewFor({ key: c.key, v: '' })
+        const last = c.newest === at.item
+        if (!last) pinned.current = false
+        setHit(last ? null : { key: c.key, id: at.item })
+      } catch { /* a message SleePO no longer holds: the page stays on what it shows */ }
+      finally { if (looking.current === open) { looking.current = undefined; opened.current = open } }
+    })()
+  }, [open, list.data, newest]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Open each conversation at the latest message, and stay pinned to the bottom while full bodies load in,
   // unless Sam has scrolled up to read.
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
-  useLayoutEffect(() => { pinned.current = true }, [cur?.key])
+  const before = useRef<{ key: string; first: number; y: number } | null>(null)   // where the oldest message on screen was when earlier ones were asked for
+  const ringed = useRef<number | null>(null)
+  const msgs = conv.data?.key === cur?.key ? conv.data?.items ?? [] : []
+  useLayoutEffect(() => { if (!hitId) pinned.current = true }, [cur?.key]) // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = scroller.current
-    if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [cur?.key, cur?.items.length, full.data, q, view])
+    if (!el || !msgs.length) return
+    const b = before.current
+    if (hitId && ringed.current !== hitId) {
+      const at = document.getElementById(`msg-${hitId}`)
+      if (at) { ringed.current = hitId; pinned.current = false; at.scrollIntoView({ block: 'center' }) }
+    } else if (pinned.current) el.scrollTop = el.scrollHeight
+    else if (b && b.key === cur?.key && b.first !== msgs[0].id) el.scrollTop += (document.getElementById(`msg-${b.first}`)?.getBoundingClientRect().top ?? b.y) - b.y   // earlier ones came in above: stay on the same message
+    if (b && b.first !== msgs[0].id) before.current = null
+  }, [cur?.key, conv.data, q, view]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!hitId) ringed.current = null }, [hitId])
+  const earlier = conv.data?.key === cur?.key && !conv.isPlaceholderData ? conv.data?.earlier ?? 0 : 0
+  const showEarlier = () => {
+    const el = scroller.current
+    if (!el || !cur || !earlier || conv.isFetching || !msgs.length) return
+    before.current = { key: cur.key, first: msgs[0].id, y: document.getElementById(`msg-${msgs[0].id}`)?.getBoundingClientRect().top ?? 0 }
+    setWant({ key: cur.key, n: msgs.length + PAGE })
+  }
 
-  if (!teams.data || !slack.data || !meta.data || !full.data) return <Loading />
+  if (list.isError && !list.data) return <div className="p-6 text-[13.5px]"><p role="alert" className="text-hot">The conversations could not be loaded.</p>
+    <button onClick={() => list.refetch()} className={btnClass('outline', 'sm', 'mt-3')}>Try again</button></div>
+  if (!list.data || !meta.data) return <Wait q={list.data ? meta : list} className="px-4" />
   const today = meta.data.built_iso
   const logos = meta.data.logos
-  const hiddenNoise = st.noise ? 0 : [...teams.data, ...slack.data].filter((i) => i.noise && full.data?.[i.id] && (!st.source || i.source_id === st.source)).length
-  const msgs = cur ? cur.items.filter((i) => (!view || i.source_id === view) && (!re || re.test([i.subject, i.text, i.from_name, full.data?.[i.id]?.body].join(' ')) || re.test(cur.title))) : []
+  const hiddenNoise = st.noise ? 0 : st.source ? list.data.hidden[st.source] : list.data.hidden.teams + list.data.hidden.slack
   const dk = (ts: string) => (undated(ts) ? 'undated' : dayKey(ts))
   const days = [...new Set(msgs.map((i) => dk(i.ts)))]
-  const srcs = cur ? APPS.filter((a) => cur.sources.has(a)) : []
+  const srcs = cur ? APPS.filter((a) => cur.apps[a]) : []
   const both = srcs.length > 1
   const mixed = both && !view   // both apps on screen: each run says which one it is in
-  const linkOf = (a: App) => cur && [...cur.items].reverse().find((i) => i.source_id === a && i.url)?.url
-  const latest = cur ? [...cur.items].reverse().find((i) => !view || i.source_id === view) : undefined   // what the reply pill works on
+  const linkOf = (a: App) => cur?.apps[a]?.link
+  const latest = cur ? (view ? cur.apps[view]?.newest : cur.newest) : undefined   // what the reply pill works on
 
   // Who is in a conversation: senders other than Sam, most active first (for the stacked avatars).
   const members = (c: Conv) => {
-    const n = new Map<string, number>()
-    for (const i of c.items) if (i.from_name && !isSam(i.from_name)) n.set(i.from_name, (n.get(i.from_name) ?? 0) + 1)
+    const n = [...c.senders]
     // group chats are often named after their members ("Kai, Mark, Sam (group chat)"): include those who have not posted yet
     if (c.kind === 'group') for (const raw of c.title.replace(/\((group|meeting) chat\)\s*$/i, '').split(/,|\band\b/)) {
       const nm = raw.replace(/\+\s*\d+.*$/, '').trim()
       const p = nm && person(nm)
-      if (p && !isSam(p.name) && ![...n.keys()].some((k) => k.split(' ')[0] === p.name.split(' ')[0])) n.set(p.name, 0)
+      if (p && !isSam(p.name) && !n.some((k) => k.split(' ')[0] === p.name.split(' ')[0])) n.push(p.name)
     }
-    return [...n.entries()].sort((x, y) => y[1] - x[1]).map(([name]) => name)
+    return n
   }
   const chip = (on: boolean) => cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12.5px] font-medium transition-colors', on ? 'border-ink bg-ink text-bg' : 'border-line text-ink hover:border-ink')
   const curMembers = cur && cur.kind !== 'dm' ? members(cur) : []
 
   const row = (c: Conv) => {
-    const p = c.person ?? (c.kind === 'dm' ? person(c.title) : undefined)
+    const p = c.person ?? (c.title.endsWith(' (you)') ? people.data?.find((x) => x.status === 'me') : undefined)   // the server matched it already: never guess by first name
     const ms = !p && c.kind !== 'dm' ? members(c) : []
     const on = cur?.key === c.key
     const face = (n: string, cls: string) => <span className={cn('absolute rounded-full ring-2', on ? 'ring-accentbg' : 'ring-panel', cls)}><Avatar p={person(n) ?? { name: n, avatar: '' }} size={19} /></span>
@@ -308,8 +264,8 @@ export function Messages({ open }: { open?: number; review?: number } = {}) {   
           : ms.length > 1 ? <span className="relative size-7 shrink-0">{face(ms[0], 'left-0 top-0')}{face(ms[1], 'bottom-0 right-0')}</span>
           : <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-line bg-panel2"><KindIcon kind={c.kind} /></span>}
         <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">{c.title}</span>
-        <span className="flex shrink-0 items-center gap-1">{APPS.filter((x) => c.sources.has(x)).map((x) => <SourceLogo key={x} source={x} logos={logos} size={12} />)}</span>
-        <span className="w-[44px] shrink-0 text-right text-[11.5px] tabular-nums text-ink3">{short(c.last, today)}</span>
+        <span className="flex shrink-0 items-center gap-1">{APPS.filter((x) => c.apps[x]).map((x) => <SourceLogo key={x} source={x} logos={logos} size={12} />)}</span>
+        <span className="w-[44px] shrink-0 text-right text-[12px] tabular-nums text-ink3">{short(c.last, today)}</span>
       </button>)
   }
   return (
@@ -327,7 +283,7 @@ export function Messages({ open }: { open?: number; review?: number } = {}) {   
           </div>
           <label className="relative mt-2.5 block">
             <SearchIcon size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink3" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search messages, people" aria-label="Search messages"
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search messages, people" aria-label="Search messages"
               className="w-full rounded-full border border-line bg-bg py-1.5 pl-8 pr-3 text-[13px] text-ink outline-none transition-colors placeholder:text-ink3 focus:border-ink" />
           </label>
           <div role="radiogroup" aria-label="Show" className="flex flex-wrap gap-1.5 py-2.5">
@@ -374,37 +330,39 @@ export function Messages({ open }: { open?: number; review?: number } = {}) {   
             </div>
             {both && <Segmented label="App" value={view} onChange={(k) => setViewFor({ key: cur.key, v: k })}
               options={(['', ...srcs] as Source[]).map((k) => [k, <>{k ? <><SourceLogo source={k} logos={logos} size={13} />{APP_NAME[k]}</> : 'Both'}
-                <span className="text-[11px] tabular-nums text-ink3">{k ? cur.items.filter((i) => i.source_id === k).length : cur.items.length}</span></>] as const)} />}
+                <span className="text-[12px] tabular-nums text-ink3">{k ? cur.apps[k as App]?.count : cur.count}</span></>] as const)} />}
             {(view ? [view as App] : srcs).map((a) => { const url = linkOf(a); return url && (
               <a key={a} href={url} target="_blank" rel="noopener" title={`Open this conversation in ${APP_NAME[a]}`}
                 className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-ink no-underline transition-colors hover:bg-panel2 active:bg-line">
                 <SourceLogo source={a} logos={logos} size={13} /><ExternalLink size={12} aria-hidden /><span className="sr-only">Open in {APP_NAME[a]}</span></a>) })}
           </header>
-          <div ref={scroller} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }} className="flex-1 overflow-auto">
+          <div ref={scroller} onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; if (el.scrollTop < 300 && !pinned.current) showEarlier() }} className="flex-1 overflow-auto [overflow-anchor:none]">
             <div className="mx-auto max-w-[820px] px-4 pb-4 md:px-6">
+              {earlier > 0 && <div className="pt-3 text-center"><button onClick={showEarlier} className={btnClass('ghost', 'sm')}>Show earlier messages<span className="tabular-nums text-ink3">{earlier.toLocaleString(LOCALE)}</span></button></div>}
               {days.map((d) => {
                 const day = msgs.filter((i) => dk(i.ts) === d)
                 return (
                   <section key={d} aria-label={dayChip(d, today)}>
                     {/* the date stays in view while its messages scroll under it */}
                     <div className="sticky top-0 z-[1] flex justify-center pb-0.5 pt-2">
-                      <span className="rounded-full border border-line bg-panel px-2.5 py-px text-[11px] font-medium text-ink2 shadow-sm">{dayChip(d, today)}</span>
+                      <span className="rounded-full border border-line bg-panel px-2.5 py-px text-[12px] font-medium text-ink2 shadow-sm">{dayChip(d, today)}</span>
                     </div>
                     {day.map((i, n) => {
                       const prev = n > 0 ? day[n - 1] : undefined
-                      const topic = cur.topics.get(i.id) ?? ''
-                      const newTopic = !!topic && topic !== (prev ? cur.topics.get(prev.id) ?? '' : '')
+                      const topic = i.topic
+                      const newTopic = !!topic && topic !== (prev?.topic ?? '')
                       // a run: the same sender, within ten minutes, same topic; the name and avatar show once
                       const first = !prev || prev.from_name !== i.from_name || newTopic || Date.parse(i.ts) - Date.parse(prev.ts) > 10 * 60_000
                         || (mixed && prev.source_id !== i.source_id)   // a run stays in one app
                       return <Fragment key={i.id}>
-                        {newTopic && <div className="mt-2 text-center text-[11px] text-ink3">{topic}</div>}
-                        <Bubble i={i} f={full.data?.[i.id]} first={first} p={person(i.from_name)} hit={i.id === hitId} src={mixed ? <SourceLogo source={i.source_id} logos={logos} size={12} /> : undefined} onOpen={openMessage} opening={opening === i.id} onReviewed={openReview} />
+                        {newTopic && <div className="mt-2 text-center text-[12px] text-ink3">{topic}</div>}
+                        <Bubble i={i} first={first} p={person(i.from_name)} hit={i.id === hitId} logos={mixed ? logos : undefined} onOpen={openMessage} opening={opening === i.id} onReviewed={openReview} />
                       </Fragment>
                     })}
                   </section>)
               })}
-              {msgs.length === 0 && <div className="pt-6"><Empty>No messages match.</Empty></div>}
+              {conv.isError && !msgs.length ? <p role="alert" className="pt-6 text-center text-[13px] text-hot">This conversation could not be loaded. <button onClick={() => conv.refetch()} className="font-medium underline">Try again</button></p>
+                : conv.data && !conv.isPlaceholderData && msgs.length === 0 && <div className="pt-6"><Empty>No messages match.</Empty></div>}
               {reviewErr && <p role="alert" className="mt-2 text-center text-[12.5px] text-hot">{reviewErr}</p>}
             </div>
           </div>
@@ -414,8 +372,8 @@ export function Messages({ open }: { open?: number; review?: number } = {}) {   
           {srcs.length > 0 && <div className="border-t border-line bg-panel py-2.5 pl-4 pr-20">{/* clear of the floating Ask SleePO button */}
             {/* the context it passes (components/AssistContext.tsx): this conversation's latest message in the app on screen, so the
                 chat holds the conversation, shows its chip (who, and the latest message) and writes the reply for that app */}
-            <AssistPill key={cur.key} className="mx-auto max-w-[820px]" target={latest ? { kind: 'message', ref: String(latest.id) } : null}
-              {...replyPill(cur.person?.name.split(' ')[0])} note="Opens in Ask SleePO · nothing is sent" />
+            <AssistPill key={cur.key} className="mx-auto max-w-[820px]" target={latest ? { kind: 'message', ref: String(latest) } : null}
+              {...replyPill(cur.person?.name.split(' ')[0])} />
           </div>}
         </> : <div className="grid h-full place-items-center p-6 text-[13.5px] text-ink2">Select a conversation.</div>}
       </section>
@@ -448,14 +406,15 @@ function replyPill(first?: string) {
 // right in pale volt (msg-mine). A message that is nothing but emoji shows large, without a bubble. The time is on the first
 // of a run, and on hover.
 const EMOJI_ONLY = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|\uFE0F|\u200D|\s){1,16}$/u
-function Bubble({ i, f, first, p, hit, src, onOpen, opening, onReviewed }: { i: MsgItem; f?: ChatFull; first: boolean; p?: Person; hit: boolean; src?: ReactNode
+const Bubble = memo(function Bubble({ i, first, p, hit, logos, onOpen, opening, onReviewed }: { i: ChatMsg; first: boolean; p?: Person; hit: boolean; logos?: Record<string, string>   // logos: both apps are on screen
   onOpen?: (item: number) => void; opening?: boolean; onReviewed?: (att: number) => void }) {
   const mine = isSam(i.from_name)
+  const src = logos && <SourceLogo source={i.source_id} logos={logos} size={12} />
   const app = i.source_id === 'slack' ? 'Slack' : 'Teams'
   const t = !dateOnly(i.ts) && !undated(i.ts) && time(i.ts) !== '00:00' ? time(i.ts) : ''
-  const raw = (f?.body ?? '').trim()
-  const emoji = !!f && !f.attachments.length && EMOJI_ONLY.test(raw) && /\p{Extended_Pictographic}/u.test(raw)
-  const content = f && <FullBody f={f} onReviewed={onReviewed} />
+  const raw = (i.body ?? '').trim()
+  const emoji = !i.attachments.length && EMOJI_ONLY.test(raw) && /\p{Extended_Pictographic}/u.test(raw)
+  const content = <FullBody f={i} onReviewed={onReviewed} />
   // on hover, beside the bubble: open the message in Ask SleePO, which waits for Sam to say what to do with it. Drawn as a
   // small copy of the assistant's own badge (Sam, 29 Oct 2026: "look like the assistant icon"): the volt circle with the
   // SleePO face, which snores while the conversation opens.
@@ -473,7 +432,7 @@ function Bubble({ i, f, first, p, hit, src, onOpen, opening, onReviewed }: { i: 
   if (mine) return (
     <div id={`msg-${i.id}`} className={cn('group flex justify-end', first ? 'mt-2' : 'mt-0.5', i.noise && 'opacity-55')}>
       <div className="flex min-w-0 max-w-[85%] flex-col items-end">
-        {first && <div className="mb-0.5 flex items-center gap-1.5 px-1 text-[11px] text-ink3">{src}You{t && ` · ${t}`}</div>}
+        {first && <div className="mb-0.5 flex items-center gap-1.5 px-1 text-[12px] text-ink3">{src}You{t && ` · ${t}`}</div>}
         <div className="flex items-end gap-1">{open}{review}{bubble(cn('msg-mine', first && 'rounded-tr-md'))}</div>
       </div>
     </div>)
@@ -484,10 +443,10 @@ function Bubble({ i, f, first, p, hit, src, onOpen, opening, onReviewed }: { i: 
       <div className="flex min-w-0 max-w-[85%] flex-col items-start">
         {first && <div className="mb-0.5 flex items-baseline gap-2 px-1">
           {p ? <Link to="/people/$id" params={{ id: p.id }} className="msg-name text-[12px] font-semibold no-underline hover:underline">{name}</Link> : <span className="msg-name text-[12px] font-semibold">{name}</span>}
-          {t && <span className="text-[11.5px] tabular-nums text-ink3">{t}</span>}
+          {t && <span className="text-[12px] tabular-nums text-ink3">{t}</span>}
           {src && <span className="self-center">{src}</span>}
         </div>}
         <div className="flex max-w-full items-end gap-1">{bubble(cn('msg-them', first && 'rounded-tl-md'))}{review}{open}</div>
       </div>
     </div>)
-}
+})

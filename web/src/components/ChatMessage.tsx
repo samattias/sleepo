@@ -26,7 +26,7 @@ export function MessageCard({ item }: { item: number }) {
   const p = (people.data ?? []).find((x) => x.name.toLowerCase() === name.toLowerCase())
   return (
     <div className="my-2 overflow-hidden rounded-xl border border-line bg-panel">
-      <div className="flex items-center gap-1.5 border-b border-line2 px-3 py-1.5 text-[11.5px] text-ink2">
+      <div className="flex items-center gap-1.5 border-b border-line2 px-3 py-1.5 text-[12px] text-ink2">
         {logo ? <img src={logo} alt="" className="size-3.5 shrink-0 object-contain" /> : null}
         <span className="min-w-0 flex-1 truncate">{app} · {m.conversation || 'a conversation'}</span>
         {m.link && <a href={m.link} target="_blank" rel="noopener" className="inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-ink2 no-underline hover:bg-panel2 hover:text-ink">
@@ -36,7 +36,7 @@ export function MessageCard({ item }: { item: number }) {
         <PersonLink id={p?.id} photo className="self-start"><Avatar p={p ?? { name, avatar: '' }} size={28} /></PersonLink>
         <div className="min-w-0 flex-1">
           <div className="mb-0.5 flex items-baseline gap-2"><PersonLink id={p?.id}><span className="msg-name text-[12px] font-semibold">{name}</span></PersonLink>
-            <span className="text-[11.5px] tabular-nums text-ink3">{when(m.sent_at)}</span></div>
+            <span className="text-[12px] tabular-nums text-ink3">{when(m.sent_at)}</span></div>
           <div className="msg-them inline-block max-w-full rounded-2xl rounded-tl-md px-3 py-1.5 text-[13px] leading-snug [overflow-wrap:anywhere] [&_.md_p]:my-0.5 [&_.md>*:first-child]:mt-0 [&_.md>*:last-child]:mb-0">
             <div className="md"><Markdown>{tidyChat(m.body || '')}</Markdown></div>
           </div>
@@ -49,7 +49,7 @@ export function MessageCard({ item }: { item: number }) {
                 {a.url ? <a href={a.url} target="_blank" rel="noopener" title={a.read ? 'Open the file · SleePO has read it' : 'Open the file · SleePO has not read it'}
                   className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-0.5 text-[12.5px] font-normal no-underline hover:border-ink">{inner}</a>
                   : <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-0.5 text-[12.5px]">{inner}</span>}
-                {a.review && <span className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-ink3"><Sparkles size={11} aria-hidden />Reviewed · {a.review.comments} comment{a.review.comments === 1 ? '' : 's'}</span>}
+                {a.review && <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-ink3"><Sparkles size={11} aria-hidden />Reviewed · {a.review.comments} comment{a.review.comments === 1 ? '' : 's'}</span>}
               </span>
             })}
           </div>}

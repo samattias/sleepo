@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SleePO · Live demo</title>
+<meta name="description" content="Try SleePO in your browser: the real app, on a recorded morning at an invented company. Nothing to install.">
+<!-- SHARE -->
+<meta name="theme-color" content="#06070a">
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Unbounded:wght@700&display=swap" rel="stylesheet">
+<style>
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: #06070a; color: #f2f3f5; font: 14px/1.45 Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+header { flex: none; display: flex; align-items: center; gap: 8px 20px; padding: 10px 14px 8px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; color: inherit; font: 700 16px Unbounded, sans-serif; text-decoration: none; }
+.brand img { border-radius: 5px; }
+ol { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; white-space: nowrap; }
+ol button { display: flex; align-items: center; gap: 7px; padding: 6px 13px 6px 7px; border-radius: 99px; color: #c9ccd3; transition: background-color .2s, color .2s; }
+ol button b { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 99px; background: #23252d; color: #f2f3f5; font-size: 12px; font-weight: 600; }
+ol button:hover { background: #1a1c23; color: #fff; }
+ol button[aria-current] { background: #23252d; color: #fff; }
+ol button[aria-current] b, .go { background: #c8ff00; color: #0a0a0a; }
+.go { margin-left: auto; padding: 7px 16px; border-radius: 99px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.go:hover { background: #d4ff3a; }
+#say { flex: none; display: flex; align-items: center; gap: 6px 14px; min-height: 40px; margin: 0; padding: 0 16px 10px; color: #dfe1e6; }
+#say button { flex: none; padding: 5px 13px; border: 1px solid #565a66; border-radius: 99px; color: #fff; font-weight: 500; }
+#say button:hover { border-color: #c8ff00; color: #c8ff00; }
+#say[hidden], #say button[hidden] { display: none; }
+iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #fafafa; border-radius: 14px 14px 0 0; }
+:focus-visible { outline: 2px solid #c8ff00; outline-offset: 2px; }
+@media (max-width: 820px) {
+  header { flex-wrap: wrap; padding: 9px 10px 7px; }
+  nav { order: 3; width: 100%; }
+  #say { padding: 0 12px 9px; font-size: 13px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="../" title="About SleePO"><img src="./favicon.svg" width="26" height="26" alt="">SleePO</a>
+  <nav aria-label="The tour"><ol></ol></nav>
+  <a class="go" href="../#install">Get SleePO</a>
+</header>
+<p id="say" role="status"><span></span><button hidden></button></p>
+<noscript><p style="padding:0 16px 24px">The demo needs JavaScript. <a href="../" style="color:#c8ff00">Read about SleePO instead.</a></p></noscript>
+<iframe title="SleePO, the app, on an invented company"></iframe>
+<script>
+// The tour: where each step opens the app, what it says, and what it can do for the visitor there (page.js: window.demo)
+const STEPS = [
+  { name: 'The morning', at: '#/', say: 'The real app, on one recorded morning at an invented company. Jamie runs product there. SleePO has read the mail, the chats and the calls: this is what needs Jamie first. Click anything.' },
+  { name: 'A reply, written', at: '#/inbox?open=4', say: 'Lena needs a cut-over moved. The reply was ready before Jamie opened the email: SleePO looked up the runbook, the chats and the plan, and leaves the one real decision to Jamie.',
+    act: 'Ask for a change', run: (demo) => demo.revise('Shorter, and offer a call on Wednesday') },
+  { name: 'Before a call', at: '#/meetings?open=w2-ga', say: 'The 15:30 review has its brief: where it stands, what each person wants, what to settle. The links open the email, message or minute of a call each point comes from.' },
+  { name: 'After a call', at: '#/meetings?open=w1-readout', say: 'From the recording of Friday’s call: the next steps, each with the moment it was said, and the notes to send already drafted.' },
+  { name: 'Ask', at: '#/', say: 'Ask about anything SleePO has read. It looks things up as you would, and says where each fact comes from.', on: (demo) => demo.ask('Is splitting Halcyon’s cut-over safe to offer? What could go wrong?') },
+]
+const FREE = 'You are in the real app, on a recorded morning at an invented company. Nothing you do here is sent anywhere.'
+const list = document.querySelector('ol'), line = document.querySelector('#say span'), act = document.querySelector('#say button'), frame = document.querySelector('iframe')
+const base = (hash) => hash.replace(/^#?\/?/, '/').replace(/[&?](?!open=).*$/, '')
+let step = null
+const app = async () => { for (;;) { const demo = frame.contentWindow?.demo; if (demo) { await demo.ready; return demo } await new Promise((r) => setTimeout(r, 60)) } }
+function show(s) {
+  step = s
+  STEPS.forEach((x, i) => (x === s ? list.children[i].firstChild.setAttribute('aria-current', 'step') : list.children[i].firstChild.removeAttribute('aria-current')))
+  line.textContent = s ? s.say : FREE
+  act.hidden = !s?.act
+  act.textContent = s?.act ?? ''
+}
+act.onclick = async () => { const s = step; act.hidden = true; (await app()).tour(() => s.run(frame.contentWindow.demo)) }
+for (const [i, s] of STEPS.entries()) {
+  const b = Object.assign(document.createElement('button'), { innerHTML: `<b>${i + 1}</b>${s.name}` })
+  b.onclick = async () => { show(s); b.scrollIntoView({ block: 'nearest', inline: 'center' }); const demo = await app(); demo.go(s.at); last = s.at; if (s.on) demo.tour(() => s.on(demo)) }
+  const li = document.createElement('li'); li.append(b); list.append(li)
+}
+// the website's links open the demo at a step: #/inbox?open=4, or #ask for the question
+const start = location.hash === '#ask' ? STEPS.find((x) => x.on) : STEPS.find((x) => x.at === (location.hash || '#/'))
+frame.src = './app.html' + (start?.at ?? location.hash)
+show(start ?? null)
+if (start?.on) app().then((demo) => demo.tour(() => start.on(demo)))
+let last = ''
+setInterval(() => {   // the app moves without telling this page: its address is kept in ours, and the tour's sentence goes when it no longer fits
+  const at = frame.contentWindow?.location.hash || '#/'
+  if (at === last) return
+  const first = !last
+  last = at
+  history.replaceState(null, '', at)
+  if (!first && step && base(at) !== base(step.at)) show(null)
+}, 300)
+</script>
+</body>
+</html>

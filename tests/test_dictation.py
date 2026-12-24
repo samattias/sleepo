@@ -1,5 +1,6 @@
 """Dictation with FluidVoice (assist/dictation.py): its shortcut is read from its own settings, whatever form they take, and
 described for the page; nothing here presses a key. Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import unittest
 

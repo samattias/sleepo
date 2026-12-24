@@ -17,7 +17,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import db, org, prep, prepgen, soul
+from . import db, org, prep, prepgen, soul, speakers
 from .promptkit import USER   # the user in prompt text (assist/profile.py)
 from . import profile
 from .promptkit import read as _read, untrusted
@@ -53,7 +53,7 @@ Rules:
 - Every action cites the moment of the turn where it was said or agreed, as "t": "mm:ss" (or "h:mm:ss"), copied from the
   transcript. An action you cannot tie to a moment is not from this meeting: leave it out.
 - When an action finishes an open item in the pack, set "item" to its number (L123 → 123).
-- People, HR and performance matters (roles, the Team B skills review, anyone's performance) never go into a message to
+- People, HR and performance matters (roles, skills assessments, restructuring, anyone's performance) never go into a message to
   others. If one needs action, make it a draft for {USER.first} alone.
 - What people said are claims, and Granola mishears names and numbers. Where a name, number or date in a message matters and
   the transcript is unclear, write [FILL: what is needed]; use square brackets nowhere else in messages.
@@ -133,7 +133,6 @@ def _meeting(con, mid):
 
 
 def _transcript(con, mid):
-    from . import speakers
     return speakers.transcript(con, mid)
 
 
@@ -199,17 +198,28 @@ def _people(con, mid, t):
 
 
 def _turn_lines(t, me_name=None):
+    """The transcript as lines; a long one keeps its start and its end and leaves out the middle (until 14 Dec 2026 it was
+    cut at MAX_TRANSCRIPT, so a long meeting lost its last part, where actions are agreed: DESIGN-MEMORY-REVIEW.md 4.6)."""
     me_name = me_name or profile.mic_label() or "Me"
-    lines, used = [], 0
+    lines = []
     for x in t["turns"]:
         who = me_name if x["me"] else (x.get("speaker") or "Unnamed")
-        line = f"[{_clock(x['t'])}] {who}: {' '.join(x['lines'])}"
-        if used + len(line) > MAX_TRANSCRIPT:
-            lines.append("[transcript cut here: the rest of the meeting is not in the pack]")
+        lines.append(f"[{_clock(x['t'])}] {who}: {' '.join(x['lines'])}")
+    if sum(len(x) + 1 for x in lines) <= MAX_TRANSCRIPT:
+        return lines
+    head, tail, used = [], [], 0
+    for line in lines:   # the first third of the budget from the start
+        if used + len(line) > MAX_TRANSCRIPT * 0.35:
             break
-        lines.append(line)
+        head.append(line)
         used += len(line) + 1
-    return lines
+    for line in reversed(lines[len(head):]):   # the rest from the end
+        if used + len(line) > MAX_TRANSCRIPT:
+            break
+        tail.insert(0, line)
+        used += len(line) + 1
+    left = len(lines) - len(head) - len(tail)
+    return head + [f"[{left} turns from the middle of the meeting are left out to fit; the start and the end are here]"] + tail
 
 
 def _brief(con, m):
@@ -396,11 +406,15 @@ def _turn_at(turns, sec):
     (at most two minutes past its last line), with 5 s slack for rounding."""
     if sec is None:
         return None
+    near = []
     for i, x in enumerate(turns):
         until = min(turns[i + 1]["t"], x["end"] + 120) if i + 1 < len(turns) else x["end"] + 120
         if x["t"] - 5 <= sec < max(until, x["end"] + 5):
-            return x
-    return None
+            away = 0 if x["t"] <= sec < until else min(abs(sec - x["t"]), abs(sec - x["end"]))
+            near.append((len(" ".join(x["lines"]).split()) < 4, away, i))
+    # the turn said at that second, not one the slack also reaches; and not a bare "Yep." when the turn beside it says
+    # something (23 Dec 2026: "Yep." was the proof given for a budget cut)
+    return turns[min(near)[2]] if near else None
 
 
 def check(md, pack, turns, mid, me_name=None):
@@ -441,7 +455,7 @@ def check(md, pack, turns, mid, me_name=None):
                 a[k] = re.sub(r"\s*\((?:see\s+)?doc:[^)\s]+\)|\s*\bdoc:\S+", "", a[k]).strip()
         a["meeting"] = f"m-{mid}"
         a["said"] = {"t": turn["t"], "at": _clock(turn["t"]), "clock": turn.get("clock") or "", "me": bool(turn["me"]),
-                     "who": me_name if turn["me"] else (turn.get("speaker") or "Unnamed"), "quote": " ".join(turn["lines"])[:240]}
+                     "who": me_name if turn["me"] else (turn.get("speaker") or "Unnamed"), "quote": speakers.gist(" ".join(turn["lines"]))}
         try:
             item = int(str(a.pop("item", "")).lstrip("Ll") or 0)
         except ValueError:

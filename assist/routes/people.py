@@ -196,8 +196,64 @@ def api_links_review(n: int = 20):
         hist = [dict(created_at=r["created_at"], **json.loads(r["metrics"] or "{}")) for r in
                 c.execute("SELECT created_at, metrics FROM evals WHERE kind='links' ORDER BY created_at DESC LIMIT 30")]
         return _nocache({"sample": entities.review_sample(c, max(1, min(n, 60))), "quality": evals.eval_links(c, log=lambda *_: None, record=False),
+                         "in_use": entities.thresholds(), "default": entities.SHOW,
                          "history": [{"at": h["created_at"], "precision": (h.get("precision") or {}).get("all", {}).get("precision"),
                                       "recall": (h.get("recall") or {}).get("recall")} for h in hist]})
+    finally:
+        c.close()
+
+
+@router.get("/api/same-person")
+def api_people_same():
+    """Pairs of person records that may be one person, for the user to answer (assist/contacts.py candidates). Reads only."""
+    from .. import contacts
+    c = con()
+    try:
+        return _nocache({"pairs": contacts.candidates(c)})
+    finally:
+        c.close()
+
+
+@router.post("/api/same-person")
+def api_people_same_answer(b: dict):
+    """{a, b, same: true|false}: one person (the older record keeps the other's addresses, links and items) or two."""
+    from .. import contacts
+    a, bb = int(b["a"]), int(b["b"])
+    c = con()
+    try:
+        if b.get("same"):
+            contacts.merge(c, min(a, bb), max(a, bb))
+        else:
+            contacts.keep_apart(c, a, bb)
+        return {"ok": True}
+    finally:
+        c.close()
+
+
+@router.post("/api/links/thresholds")
+def api_links_thresholds(b: dict):
+    """Use the thresholds measured on the Check links page (evals.eval_links "thresholds"): {source: threshold or null}.
+    A null puts that source back on the default (entities.SHOW). Kept in settings link_thresholds, read by entities.shown_sql."""
+    from .. import entities
+    names = {v: k for k, v in entities.SOURCES.items()}   # "model" -> "claude"
+    c = con()
+    try:
+        r = c.execute("SELECT value FROM settings WHERE key='link_thresholds'").fetchone()
+        cur = json.loads(r[0]) if r and r[0] else {}
+        for k, v in (b.get("thresholds") or {}).items():
+            src = names.get(k.split("|")[-1], k.split("|")[-1])
+            if src not in entities.SOURCES:
+                raise HTTPException(400, f"unknown source {k}")
+            if v is None:
+                cur.pop(src, None)
+            else:
+                cur[src] = max(0.35, min(float(v), 1.0))
+        new = json.dumps(cur, sort_keys=True)
+        if not r or r[0] != new:
+            c.execute("INSERT INTO settings (key, value) VALUES ('link_thresholds', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (new,))
+            c.commit()
+        entities._TH["at"] = 0.0   # read again on the next use
+        return {"thresholds": cur}
     finally:
         c.close()
 

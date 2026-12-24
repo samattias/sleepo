@@ -1,5 +1,6 @@
 """The onboarding agent (assist/onboard_agent.py), 16 Nov 2026: the evidence pack built in code, what the run may return,
 and what the user's confirmation saves. Everything here runs on a temporary database and data folder."""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import os
 import tempfile
@@ -8,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from assist import db, onboard_agent as oa, profile
+from assist import db, onboard_agent as oa, profile, soul
 from assist.routes import profile as profile_routes
 
 ME = "ann.lee@acme.com"
@@ -119,6 +120,31 @@ class Pack(Base):
         for r in pk["refs"]:
             self.assertIn(f"[{r}]", t)
 
+    def test_how_she_writes_comes_from_emails_and_messages_she_typed(self):
+        """24 Dec 2026: the agent saw only her sign-offs, so a new user's voice page held next to nothing."""
+        foot = "This email and any files with it are confidential and meant only for the person it is addressed to."
+        for k, (to, text) in enumerate([("bo.chen@acme.com", "Hi Bo, can you send me the renewal numbers by Friday please? I need them for the board pack."),
+                                        ("bo.chen@acme.com", "Thanks Bo, this works. Two changes: put churn first, and cut the appendix to one page."),
+                                        ("bo.chen@acme.com", "Bo, a third one in a row to the same person says nothing new about how she writes emails."),
+                                        ("dee@acme.com", "Hi Dee, setting up a regular time for us to check in, tell me if another slot suits you better."),
+                                        ("eve@acme.com", "Hi Eve, setting up a regular time for us to check in, tell me if another slot suits you better."),
+                                        ("cara@example.org", "Dear Cara, thank you for the visit last week. We will send the draft agreement on Thursday."),
+                                        ("dee@acme.com", "ok thanks")]):
+            self.mail("sentitems", ME, [to], f"Subject {k}", f"{text}\n\n-Ann\n{foot}\n\nFrom: Bo\nold text", days=-1 - k)
+        self.mail("sentitems", ME, ["fay@acme.com"], "Accepted: Budget review", "Happy to join this one, see you there on Tuesday at ten with the whole team.")
+        hr = self.item("outlook.sent", "sent", iso(-1), "Pay", retention="hr_legal")
+        self.con.execute("INSERT INTO mail_messages(item_id, graph_id, folder, to_json, subject, sent_at, body_text, synced_at) VALUES (?, 'hr', 'sentitems', ?, 'Pay', ?, ?, ?)",
+                         (hr, json.dumps([{"address": "lil@acme.com"}]), iso(-1), "Hi Lil, about the pay review for two people in the team, please keep this between us for now.", iso(-1)))
+        t = oa.build_pack(self.con)["text"]
+        part = t[t.index("## Emails they wrote"):].split("\n## ")[0]
+        self.assertIn("can you send me the renewal numbers by Friday", part)
+        self.assertIn("put churn first", part)
+        self.assertIn("(outside), 1", part)
+        self.assertIn("Dear Cara", part)
+        for gone in ("a third one in a row", "confidential", "old text", "ok thanks", "Happy to join", "pay review"):
+            self.assertNotIn(gone, part)
+        self.assertEqual(part.count("setting up a regular time"), 1)    # the same note in every invitation counts once
+
     def test_an_empty_install_has_nothing_to_read(self):
         self.assertFalse(oa.build_pack(self.con)["has_data"])
 
@@ -137,7 +163,8 @@ class Validate(Base):
                "team": [{"name": "Bo Chen", "refs": ["K1"]}, {"name": "Someone Invented", "refs": ["K1"]}],
                "key_people": [{"name": "Eve Ross"}],
                "bets": [{"name": "Cut churn", "weight": 9, "refs": ["E1", "M1"]}, {"name": "Uncited", "refs": ["Q1"]}],
-               "voice": {"signoff": "-Ann", "spelling": "Klingon", "notes": ["Short"]},
+               "role": {"job": ["- Customers renew because it works", 7, " "], "decides": "slowly", "traps": ["a", "b", "c", "d", "e", "f"]},
+               "voice": {"signoff": "-Ann", "spelling": "Klingon", "summary": "Opens with  the ask.", "email": ["- Hi Bo,", 3], "chat": "short"},
                "personal_meetings": [{"title": "gym"}, {"title": "Ann / Bo x"}],
                "questions": [{"id": "q1", "field": "top_bet", "header": "Top bet", "question": "Which matters most?", "options": [{"label": "Churn", "value": "Cut churn"}, {"label": "X", "value": "Not a bet"}]},
                              {"id": "q2", "field": "team", "header": "Team", "question": "Who else?", "multi": True, "options": [{"label": "Bo", "value": "Bo Chen"}, {"label": "Eve", "value": "Eve Ross"}]},
@@ -153,6 +180,8 @@ class Validate(Base):
         self.assertEqual(r["key_people"], [])                         # the manager is not also a key person
         self.assertEqual([(b["name"], b["weight"]) for b in r["bets"]], [("Cut churn", 5)])
         self.assertEqual(r["voice"]["spelling"], "British")           # from the mail when the run says something else
+        self.assertEqual((r["voice"]["summary"], r["voice"]["email"], r["voice"]["chat"]), ("Opens with the ask.", ["Hi Bo,"], []))
+        self.assertEqual(r["role"], {"job": ["Customers renew because it works"], "decides": [], "traps": ["a", "b", "c", "d", "e"]})
         self.assertEqual([p["title"] for p in r["personal_meetings"]], ["Gym"])
         self.assertEqual([q["field"] for q in r["questions"]], ["team"])   # one option left is not a question; unknown fields go
         self.assertTrue(r["questions"][0]["multi"])
@@ -165,16 +194,21 @@ class Apply(Base):
         d = {"summary": "You run customer success at Acme.", "identity": {"full_name": "Ann Noel", "first_name": "Ann", "emails": [ME], "title": "Head of Customer Success", "role_short": "HCS"},
              "company": {"name": "Acme", "domains": ["acme.com"]}, "timezone": "Europe/Paris", "manager": {"name": "Eve Ross", "title": "COO"},
              "team": [{"name": "Bo Chen"}], "key_people": [{"name": "Cara Diaz", "why": "biggest customer"}],
-             "bets": [{"name": "Cut churn", "goal": "Under 5% by June", "weight": 5}], "voice": {"signoff": "-Ann", "spelling": "British", "notes": ["Short and direct"]},
+             "bets": [{"name": "Cut churn", "goal": "Under 5% by June", "weight": 5}],
+             "role": {"job": ["Customers renew because it works for them"], "decides": ["Risky renewals are named 90 days out"], "traps": []}, "voice": {"signoff": "-Ann", "spelling": "British", "summary": "Short and direct: the ask first.", "email": ["Greets with \"Hi Bo,\""], "chat": []},
              "calendar": {"meeting_days": "tue,mon,xyz", "meeting_hours": "13:00-17:30", "meeting_minutes": 30}, "personal_meetings": ["Gym (Tue)"]}
         d.update(over)
         return d
 
     def test_what_she_confirms_is_saved_where_sleepo_reads_it(self):
         tpl = Path(__file__).resolve().parents[1] / "templates" / "data" / "memory" / "context"
-        for f in ("me.md", "preferences.md"):
+        for f in ("me.md", "preferences.md", "role-soul.md"):
             (self.home / "memory" / "context" / f).write_text((tpl / f).read_text())
-        oa.apply(self.con, self.draft())
+        with mock.patch.object(profile, "system_timezone", return_value="Europe/Paris"):
+            oa.apply(self.con, self.draft())
+        self.assertNotIn("timezone", json.loads(db.get_setting(self.con, "profile")))   # the Mac's own: it follows the Mac
+        with mock.patch.object(profile, "system_timezone", return_value="Europe/London"):
+            oa.apply(self.con, self.draft())
         p = json.loads(db.get_setting(self.con, "profile"))
         self.assertEqual(p["role"], "Head of Customer Success")
         self.assertEqual(p["manager"], "Eve Ross")
@@ -189,15 +223,25 @@ class Apply(Base):
         self.assertIn("Reports to Eve Ross (COO).", me)
         self.assertIn("**Cut churn**: Under 5% by June", me)
         voice = (self.home / "memory" / "context" / "preferences.md").read_text()
-        self.assertIn("Short and direct.", voice)
-        self.assertIn('Sign off with "-Ann". British spelling.', voice)
+        self.assertIn("## The voice in one paragraph\nShort and direct: the ask first.\n", voice)
+        self.assertIn('## Email\n- Greets with "Hi Bo,"\n- Sign off with "-Ann". British spelling.\n', voice)
+        self.assertIn("_How you write in chat._", voice)                # nothing found for it: still to fill in
+        self.assertIn("one ask per message", voice)                     # the template's own rules stay
+        role = (self.home / "memory" / "context" / "role-soul.md").read_text()
+        self.assertIn("## What the job is\n- Customers renew because it works for them\n", role)
+        self.assertIn("- Risky renewals are named 90 days out", role)
+        self.assertIn("_The traps you know you fall into._", role)      # nothing confirmed for it: still to fill in, and not a rule
+        self.assertIn("Rank by leverage", role)                         # how SleePO applies it stays
+        self.assertNotIn("traps you know", soul.filled(role))
         self.assertEqual(self.con.execute("SELECT name FROM people WHERE is_me=1").fetchone()[0], "Ann Noel")
 
     def test_pages_she_already_wrote_are_left_alone_and_empty_fields_keep_what_is_there(self):
         (self.home / "memory" / "context" / "me.md").write_text("# About me\nMy own words.\n")
+        (self.home / "memory" / "context" / "role-soul.md").write_text("# My role\n- My own rule.\n")
         profile.save(self.con, signoff="Best, Ann")
-        oa.apply(self.con, self.draft(voice={"signoff": "", "spelling": "", "notes": []}))
+        oa.apply(self.con, self.draft(voice={"signoff": "", "spelling": "", "summary": "", "email": [], "chat": []}))
         self.assertEqual((self.home / "memory" / "context" / "me.md").read_text(), "# About me\nMy own words.\n")
+        self.assertEqual((self.home / "memory" / "context" / "role-soul.md").read_text(), "# My role\n- My own rule.\n")
         self.assertEqual(json.loads(db.get_setting(self.con, "profile"))["signoff"], "Best, Ann")
 
     def test_a_name_and_an_address_are_needed(self):

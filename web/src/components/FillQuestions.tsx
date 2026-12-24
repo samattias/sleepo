@@ -117,7 +117,7 @@ export function FillQuestions({ kind, draft, itemId, ids, app, tid, scope: card,
       <button onClick={ask} className="ml-auto rounded-full px-2.5 py-0.5 font-medium text-ink hover:bg-panel2">Try again</button></div>)
 
   const row = (on: boolean) => cn('flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors', on ? 'border-ink bg-accentbg' : 'border-line hover:border-ink hover:bg-panel2')
-  const mark = (on: boolean, n: number) => <span aria-hidden className={cn('mt-px grid size-5 shrink-0 place-items-center text-[11px] font-semibold tabular-nums', q.multi ? 'rounded-[5px] border' : 'rounded-full border',
+  const mark = (on: boolean, n: number) => <span aria-hidden className={cn('mt-px grid size-5 shrink-0 place-items-center text-[12px] font-semibold tabular-nums', q.multi ? 'rounded-[5px] border' : 'rounded-full border',
     on ? 'border-ink bg-ink text-bg' : 'border-line text-ink2')}>{on ? <Check size={12} /> : n}</span>
   return (
     <section aria-label="Details for this draft" tabIndex={-1} onKeyDown={onKey} className={cn('rounded-xl border border-line bg-panel shadow-sm outline-none', className)}>
@@ -125,13 +125,13 @@ export function FillQuestions({ kind, draft, itemId, ids, app, tid, scope: card,
         <Sparkles size={13} aria-hidden className="text-ink2" />
         <span className="mr-1 text-[12.5px] font-semibold">A few details for this {kind === 'email' ? 'email' : 'message'}</span>
         {live.map((x, n) => <button key={x.id} onClick={() => setI(n)} aria-current={n === i ? 'step' : undefined} title={x.question}
-          className={cn('inline-flex items-center gap-1 rounded-full px-2 py-px text-[11.5px] font-medium transition-colors', n === i ? 'bg-ink text-bg' : done(x) ? 'bg-accentbg text-ink' : 'bg-panel2 text-ink2 hover:text-ink')}>
+          className={cn('inline-flex items-center gap-1 rounded-full px-2 py-px text-[12px] font-medium transition-colors', n === i ? 'bg-ink text-bg' : done(x) ? 'bg-accentbg text-ink' : 'bg-panel2 text-ink2 hover:text-ink')}>
           {done(x) && n !== i && <Check size={11} aria-hidden />}{x.header || `Question ${n + 1}`}</button>)}
       </div>
       <div className="px-3 py-2.5">
         <div className="mb-2 flex items-baseline gap-2">
           <h4 className="text-[13.5px] font-semibold leading-snug">{q.question}</h4>
-          {q.multi && <span className="shrink-0 text-[11.5px] text-ink3">pick any</span>}
+          {q.multi && <span className="shrink-0 text-[12px] text-ink3">pick any</span>}
         </div>
         <div role={q.multi ? 'group' : 'radiogroup'} aria-label={q.question} className="space-y-1">
           {q.options.map((o, n) => { const on = a.picked.includes(o.label); return (
@@ -149,7 +149,7 @@ export function FillQuestions({ kind, draft, itemId, ids, app, tid, scope: card,
         {err && <div role="alert" className="mt-2 text-[12px] text-hot">{err}</div>}
         <div className="mt-2.5 flex items-center gap-1.5">
           {i > 0 && <button onClick={() => setI(i - 1)} className="inline-flex items-center gap-0.5 rounded-full px-2 py-1 text-[12.5px] font-medium text-ink2 hover:bg-panel2 hover:text-ink"><ChevronLeft size={13} aria-hidden />Back</button>}
-          <span className="text-[11.5px] text-ink3 max-sm:hidden">{i + 1} of {live.length} · 1–{q.options.length + 1} to pick · Enter</span>
+          <span className="text-[12px] text-ink3 max-sm:hidden">{i + 1} of {live.length} · 1–{q.options.length + 1} to pick · Enter</span>
           <button onClick={() => { setAns((s) => ({ ...s, [q.id]: { picked: [], other: '', on: false } })); next() }} disabled={state === 'filling'}
             className="ml-auto rounded-full px-2.5 py-1 text-[12.5px] font-medium text-ink2 hover:bg-panel2 hover:text-ink">Skip</button>
           <button onClick={next} disabled={state === 'filling'} className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1 text-[12.5px] font-semibold text-onaccent transition-[filter] hover:brightness-95 disabled:opacity-60">

@@ -2,6 +2,7 @@
 each action used once, later weeks continuing earlier tasks; Sam's edits (merge, split, move, remove) kept; everything
 gone after RETENTION_DAYS; and the block task suggestions read.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

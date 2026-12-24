@@ -1,6 +1,7 @@
 """A document from an email (assist/deliverables.py): the plan reads SleePO's context pack for the email, comes back checked,
 and Claude Cowork opens on a workspace with the pack and working copies of the email's attachments, never the originals.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import urllib.parse

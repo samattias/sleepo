@@ -2,6 +2,7 @@
 it touches, one hop through its sure links and a second along chosen edges; pages read what came in since their record
 was written. The code walks the graph; no model call.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest

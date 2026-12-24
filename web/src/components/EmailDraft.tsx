@@ -8,13 +8,15 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronDown, ClipboardCopy, PenLine, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { OutlookLogo } from '@/components/OutlookLogo'
-import { openCompose } from '@/lib/outlook'
+import { openCompose, copyEmail } from '@/lib/outlook'
 import { api, type ActionSource } from '@/lib/api'
 import { asList, type Action } from '@/components/Actions'
 import { Avatar } from '@/components/ui'
 import { FillEditor, countFills } from '@/components/FillEditor'
 import { cn, editRatio } from '@/lib/util'
-import { LOCALE } from '@/lib/time'
+import { LOCALE, TZ } from '@/lib/time'
+import { HeldVersion } from '@/components/ReviseBar'
+import { useSaveSoon } from '@/lib/saveSoon'
 import { mentionsMe, myName } from '@/lib/profile'
 
 type Email = Extract<ActionSource, { kind: 'email' }>
@@ -52,12 +54,16 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
   const fills = countFills(body)
   const split = (s: string) => s.split(/[,;]/).map((x) => x.trim()).filter(Boolean)
 
-  // keep edits on the task, a moment after Sam stops typing
+  // keep edits on the task, a moment after Sam stops typing, and at once when he leaves (lib/saveSoon.ts)
+  const saver = useSaveSoon(700)
+  const now = useRef({ to, cc, subject, body, onSave, a })   // as it is now, for a rewrite that ends many renders later
+  now.current = { to, cc, subject, body, onSave, a }
+  const [held, setHeld] = useState<string | null>(null)   // a rewrite that ended after Sam changed the text: his stays
+  const save = (text: string) => { const n = now.current; n.onSave({ ...n.a, to: split(n.to), cc: split(n.cc), subject: n.subject, body: text }) }
   const first = useRef(true)
   useEffect(() => {
     if (first.current) { first.current = false; return }
-    const t = setTimeout(() => onSave({ ...a, to: split(to), cc: split(cc), subject, body }), 700)
-    return () => clearTimeout(t)
+    saver.later(() => save(now.current.body))
   }, [to, cc, subject, body])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const recipients = reply && email
@@ -68,7 +74,7 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
     if (fills && !confirm) { setConfirm(true); return }
     setConfirm(false); setErr('')
     try {
-      await navigator.clipboard.writeText(reply ? body : `Subject: ${subject}\n\n${body}`)
+      await copyEmail(body, reply ? undefined : subject)
       setState('copied'); onUsed('email copied')
       api.feedback({ target_type: reply ? 'reply' : 'action', target_id: reply ? String(email!.item_id) : `task-${taskId}`, copied: true, edit_ratio: editRatio(origin, body) })
     } catch { setErr('The clipboard is not available here.') }
@@ -91,7 +97,7 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
         const toList = reply && email ? (mode === 'reply' ? people([email.from]) : people([email.from, ...email.to])) : split(to)
         const ccList = [...(reply && email && mode === 'replyall' ? people(email.cc) : []), ...split(cc)]
         const subj = reply && email ? (/^re:/i.test(email.subject) ? email.subject : `Re: ${email.subject}`) : subject
-        try { await navigator.clipboard.writeText(body) } catch { /* the text is in the message anyway */ }
+        try { await copyEmail(body) } catch { /* the text is in the message anyway */ }
         await openCompose(toList, ccList, subj, body)
         setState('saved'); setFallback(true); onUsed('opened in Outlook')
         return
@@ -101,15 +107,17 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
   }
   const rewrite = async () => {
     if (!email || busy) return
-    setBusy(true); setErr('')
+    setBusy(true); setErr(''); setHeld(null)
+    const before = body
     try {
       const { job } = await api.replyGenerate(email.item_id, a.intent || a.why || '', mode, split(cc), 3)
       for (let i = 0; i < 150; i++) {
         const j = await api.replyJob(job)
         if (!j.running) {
           if (!j.ok) throw new Error(j.error || 'No draft came back')
+          if (now.current.body !== before && now.current.body.trim()) { setHeld(j.body); break }
           setBody(j.body); setOrigin(j.body)
-          onSave({ ...a, to: split(to), cc: split(cc), subject, body: j.body })   // kept on the step now, even if Sam has left the page
+          save(j.body)   // kept on the step now, even if Sam has left the page
           break
         }
         await new Promise((r) => setTimeout(r, 2000))
@@ -125,9 +133,9 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="text-[14px] font-semibold">You</span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[11.5px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />Draft</span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-accentbg px-2 text-[12px] font-semibold leading-[18px] text-ink"><PenLine size={11} aria-hidden />Draft</span>
             <span className="truncate text-[12px] text-ink3">{a.label}</span>
-            {fills > 0 ? <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-hot px-2 text-[11.5px] font-medium leading-[18px] text-hot">{fills} to fill in</span>
+            {fills > 0 ? <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-hot px-2 text-[12px] font-medium leading-[18px] text-hot">{fills} to fill in</span>
               : <span className="ml-auto inline-flex items-center gap-1 text-[12px] text-ink3"><Check size={12} aria-hidden />ready to send</span>}
             <button onClick={onRemove} title="Remove this email from the step" aria-label="Remove this email" className="rounded-full p-1 text-ink3 hover:bg-panel2 hover:text-ink"><Trash2 size={13} aria-hidden /></button>
           </div>
@@ -135,7 +143,7 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12.5px] text-ink2">
               <div role="radiogroup" aria-label="Reply or reply all" className="inline-flex rounded-full bg-panel2 p-0.5">
                 {(['reply', 'replyall'] as const).map((k) => <button key={k} role="radio" aria-checked={mode === k} onClick={() => setMode(k)}
-                  className={cn('rounded-full px-2 py-px text-[11.5px] transition-colors', mode === k ? 'bg-panel font-medium text-ink shadow-sm' : 'text-ink2 hover:text-ink')}>{k === 'reply' ? 'Reply' : 'Reply all'}</button>)}
+                  className={cn('rounded-full px-2 py-px text-[12px] transition-colors', mode === k ? 'bg-panel font-medium text-ink shadow-sm' : 'text-ink2 hover:text-ink')}>{k === 'reply' ? 'Reply' : 'Reply all'}</button>)}
               </div>
               <span className="min-w-0 truncate" title={`To: ${recipients}${replyCc ? `\nCc: ${replyCc}` : ''}`}>to {recipients || '…'}{replyCc && <> · cc {replyCc}</>}</span>
             </div>
@@ -154,7 +162,7 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
         </div>
       </div>
       {quote && email && <div className="mx-4 mt-2 max-h-56 overflow-auto rounded-lg bg-panel2 px-3 py-2 text-[12.5px] leading-relaxed text-ink2 md:ml-[64px]">
-        <div className="mb-1 font-medium text-ink">{nm(email.from)}{email.date ? ` · ${new Date(email.date).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div>
+        <div className="mb-1 font-medium text-ink">{nm(email.from)}{email.date ? ` · ${new Date(email.date).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: TZ })}` : ''}</div>
         <div className="whitespace-pre-wrap">{email.text}</div></div>}
       <div className="px-4 pb-2 pt-1 md:pl-[64px]">
         <FillEditor bare value={body} onChange={(v) => { setBody(v); setConfirm(false); setState('') }} rewrite={{ kind: 'email', item_id: email?.item_id ?? null, subject }} rows={Math.min(18, Math.max(5, body.split('\n').length + 1))} />
@@ -169,10 +177,10 @@ export function EmailDraft({ a, taskId, step, email, onSave, onUsed, onRemove }:
         {reply && <button onClick={rewrite} disabled={busy} title="Draft it again from the whole thread, with what this step says the reply must do" className={pill}>
           {busy ? <RefreshCw size={14} className="animate-spin" aria-hidden /> : <Sparkles size={14} aria-hidden />}{busy ? 'Writing…' : 'Rewrite from the thread'}</button>}
         {!reply && a.outlook?.web_link && state !== 'saved' && <a href={a.outlook.web_link} target="_blank" rel="noopener" className="text-[12px] text-ink2">last saved draft ↗</a>}
-        <span className="ml-auto text-[12px] text-ink3 max-sm:hidden">Nothing is sent from here.</span>
       </footer>
       {fallback && <div className="px-4 pb-3 text-[12.5px] text-ink2 md:pl-[64px]">Opened as a new message in Outlook on the web, filled in (the text is also copied). SleePO cannot save drafts into your Outlook until IT approves its access{reply ? ', so this reply is not in the thread' : ''}.</div>}
       {err && <div role="alert" className="px-4 pb-3 text-[12.5px] text-hot md:pl-[64px]">{err}</div>}
+      {held != null && <HeldVersion className="mx-4 mb-3" text={held} onDrop={() => setHeld(null)} onUse={() => { setBody(held); setOrigin(held); setHeld(null) }} />}
     </article>
   )
 }

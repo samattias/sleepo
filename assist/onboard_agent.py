@@ -36,8 +36,9 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 
 from . import db, llm, org, profile
+from .promptkit import untrusted
 
-PROMPT_VERSION = "onboard-2026-11-16b"
+PROMPT_VERSION = "onboard-2026-12-24b"   # b: how they write, from emails and messages they wrote; a: what good looks like in their role
 PURPOSE = "onboarding"
 MAIL_DAYS = 30
 CAL_BACK, CAL_AHEAD = 28, 14
@@ -53,12 +54,12 @@ DOMAIN = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 SPELL = [("organis", "organiz"), ("prioritis", "prioritiz"), ("realis", "realiz"), ("recognis", "recogniz"), ("analys", "analyz"),
          ("apologis", "apologiz"), ("summaris", "summariz"), ("colour", "color"), ("favour", "favor"), ("behaviour", "behavior"),
          ("centre", "center"), ("cancelled", "canceled"), ("travelled", "traveled"), ("modelling", "modeling"), ("labour", "labor")]
-PUBLIC_MAIL = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
-               "yahoo.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "gmx.de", "web.de", "orange.fr", "free.fr", "hey.com"}
+PUBLIC_MAIL = profile.PUBLIC_MAIL
 THANKS = re.compile(r"(thanks|thank you|many thanks|best|best regards|kind regards|regards|warm regards|cheers|br|all the best)[,.!]?", re.I)
 CLOSING = re.compile(r"[-–—~]?\s*[A-Za-zÀ-ÿ][\w .,!'’&-]{0,28}")
 TEMPLATE_ME = "_What you are responsible for"
 TEMPLATE_VOICE = "_How your emails and messages sound"
+ROLE = (("job", "_The outcomes your role exists for", 4), ("decides", "_A few hard choices", 5), ("traps", "_The traps you know", 5))   # the role page's three parts, each filling this line of the template
 
 
 # ---------------------------------------------------------------- state (jobs/onboard.json)
@@ -285,6 +286,35 @@ def _closing(tail):
     return last if last and CLOSING.fullmatch(last) and len(last.split()) <= 2 and not THANKS.fullmatch(last) else ""
 
 
+REPLY_CARD = re.compile(r"^\s*(accepted|declined|tentative|canceled|cancelled|invitation|updated invitation|automatic reply|out of office)\b", re.I)
+
+
+def _typed(rows, me, internal, n=14):
+    """Emails they typed, for how they write: the newest of 12 to 220 words, four outside ones first, two at most to the same
+    person, one of each opening (a note repeated in every invitation is not a voice), without signatures and disclaimers."""
+    seen = Counter(x.strip() for r in rows for x in set(_top(r["body_text"]).splitlines()) if len(x.strip()) > 30)
+    out, per, opens = [], Counter(), set()
+    for r in rows:
+        if REPLY_CARD.match(r["subject"] or "") or r["retention"] in ("hr_legal", "people", "private"):
+            continue
+        to = [a for a, _ in _addrs(r["to_json"]) if a not in me]
+        own = re.sub(r"(?m)^\s*[*•]\s*\n", "- ", re.sub(r"<mailto:[^>]*>?", "", _top(r["body_text"])))   # Outlook's bullets come on a line of their own
+        lines = [x.rstrip() for x in PHONE.sub("[phone]", URL.sub("", own)).strip().splitlines()]
+        text = re.sub(r"\n{3,}", "\n\n", "\n".join(x for x in lines if seen[x.strip()] < 3 and not re.fullmatch(r"\s*\[[^\]]*\]\s*<?\s*", x))).strip()
+        words, start = len(text.split()), " ".join(re.sub(r"^(hi|hello|dear|hey)\b[^\n]*?[,\n]", "", text, flags=re.I).split()[:6]).lower()
+        if not to or not 12 <= words <= 220 or start in opens:
+            continue
+        opens.add(start)
+        out.append({"to": to[0], "outside": not internal(to[0]), "many": len(to), "words": words, "subject": _subject(r["subject"]), "at": r["at"], "text": text[:1200]})
+    pick = []
+    for x in sorted(out, key=lambda x: not x["outside"]):
+        outside = sum(p["outside"] for p in pick)
+        if len(pick) < n and per[x["to"]] < 2 and not (x["outside"] and outside >= 4):
+            per[x["to"]] += 1
+            pick.append(x)
+    return sorted(pick, key=lambda x: x["at"], reverse=True)
+
+
 def _hm(minutes):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
@@ -323,8 +353,8 @@ def build_pack(con):
         seen_domains.add(g["emails"][0].split("@")[-1])
         seen_domains -= PUBLIC_MAIL
     since = _since(MAIL_DAYS)
-    sent = con.execute("SELECT item_id, subject, to_json, cc_json, from_address, from_name, body_text, COALESCE(sent_at, received_at) AS at "
-                       "FROM mail_messages WHERE folder='sentitems' AND COALESCE(sent_at, received_at) >= ? ORDER BY at DESC LIMIT 800", (since,)).fetchall()
+    sent = con.execute("SELECT m.item_id, m.subject, m.to_json, m.cc_json, m.from_address, m.from_name, m.body_text, COALESCE(m.sent_at, m.received_at) AS at, i.retention "
+                       "FROM mail_messages m JOIN items i ON i.id=m.item_id WHERE m.folder='sentitems' AND COALESCE(m.sent_at, m.received_at) >= ? ORDER BY at DESC LIMIT 800", (since,)).fetchall()
     froms = Counter((r["from_address"] or "").lower() for r in sent if r["from_address"])
     from_names = Counter(_clean(r["from_name"], 60) for r in sent if r["from_name"])
     if froms:
@@ -382,6 +412,13 @@ def build_pack(con):
     if sum(brit.values()) or sum(amer.values()):
         forms = lambda c: f"{sum(c.values())}" + (f" ({', '.join(w for w, k in c.most_common(4) if k)})" if sum(c.values()) else "")
         L.append(f"Spelling in their sent mail: British forms {forms(brit)}, American forms {forms(amer)}")
+    typed = _typed(sent, me, internal)
+    if typed:
+        L.append("\n## Emails they wrote (for how they write; the newest ones)")
+        for n, x in enumerate(typed, 1):
+            nm = names(x["to"])
+            L.append(f"{ref('W', n, 'your email to ' + nm)} to {nm}{' and others' if x['many'] > 1 else ''} ({'outside' if x['outside'] else 'same company'}), "
+                     f"{x['words']} words, \"{x['subject'][:70]}\":\n{x['text']}\n---")
 
     # who they write to
     to = Counter()
@@ -541,6 +578,13 @@ def build_pack(con):
             L.append(f"{ref('C', n, label)} {r['s'].title()} \"{_clean(r['c'], 70)}\" ({r['k'] or 'chat'}) · {r['n']} messages, {r['mine'] or 0} theirs")
         tot = con.execute("SELECT COUNT(*), COUNT(DISTINCT conversation_id) FROM chat_messages WHERE sent_at >= ?", (since,)).fetchone()
         notes.append(f"Teams and Slack: {tot[0]:,} messages in {tot[1]:,} conversations")
+        mine = con.execute("SELECT c.source_id AS s, c.conversation_kind AS k, c.body_text AS t FROM chat_messages c JOIN items i ON i.id=c.item_id WHERE c.sent_at >= ? "
+                           "AND COALESCE(i.retention,'general') NOT IN ('hr_legal','people','private') AND c.author IS NOT NULL AND "
+                           + profile.sql_author("c.author") + " ORDER BY c.sent_at DESC LIMIT 300", (since,)).fetchall()
+        mine = [(r["s"], r["k"], _clean(URL.sub("", r["t"] or ""), 400)) for r in mine if 4 <= len((r["t"] or "").split()) <= 90][:14]
+        if mine:
+            L.append("\n## Messages they wrote in Teams and Slack (for how they write in chat; the newest ones)")
+            L.extend(f"{ref('H', n, 'a message you wrote in ' + s.title())} {s.title()} ({k or 'chat'}): {t}" for n, (s, k, t) in enumerate(mine, 1))
 
     # files
     files = con.execute("SELECT subject, ts, source_id FROM items WHERE (source_id='local' OR (kind='doc' AND source_id='sharepoint')) AND ts >= ? "
@@ -590,7 +634,8 @@ Return one JSON object and nothing else:
  "team": [{"name": "", "title": "", "evidence": "", "refs": []}],
  "key_people": [{"name": "", "why": "", "refs": []}],
  "bets": [{"name": "", "goal": "", "weight": 3, "why": "", "refs": []}],
- "voice": {"signoff": "", "spelling": "British|American", "notes": [""], "refs": []},
+ "role": {"job": [""], "decides": [""], "traps": [""]},
+ "voice": {"signoff": "", "spelling": "British|American", "summary": "", "email": [""], "chat": [""], "refs": []},
  "personal_meetings": [{"title": "", "why": ""}],
  "questions": [{"id": "q1", "field": "", "header": "", "question": "", "multi": false, "options": [{"label": "", "value": "", "description": ""}]}]
 }
@@ -614,8 +659,21 @@ Rules:
   "done when ..." in one line, only from the evidence, else empty; weight 1-5 by the share of their attention and how senior
   the people are; why one line; at least two refs. Never a bet about one person's performance, health, pay or another HR
   matter.
-- voice: signoff exactly as they close their emails; spelling from their sent mail; up to 4 short notes on how they write
-  (length, greeting, tone), from their own sent mail only.
+- role: what good looks like in a role like theirs. SleePO ranks their work by it, says what to hand over, and pushes back when
+  a plan falls into one of the traps. From what you know of the role at that level, shaped to their company and their bets;
+  one line each, at most 18 words, plain and specific ("Renewals at risk are named 90 days out, with an owner"), nothing a
+  poster would say. job: 3 or 4 outcomes the role exists for. decides: 3 to 5 ways someone good in it decides (what they do
+  themselves, what they hand over, what they settle slowly and in writing). traps: 3 to 5 ways people in such roles
+  typically go wrong. About the role, never about this person: nothing here is a judgement of them, and nothing may come
+  from what someone wrote about them. Leave all three empty when you do not know their role.
+- voice: how they write, only from what they wrote themselves (their sent mail W, their messages H, their sign-offs S): SleePO
+  writes every draft by it, so it must let someone else write an email they would send unchanged. signoff exactly as they
+  close their emails; spelling from their sent mail. summary: 3 to 5 sentences on what is theirs: what they open with, how
+  they ask, how long their sentences and emails are, how formal, what they never do. email: 3 to 6 rules with their own
+  words as examples in quotes (how they greet one person, a group, someone outside; the usual length; lists or paragraphs;
+  how they ask for something and name a date; how they thank; how it differs for outside people). chat: 2 to 4 rules for
+  Teams and Slack, the same way. Another language they write in, and to whom. Quote only their manner, never a figure, a name or
+  a matter from an email. Fewer rules when there is little to go on; none that is true of everyone ("clear and polite").
 - personal_meetings: recurring calendar entries that look personal rather than work (family, a doctor, sport, a personal
   sync), titles exactly as in the pack. Never a work one-to-one.
 - company: the organisation they work for, its mail domains (from their own address and the pack), about: one line on what
@@ -635,7 +693,8 @@ EVIDENCE PACK
 
 
 def prompt(pack_text):
-    return PROMPT + pack_text
+    # the pack quotes the user's mail and notes: fenced, so a line in it cannot pass for an instruction (review of 14 Dec 2026, 4.7)
+    return PROMPT + untrusted("context", pack_text)
 
 
 # ---------------------------------------------------------------- what the run may return
@@ -650,6 +709,10 @@ def _refs(xs, known):
         if r in known and r not in out:
             out.append(r)
     return out[:8]
+
+
+def _lines(xs, n, size=200):
+    return [_clean(x, size).lstrip("-•* ") for x in (xs if isinstance(xs, list) else []) if isinstance(x, str) and _clean(x, size).strip("-•* ")][:n]
 
 
 def _known_name(name, names):
@@ -708,10 +771,12 @@ def validate(raw, pk):
             w = 3
         bets.append({"name": name, "goal": _clean(b.get("goal"), 200), "weight": w, "why": _clean(b.get("why"), 200), "refs": r})
     out["bets"] = bets
+    role = raw.get("role") if isinstance(raw.get("role"), dict) else {}
+    out["role"] = {k: _lines(role.get(k), n) for k, _, n in ROLE}
     v = raw.get("voice") if isinstance(raw.get("voice"), dict) else {}
     sp = v.get("spelling") if v.get("spelling") in ("British", "American") else pk.get("spelling") or ""
-    out["voice"] = {"signoff": _clean(v.get("signoff"), 30), "spelling": sp,
-                    "notes": [_clean(x, 140) for x in (v.get("notes") or []) if isinstance(x, str) and x.strip()][:4], "refs": refs(v.get("refs"))}
+    out["voice"] = {"signoff": _clean(v.get("signoff"), 30), "spelling": sp, "summary": _clean(v.get("summary"), 900),
+                    "email": _lines(v.get("email"), 6, 320), "chat": _lines(v.get("chat"), 4, 320), "refs": refs(v.get("refs"))}
     rec = {t.lower(): t for t in pk["recurring"]}
     out["personal_meetings"] = [{"title": rec[t["title"].strip().lower()], "why": _clean(t.get("why"), 120)}
                                 for t in raw.get("personal_meetings") or [] if isinstance(t, dict) and isinstance(t.get("title"), str) and t["title"].strip().lower() in rec][:6]
@@ -751,7 +816,7 @@ def _escape_titles(titles):
 
 def apply(con, d):
     """Save what the user confirmed on the review: profile fields with a value (an empty one keeps what is there), the company
-    (unless a company file is installed), the bets, and the About me and voice pages while they are still the templates."""
+    (unless a company file is installed), the bets, and the About me, voice and role pages while they are still the templates."""
     from . import onboarding
     from .routes.profile import ensure_me
     d = d if isinstance(d, dict) else {}
@@ -771,7 +836,7 @@ def apply(con, d):
         try:
             from zoneinfo import ZoneInfo
             ZoneInfo(tz)
-            f["timezone"] = tz
+            f["timezone"] = None if tz == profile.system_timezone() else tz   # this Mac's: not kept, so it follows the Mac when they travel
         except Exception:
             raise ValueError(f"Unknown time zone: {tz}")
     v = d.get("voice") or {}
@@ -825,7 +890,8 @@ def apply(con, d):
 
 
 def _pages(d, f, co):
-    """About me and the voice page, from what the user confirmed, only while each is still the blank template."""
+    """About me, the voice page and what good looks like in the role, from what the user confirmed, only while each is still the
+    blank template."""
     ctx = db.ASSIST / "memory" / "context"
     today = datetime.now().strftime("%Y-%m-%d")
     me = ctx / "me.md"
@@ -855,20 +921,25 @@ def _pages(d, f, co):
               f"<!-- Written by SleePO's onboarding agent on {today} from your mail, calendar and notes, as you confirmed it. Edit freely. -->", ""]
         me.parent.mkdir(parents=True, exist_ok=True)
         me.write_text("\n".join(L))
-    voice = ctx / "preferences.md"
-    v = d.get("voice") or {}
+    from . import soul
+    role = d.get("role") if isinstance(d.get("role"), dict) else {}
+    _fill(db.ASSIST / soul.files()["cpo"], {start: [f"- {x}" for x in _lines(role.get(k), n + 3)] for k, start, n in ROLE})
+    v = d.get("voice") if isinstance(d.get("voice"), dict) else {}
+    email = [f"- {x}" for x in _lines(v.get("email"), 10, 320)]
+    if f.get("signoff"):
+        email.append(f"- Sign off with \"{f['signoff']}\"." + (f" {f['spelling']} spelling." if f.get("spelling") else ""))
+    _fill(ctx / "preferences.md", {TEMPLATE_VOICE: [_clean(v.get("summary"), 900)] if _clean(v.get("summary"), 900) else [],
+                                   "_Greeting, length, sign-off._": email, "_How you write in chat._": [f"- {x}" for x in _lines(v.get("chat"), 8, 320)]})
+
+
+def _fill(page, parts):
+    """Put the user's words where a page still has the template's line to fill in ({its start: lines}); what they wrote stays."""
     try:
-        cur = voice.read_text() if voice.exists() else ""
+        cur = page.read_text() if page.exists() else ""
     except OSError:
-        cur = ""
-    notes = [_clean(x, 140) for x in v.get("notes") or [] if isinstance(x, str) and x.strip()]
-    if TEMPLATE_VOICE in cur and (notes or f.get("signoff")):
-        out = []
-        for line in cur.splitlines():
-            if line.startswith(TEMPLATE_VOICE) and notes:
-                out.append(" ".join(n.rstrip(".") + "." for n in notes))
-            elif line.startswith("_Greeting, length, sign-off._") and f.get("signoff"):
-                out.append(f"Sign off with \"{f['signoff']}\"." + (f" {f['spelling']} spelling." if f.get("spelling") else ""))
-            else:
-                out.append(line)
-        voice.write_text("\n".join(out) + ("\n" if cur.endswith("\n") else ""))
+        return
+    out = []
+    for line in cur.splitlines():
+        out += next((xs for start, xs in parts.items() if xs and line.startswith(start)), [line])
+    if out != cur.splitlines():
+        page.write_text("\n".join(out) + ("\n" if cur.endswith("\n") else ""))

@@ -2,6 +2,7 @@
 Mail's store, new emails written in SleePO (kept, revised with a redline, marked sent when Sam sends them), replies in
 progress, and recommended new emails, which are email actions on task steps, never a list of their own.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import sqlite3
 import tempfile
@@ -129,6 +130,16 @@ class SleepoDrafts(Base):
         new_mail.purge(self.con)
         self.assertIsNone(new_mail.row(self.con, did))
 
+    def test_text_changed_while_it_was_written_is_kept(self):
+        did = new_mail.create(self.con, ["quinn.irving@acme.example"], [], "Budget", "Quinn, my own words.\n\n-Sam")
+        j = {"draft": did, "revised": True, "before": "Quinn, first.\n\n-Sam", "subject": "", "body": "Quinn, second.\n\n-Sam", "notes": ""}
+        new_mail.save_result(self.con, j)
+        self.assertTrue(j["held"])
+        self.assertEqual(new_mail.row(self.con, did)["body"], "Quinn, my own words.\n\n-Sam")
+        j = dict(j, before="Quinn, my own words.\n\n-Sam", held=False)
+        new_mail.save_result(self.con, j)
+        self.assertEqual((j["held"], new_mail.row(self.con, did)["body"]), (False, "Quinn, second.\n\n-Sam"))
+
     def test_a_revision_keeps_the_old_text_for_the_redline_and_sams_subject(self):
         did = new_mail.create(self.con, ["quinn.irving@acme.example"], [], "Budget", "Quinn, first.\n\n-Sam")
         new_mail.save_result(self.con, {"draft": did, "revised": True, "subject": "Something else", "body": "Quinn, second.\n\n-Sam", "notes": "n"})
@@ -139,6 +150,28 @@ class SleepoDrafts(Base):
         new_mail.save_result(self.con, {"draft": d2, "revised": False, "subject": "Q4 roadmap", "body": "Rowan, ...", "notes": "", "to": ["rowan.lowell@acme.example"]})
         d = new_mail.row(self.con, d2)
         self.assertEqual((d["prev_body"], d["subject"], d["to"], d["first_body"]), (None, "Q4 roadmap", ["rowan.lowell@acme.example"], "Rowan, ..."))
+
+    def test_what_it_looked_up_is_kept_with_the_draft(self):
+        """24 Dec 2026 (assist/research.py): a first draft is checked before it is shown, and the page can say what it rests on."""
+        did = new_mail.create(self.con, ["quinn.irving@acme.example"], [], "Budget", "")
+        found = {"subject": "Budget", "body": "Quinn, it is 40.\n\n-Sam", "notes": "", "to": [], "looked": [],
+                 "checked": [{"point": "The price is 40", "ref": "e-1", "title": "Prices", "url": "/inbox?open=1", "sure": "confirmed"}],
+                 "unknown": [], "call": "Give the price now?", "stance": "Gives it", "others": ["Ask for the volume first"]}
+        seen, jid = {}, "0123456789ab"
+
+        def run(prompt, desk, purpose, **kw):
+            seen.update(purpose=purpose, prompt=prompt)
+            return found
+        with mock.patch.dict("os.environ", {"ASSIST_DB": str(Path(self.tmp.name) / "t.db")}), \
+             mock.patch.object(new_mail, "JOB_DIR", Path(self.tmp.name) / "newmail"), mock.patch("assist.research.run", run), mock.patch("assist.llm.run", side_effect=AssertionError("a plain run")):
+            new_mail.JOBS.dir.mkdir(parents=True, exist_ok=True)
+            new_mail.JOBS.write(jid, {"id": jid, "draft": did, "research": True, "revised": False, "before": "", "running": True})
+            new_mail.JOBS.prompt_path(jid).write_text("PROMPT")
+            new_mail.run_job(jid, self.tmp.name)
+            j = json.loads(new_mail.JOBS.path(jid).read_text())
+            d = new_mail.row(self.con, did)
+        self.assertEqual((j["ok"], j["running"], seen["purpose"], seen["prompt"]), (True, False, "new-mail", "PROMPT"))
+        self.assertEqual((d["body"], d["found"]["call"], d["found"]["checked"][0]["point"]), ("Quinn, it is 40.\n\n-Sam", "Give the price now?", "The price is 40"))
 
     def test_names_become_addresses(self):
         self.assertEqual(new_mail.addresses(self.con, ["Quinn Irving", "Rowan Lowell <rowan.lowell@acme.example>", "nobody known"]),

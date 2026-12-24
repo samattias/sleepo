@@ -3,6 +3,7 @@ the real file without touching the formatting around them (also across runs and 
 whose unknown citations are removed and whose edits must be in the file, and the whole review with the model stubbed; a
 message opened in Ask SleePO (assist/message_chat.py) and a review the chat starts.
 Run: ~/.assist/venv/bin/python -m unittest discover -s tests"""
+import _home  # noqa: F401  a made-up set-up in a temporary folder: first, before anything of assist's
 import json
 import tempfile
 import unittest
@@ -52,7 +53,7 @@ class OfficeText(unittest.TestCase):
         applied, failed = fr.apply_edits(self.d / "d.pptx", self.d / "out" / "d2.pptx", [
             {"id": "c1", "find": "delivered ARR of $15.8M", "replace": "delivered ARR of $16.1M", "where": "Slide 1 · Overview"},
             {"id": "c2", "find": "ARR of $15.8M", "replace": "ARR of $16.1M", "where": "Slide 2"},    # the slide named first
-            {"id": "c3", "find": "Marg ie Capital", "replace": "x", "where": ""}])                 # not in the file
+            {"id": "c3", "find": "Harbo ur Partners", "replace": "x", "where": ""}])                 # not in the file
         self.assertEqual((applied, failed), ({"c1": "slide 1", "c2": "slide 2"}, ["c3"]))
         out = fr.read_file(self.d / "out" / "d2.pptx")
         self.assertEqual(out[0]["paras"], ["Q2 2026 delivered ARR of $16.1M against budget", "Ending ARR $15.8M"])
@@ -65,9 +66,9 @@ class OfficeText(unittest.TestCase):
             self.assertEqual(z.read("[Content_Types].xml"), b"<Types/>")
 
     def test_sharepoint_spacing_and_quotes_still_find_the_words(self):
-        self.assertTrue(fr.found("©2025 Marg ie Capital", "©2025 Margie Capital, LLC"))
+        self.assertTrue(fr.found("©2025 Harbo ur Partners", "©2025 Harbour Partners, LLC"))
         self.assertTrue(fr.found("the “new” SKUs", 'the "new" SKUs'))
-        self.assertFalse(fr.found("Margie Capital", "©2025 Margie Capital, LLC"))
+        self.assertFalse(fr.found("Harbour Capital", "©2025 Harbour Partners, LLC"))
 
     def test_word_keeps_the_spaces_at_a_runs_edge(self):
         doc = ('<w:document xmlns:w="w"><w:body><w:p w:rsidR="1"><w:r><w:t>Revenue grew </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>12%</w:t></w:r></w:p>'
@@ -171,7 +172,7 @@ class Review(unittest.TestCase):
         self.assertEqual((first, seed.call_count, start.call_count), ({"thread": "t1", "job": "j1", "new": True}, 1, 2))
         self.assertEqual(again["thread"], "t1")
         self.assertIn(f"```review {self.att}\n```", seed.call_args[0][2])   # the first answer is the review card
-        self.assertIn(f"ask-review {self.att}", seed.call_args[0][3])
+        self.assertIn(f"Call review with attachment {self.att}", seed.call_args[0][3])
 
     def test_a_review_block_in_a_chat_answer_starts_the_review(self):
         """Sam asks for a review in the chat: the ```review block starts it once, with its focus, in that conversation."""

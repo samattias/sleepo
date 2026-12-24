@@ -4,19 +4,19 @@
 // and Sent in one place; any email can be answered (or, for his own sent mail, followed up or forwarded) with a draft in
 // his voice from the context around it (thread, attachments, the people, open items, recent meetings, his own emails to
 // them). Mail comes from Apple Mail on this Mac; "Refresh mail" re-reads it in seconds. Never sends.
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Inbox as InboxIcon, PenLine, Search as SearchIcon, Send, X } from 'lucide-react'
+import { Inbox as InboxIcon, PenLine, Search as SearchIcon, Send, X } from 'lucide-react'
 import { useRouter } from '@tanstack/react-router'
 import { api, type InboxItem } from '@/lib/api'
-import { cn, dayKey, dayLabel, usePersisted } from '@/lib/util'
-import { Empty, Loading } from '@/components/ui'
+import { cn, usePersisted } from '@/lib/util'
+import { Empty, Loading, Wait } from '@/components/ui'
 import { USE_DRAFT } from '@/components/Chat'
 import { ListResizer } from '@/components/ListResizer'   // the list's width: shared with Messages
 import { usePageTitle, useSearchSync } from '@/lib/nav'
 import { Conversation } from './conversation'
 import { Drafts } from './drafts'
-import { MailRefresh, Row, ThreadRow } from './list'
+import { type ListHandle, MailRefresh, MailRows } from './list'
 import { type Entry, FILTERS, type Filter, type Folder, type Who, entries, threadKeys, typing } from './model'
 
 export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
@@ -28,14 +28,16 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
   const show: Filter | 'sent' = f.folder === 'sent' ? 'sent' : f.filter
   const [sel, setSel] = useState<number | null>(null)
   const [listW, setListW] = usePersisted<number>('assist-inbox-list-width', 0)   // 0: the default, 30% of the window
+  const rows = useRef<ListHandle>(null)
   const opened = useRef<number | undefined>(undefined)   // the ?open= email already shown
   const ready = !!(inboxQ.data && sentQ.data && flagsQ.data)
-  const failed = inboxQ.isError || sentQ.isError || flagsQ.isError
+  const away = !ready && [inboxQ, sentQ, flagsQ].find((q) => q.isError && !q.data)   // mail already on screen stays while a refresh fails (a restart)
   const mail = useMemo(() => (ready ? entries(inboxQ.data!, sentQ.data!, flagsQ.data!) : { inbox: [], sent: [] }), [ready, inboxQ.data, sentQ.data, flagsQ.data])
   const byId = useMemo(() => new Map([...mail.inbox, ...mail.sent].map((e) => [e.id, e])), [mail])
 
-  // the open email is kept in the address (?open=), so Back from a person or task page returns to it (lib/nav.ts)
-  useSearchSync('open', sel)
+  // the open email is kept in the address (?open=), so Back from a person or task page returns to it (lib/nav.ts); never beside
+  // an open draft (24 Dec 2026: in Drafts the assistant's button took the newest email of the Inbox for what was on screen)
+  useSearchSync('open', f.folder === 'drafts' ? null : sel)
   // A link to one email (?open=…, from search, Today, an action): show the folder it is in and select it.
   useEffect(() => {
     if (!open || !ready) return
@@ -47,7 +49,7 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
     }
     opened.current = open
     setSel(open)
-    setTimeout(() => document.getElementById(`mail-${open}`)?.scrollIntoView({ block: 'center' }), 50)   // after the folder switch renders
+    setTimeout(() => rows.current?.reveal(open, 'center'), 50)   // after the folder switch renders
   }, [open, ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const base = useMemo(() => ({
@@ -71,8 +73,12 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
   }, [mail, keyOf])
   const heads = useMemo(() => { const seen = new Set<number>(); return list.filter((m) => { const k = keyOf.get(m.id)!; if (seen.has(k)) return false; seen.add(k); return true }) }, [list, keyOf])
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
-  const toggleThread = (k: number) => setExpanded((x) => { const n = new Set(x); if (n.has(k)) n.delete(k); else n.add(k); return n })
-  const others = (h: Entry) => (members.get(keyOf.get(h.id)!) ?? []).filter((x) => x.id !== h.id)
+  const toggleThread = useCallback((id: number) => setExpanded((x) => { const k = keyOf.get(id)!, n = new Set(x); if (n.has(k)) n.delete(k); else n.add(k); return n }), [keyOf])
+  const others = useMemo(() => {   // the rest of an email's thread, worked out once per email
+    const made = new Map<number, Entry[]>()
+    return (h: Entry) => { let v = made.get(h.id); if (!v) { v = (members.get(keyOf.get(h.id)!) ?? []).filter((x) => x.id !== h.id); made.set(h.id, v) } return v }
+  }, [members, keyOf])
+  const isOpen = useCallback((h: Entry) => expanded.has(keyOf.get(h.id)!), [expanded, keyOf])
   // the rows on screen, in order (j / k move through them)
   const visible = useMemo(() => heads.flatMap((h) => { const k = keyOf.get(h.id)!; return expanded.has(k) ? [h, ...(members.get(k) ?? []).filter((x) => x.id !== h.id)] : [h] }), [heads, expanded, keyOf, members])
   useEffect(() => {   // an email opened inside a thread (a link, j / k): keep its thread open
@@ -80,11 +86,6 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
     const k = keyOf.get(sel)
     if (k != null && !heads.some((h) => h.id === sel) && heads.some((h) => keyOf.get(h.id) === k) && !expanded.has(k)) setExpanded((x) => new Set(x).add(k))
   }, [sel, keyOf, heads]) // eslint-disable-line react-hooks/exhaustive-deps
-  const groups = useMemo(() => {
-    const g: { day: string; items: Entry[] }[] = []
-    for (const m of heads) { const d = dayKey(m.ts); if (g.at(-1)?.day !== d) g.push({ day: d, items: [] }); g.at(-1)!.items.push(m) }
-    return g
-  }, [heads])
   // Drafts keeps its open draft in the address (?draft=): leaving the folder clears it first, so Back and a reload do not
   // bring the folder back
   const router = useRouter()
@@ -99,36 +100,22 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
     const e = byId.get(id)
     setF({ ...f, folder: e?.sent ? 'sent' : 'inbox', filter: 'all', q: '' })
     setSel(id)
-    setTimeout(() => document.getElementById(`mail-${id}`)?.scrollIntoView({ block: 'center' }), 50)
+    setTimeout(() => rows.current?.reveal(id, 'center'), 50)
   }
   const openNeeds = async () => { await leaveDrafts(); setSel(null); setF({ ...f, folder: 'inbox', filter: 'needs', q: '' }) }
   const pickFilter = (filter: Filter) => { if (filter !== f.filter) { setSel(null); setF({ ...f, filter }) } }
   // Open on the newest message on a desktop; on a phone the list comes first.
   // Never when a link names an email: both effects run in the same render when the mail arrives, and this one would win.
-  useEffect(() => { if (sel == null && !(open && byId.has(open)) && opened.current === open && list.length && matchMedia('(min-width: 768px)').matches) setSel(list[0].id) }, [list, sel, open, byId])   // list[0] is the first head too
+  useEffect(() => { if (f.folder !== 'drafts' && sel == null && !(open && byId.has(open)) && opened.current === open && list.length && matchMedia('(min-width: 768px)').matches) setSel(list[0].id) }, [list, sel, open, byId, f.folder])   // list[0] is the first head too
   const byName = useMemo(() => new Map((people.data ?? []).map((p) => [p.name.toLowerCase(), p])), [people.data])
   // a name as mail writes it: "Gray Selby", "Gray Selby (Acme)", "Gray Selby <gray@…>", "Selby, Gray"
-  const who: Who = (n) => {
+  const who: Who = useCallback((n) => {
     const s = (n || '').replace(/\s*<[^>]*>\s*$/, '').replace(/\s*\(.*\)\s*$/, '').replace(/^["']+|["']+$/g, '').trim().toLowerCase()
     const flip = /^([^,]+),\s*(.+)$/.exec(s)
     return byName.get(s) ?? (flip ? byName.get(`${flip[2]} ${flip[1]}`) : undefined)
-  }
+  }, [byName])
   const cur = sel != null ? byId.get(sel) ?? null : null
   usePageTitle(cur ? (cur.sent ? `To ${cur.to[0] ?? ''}` : cur.from_name || cur.subject) : null)
-
-  // How many rows sit below the fold: macOS hides scrollbars, so the list says it goes on.
-  const listRef = useRef<HTMLDivElement>(null)
-  const [below, setBelow] = useState(0)
-  useEffect(() => {
-    const el = listRef.current
-    if (!el) return
-    const count = () => { const edge = el.scrollTop + el.clientHeight; setBelow(Array.from(el.querySelectorAll<HTMLElement>('[id^="mail-"]')).filter((r) => r.offsetTop + 24 > edge).length) }
-    count()
-    el.addEventListener('scroll', count, { passive: true })
-    const ro = new ResizeObserver(count)
-    ro.observe(el)
-    return () => { el.removeEventListener('scroll', count); ro.disconnect() }
-  }, [list])
 
   // "Use in reply" in the chat (components/Chat.tsx DraftCard): select that email; its composer takes the draft
   useEffect(() => {
@@ -141,7 +128,7 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
     const k = (e: KeyboardEvent) => {
       if (typing(e)) return
       const i = visible.findIndex((m) => m.id === sel)
-      const go = (j: number) => { const m = visible[Math.max(0, Math.min(visible.length - 1, j))]; if (m) { setSel(m.id); document.getElementById(`mail-${m.id}`)?.scrollIntoView({ block: 'nearest' }) } }
+      const go = (j: number) => { const m = visible[Math.max(0, Math.min(visible.length - 1, j))]; if (m) { setSel(m.id); rows.current?.reveal(m.id, 'nearest') } }
       if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); go(i + 1) }
       if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); go(i - 1) }
     }
@@ -164,9 +151,22 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
     for (const k of ['replyInbox', 'loops', 'todo', 'today']) qc.invalidateQueries({ queryKey: [k] })
   }
   const undo = () => { const e = marked && byId.get(marked.id); if (!e) return; setNeeds(e, !marked!.needs, false); setSel(e.id); setMarked(null) }
-  const canMark = (m: Entry) => !m.sent && !m.answered
+  // one handler for every row and the open email, so neither is drawn again because this page was
+  const flip = useRef<(m: Entry) => void>(() => {})
+  useEffect(() => { flip.current = (m) => void setNeeds(m, !m.needs) })
+  const onNeeds = useCallback((m: Entry) => flip.current(m), [])
+  const back = useCallback(() => setSel(null), [])
+  const canMark = !!cur && !cur.sent && !cur.answered
+  const markCur = useMemo(() => (cur && canMark ? () => onNeeds(cur) : undefined), [cur, canMark, onNeeds])
+  const showNoise = useCallback((noise: boolean) => setF((x) => ({ ...x, noise })), [setF])
+  const footer = useMemo(() => ready && (hiddenNoise > 0 || (f.noise && (show === 'all' || show === 'sent'))) && (
+    <div className="px-4 py-4 text-[12.5px] text-ink2">
+      {f.noise ? <>Showing {show === 'sent' ? 'calendar responses' : 'newsletters, notifications'} and other noise. <button onClick={() => showNoise(false)} className="font-medium text-ink underline decoration-accent decoration-2 underline-offset-2">Hide them</button></>
+        : <>{hiddenNoise.toLocaleString()} {show === 'sent' ? 'calendar responses' : 'newsletters, notifications'} and other noise hidden. <button onClick={() => showNoise(true)} className="font-medium text-ink underline decoration-accent decoration-2 underline-offset-2">Show them</button></>}
+    </div>), [ready, hiddenNoise, f.noise, show, showNoise])
+  const notice = away ? <Wait q={away} className="px-4" /> : !ready ? <Loading />
+    : list.length === 0 ? <Empty>{f.q ? 'No match.' : show === 'needs' ? 'Nothing waiting on a response.' : show === 'unread' ? 'Nothing unread.' : 'Nothing here.'}</Empty> : null
 
-  const today = dayKey(new Date().toISOString())
   const n: Record<Filter, number> = { all: base.all.length, needs: base.needs.length, unread: base.unread.length }
   // Inbox | Drafts | Sent, as in Mail (Drafts: Sam, 26 Oct 2026); no counts: the Unread chip and the sidebar carry them
   const FOLDERS: [Folder, string, typeof InboxIcon][] = [['inbox', 'Inbox', InboxIcon], ['drafts', 'Drafts', PenLine], ['sent', 'Sent', Send]]
@@ -212,39 +212,13 @@ export function Inbox({ open, draft }: { open?: number; draft?: string } = {}) {
         {f.q.trim() && ready && <div className="flex items-center gap-2 border-b border-line2 px-4 py-1.5 text-[12.5px] text-ink2">
           {list.length} of {base[show].length} match “{f.q.trim()}”<button onClick={() => setF({ ...f, q: '' })} className="ml-auto font-medium text-ink underline decoration-accent decoration-2 underline-offset-2">Clear search</button></div>}
         <div className="relative min-h-0 flex-1">
-        <div ref={listRef} className="absolute inset-0 overflow-auto">
-          {failed && <div className="p-4"><Empty>Could not load mail.</Empty></div>}
-          {!ready && !failed && <div className="p-4"><Loading /></div>}
-          {ready && list.length === 0 && <div className="p-4"><Empty>{f.q ? 'No match.' : show === 'needs' ? 'Nothing waiting on a response.' : show === 'unread' ? 'Nothing unread.' : 'Nothing here.'}</Empty></div>}
-          {groups.map((g) => (
-            <div key={g.day}>
-              <div className="sticky top-0 z-[2] border-b border-line2 bg-panel px-4 py-1 text-[12px] font-semibold text-ink">{dayLabel(g.day, today)}</div>{/* above the rows' thread chevrons (z-[1]), which scrolled over it */}
-              {g.items.map((m) => { const k = keyOf.get(m.id)!, rest = others(m), isOpen = expanded.has(k); return <div key={m.id}>
-                <Row m={m} on={m.id === sel} p={who(m.sent ? m.to[0] ?? '' : m.from_name)} flagNeeds={show !== 'needs'} onClick={() => setSel(m.id)}
-                  onNeeds={canMark(m) ? () => setNeeds(m, !m.needs) : undefined}
-                  thread={rest.length ? { count: rest.length + 1, open: isOpen, unread: rest.some((x) => x.unread), onToggle: () => toggleThread(k) } : undefined} />
-                {rest.length > 0 && <div className={cn('grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none', isOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
-                  <div className="min-h-0 overflow-hidden">{isOpen && rest.map((x) => <ThreadRow key={x.id} m={x} on={x.id === sel} onClick={() => setSel(x.id)} />)}</div>
-                </div>}
-              </div> })}
-            </div>
-          ))}
-          {ready && (hiddenNoise > 0 || (f.noise && (show === 'all' || show === 'sent'))) && (
-            <div className="px-4 py-4 text-[12.5px] text-ink2">
-              {f.noise ? <>Showing {show === 'sent' ? 'calendar responses' : 'newsletters, notifications'} and other noise. <button onClick={() => setF({ ...f, noise: false })} className="font-medium text-ink underline decoration-accent decoration-2 underline-offset-2">Hide them</button></>
-                : <>{hiddenNoise.toLocaleString()} {show === 'sent' ? 'calendar responses' : 'newsletters, notifications'} and other noise hidden. <button onClick={() => setF({ ...f, noise: true })} className="font-medium text-ink underline decoration-accent decoration-2 underline-offset-2">Show them</button></>}
-            </div>)}
-        </div>
-        {below > 0 && <>
-          <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-panel to-transparent" />
-          <button onClick={() => listRef.current?.scrollBy({ top: listRef.current.clientHeight * 0.8, behavior: 'smooth' })}
-            className="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-panel px-3 py-1 text-[12.5px] font-medium text-ink shadow-md transition-colors hover:bg-panel2">
-            <ChevronDown size={14} aria-hidden />{below.toLocaleString()} more</button>
-        </>}
+          <MailRows ref={rows} heads={heads} rest={others} expanded={isOpen} sel={sel} who={who} flagNeeds={show !== 'needs'} onPick={setSel} onNeeds={onNeeds} onToggle={toggleThread} footer={footer}>
+            {notice && <div className="p-4">{notice}</div>}
+          </MailRows>
         </div>
       </aside>
       <section aria-label="Conversation" className={cn('min-h-0 min-w-0 flex-1 overflow-auto bg-bg', sel == null && 'max-md:hidden')}>
-        {cur ? <Conversation key={cur.id} m={cur} who={who} onBack={() => setSel(null)} onNeeds={canMark(cur) ? () => setNeeds(cur, !cur.needs) : undefined} />
+        {cur ? <Conversation key={cur.id} m={cur} who={who} onBack={back} onNeeds={markCur} />
           : <div className="grid h-full place-items-center p-6 text-center text-[13.5px] text-ink2">{ready ? <div>{sel != null ? 'This email is no longer in the mailbox.' : 'Select an email.'}<div className="mt-1 text-[12.5px] text-ink3">j / k to move · r to reply · e to add or remove from Needs response</div></div> : null}</div>}
       </section>
     </div>

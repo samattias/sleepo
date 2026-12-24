@@ -25,9 +25,7 @@ def import_kb(con, vault=None):
         raise SystemExit(f"vault not found: {vault}")
     db.upsert_source(con, {"id": "acme-kb", "system": "acme-kb", "name": _KB.get("name") or "Knowledge base", "vendor": _KB.get("vendor") or org.name(),
                            "kind": "Org knowledge base: people, roadmap, products, tech stack, processes",
-                           "how": f"Local copy of the Obsidian vault behind {_KB.get('site')} (Entra ID login). Imported file by file; the "
-                                  f"'{_KB.get('connector')}' MCP connector can refresh it from the live site once authenticated.",
-                           "auth": "Entra ID on the site; MCP connector OAuth", "connect": "Local vault imported; live refresh via MCP pending authentication",
+                           "how": "A copy of the knowledge base's notes in a folder on this Mac (assist import-kb).", "auth": "Nothing: the files are on this Mac",
                            "color": "#1f3a5f", "mono": "KB", "logo": "acme", "health": "stale", "sort": 55})
     files = sorted(p for p in vault.rglob("*.md") if ".obsidian" not in p.parts and p.name != "CLAUDE.md")
     pull = db.start_pull(con, "acme-kb", "assist import-kb", note=f"vault {vault.name}: {len(files)} notes")

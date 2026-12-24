@@ -16,7 +16,7 @@ from . import profile
 
 try:
     from zoneinfo import ZoneInfo
-    TZ = profile.zone()
+    TZ = profile.HERE
 except Exception:  # pragma: no cover
     TZ = timezone.utc
 
@@ -227,7 +227,7 @@ def meeting_type(con, ev, organiser_address="", earlier=()):
     rel = [(a, r) for a, r in rel if r != "me"]
     organiser = _relation(con, organiser_address, org) if organiser_address else "internal"
     kind = classify(ev["subject"], [r for _, r in rel], organiser)
-    words = {"manager": "your manager", "team": "in your team", "internal": "Acme", "external": f"outside {USER.company}"}
+    words = {"manager": "your manager", "team": "in your team", "internal": USER.company, "external": f"outside {USER.company}"}
     who = "; ".join(f"{_name(a) if '@' in a else a} ({words[r]})" for a, r in rel[:12]) + (f"; {len(rel) - 12} more" if len(rel) > 12 else "")
     L = ["## This meeting (what kind it is: write the brief in its shape)", f"**meeting_type:** {kind} · {KINDS[kind]}",
          f"- Organised by {'you' if organiser == 'me' else _name(organiser_address) or 'someone else'} · {len(rel)} others invited: {who or 'nobody'}"]
@@ -288,6 +288,27 @@ def _week_lines(con, start, since):
     return L + [""]
 
 
+def _room(con, pids, topic=""):
+    """Reading the room (DESIGN-DYNAMICS.md): each attendee's stake and how things have gone with the user (computed:
+    track record, reply times, share of the talk, last contact), then where they stood on the meeting's subjects
+    (positions, when recorded). Private material for the brief; never empty-handed guesses. [] when there is nothing."""
+    try:
+        from . import dynamics
+        b = dynamics.block(con, pids, "briefs", title="## Reading the room: each person's stake and how things have gone with you "
+                           "(computed from the record; private; never repeat a track record to anyone)")
+        out = b.replace("\n## ", "\n### ").splitlines() if b else []
+        try:
+            from . import positions
+            # a 1:1 or a small meeting covers whatever is live between them: every subject; a larger one, its own subjects
+            out += positions.lines(con, pids, None if len(pids) <= 2 else topic,
+                                   heading="### Where they last stood (their own words, attributed and dated)")
+        except ImportError:
+            pass
+        return out
+    except Exception:
+        return []
+
+
 def context(con, event_id, info=None):
     """The context pack (markdown). info, when given, is filled with the meeting's kind (KINDS), decided here in code."""
     ev = next((e for e in upcoming(con, days=10) if e["event_id"] == event_id or str(e["item_id"]) == str(event_id)), None)
@@ -326,12 +347,15 @@ def context(con, event_id, info=None):
         mgr = con.execute("SELECT name FROM people WHERE id=?", (p["manager_id"],)).fetchone() if p["manager_id"] else None
         L.append(f"### {p['name']} — {p['title'] or p['role'] or ''}" + (f" · {p['affiliation']}" if p["affiliation"] else "") + (f" · {org['name']}" if org else "")
                  + (f" · reports to {mgr['name']}" if mgr else ""))
-        if p["profile_md"]:
-            L.append(re.sub(r"(?m)^#{1,3} ", "#### ", _clip(re.sub(r"^# .*\n", "", p["profile_md"]), 1600)))
+        from . import context as _ctx
+        L += _ctx.profile_block(con, p, 1600)   # dated, with work facts (assist/context.py)
     unknown = [a for a in ev["attendees"] if not any(a.split()[0].lower() in x["name"].lower() for x in people)]
     if unknown:
         L.append("Not in the people database: " + ", ".join(unknown))
     L.append("")
+    room = _room(con, [p["id"] for p in people], ev["subject"] + " " + (_agenda or ""))
+    if room:
+        L += room + [""]
 
     # match by identity: full names always, a first name only when nobody else in the company has it (4 Daniels, 2 Scotts)
     matcher = R.Matcher(con, people)
@@ -344,13 +368,12 @@ def context(con, event_id, info=None):
         info.update(kind=kind, people=[p["id"] for p in people], topic=f"{ev['subject']} {_agenda}"[:2000])
 
     # related bets
+    from .entities import words_re
     bets = []
-    for i in con.execute("SELECT name, weight, match_regex, next_milestone FROM initiatives WHERE match_regex IS NOT NULL ORDER BY weight DESC"):
-        try:
-            if re.search(i["match_regex"], ev["subject"]):
-                bets.append(i)
-        except re.error:
-            pass
+    for i in con.execute("SELECT name, weight, match_regex, next_milestone FROM initiatives WHERE match_regex IS NOT NULL AND COALESCE(active, 1)=1 ORDER BY weight DESC"):
+        rx = words_re(i["match_regex"])
+        if rx and rx.search(ev["subject"] or ""):
+            bets.append(i)
     if bets:
         L.append("## Bets this touches")
         L += [f"- {b['name']} (weight {b['weight']})" + (f" · next: {b['next_milestone']}" if b["next_milestone"] else "") for b in bets]
@@ -373,7 +396,7 @@ def context(con, event_id, info=None):
     try:
         from . import loops
         pids = {p["id"] for p in people}
-        open_items = [loops._row(con, l) for l in con.execute("SELECT * FROM loops WHERE status='open' ORDER BY origin_at")
+        open_items = [loops._row(con, l) for l in con.execute(f"SELECT * FROM loops WHERE status='open' AND {loops.worth_raising()} ORDER BY origin_at")
                       if l["person_id"] in pids or mentions(" ".join(str(l[k] or "") for k in ("title", "detail", "counterpart")))
                       or (l["kind"] == "decision" and any(w in (l["title"] or "").lower() for w in subj_words))]
         L.append("## Open items with these people or on this topic (DECIDE OR DROP = past its age limit; LIKELY DONE = evidence suggests "

@@ -7,6 +7,23 @@ export const owaCompose = (to: string[], cc: string[], subject: string, body: st
   return `https://outlook.office.com/mail/deeplink/compose?${q}`
 }
 
+// Copy an email so that it pastes into Outlook as if written there (Sam, 22 Dec 2026: pasted plain text lost the space
+// between paragraphs): his own Outlook font and an empty line between paragraphs, the markup Outlook itself writes (the same
+// as assist/outlook_format.py). Plain text goes with it, for apps that take only that.
+let font = { family: 'Aptos, Arial, Helvetica, sans-serif', size: '12pt' }
+fetch('/api/outlook/font').then((r) => (r.ok ? r.json() : null)).then((f) => { if (f?.family && f?.size) font = f }).catch(() => { /* Outlook's default */ })
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export const emailHtml = (text: string) => text.replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '').split('\n')
+  .map((l) => `<div style="font-family: ${font.family}; font-size: ${font.size}; color: rgb(0, 0, 0);">${l.trim() ? esc(l.trimEnd()) : '<br>'}</div>`).join('')
+
+export async function copyEmail(body: string, subject?: string) {
+  const text = subject == null ? body : `Subject: ${subject}\n\n${body}`
+  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard.write) return navigator.clipboard.writeText(text)
+  await navigator.clipboard.write([new ClipboardItem({
+    'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([emailHtml(text)], { type: 'text/html' }) })])
+}
+
 // "Gray Selby <gray.selby@acme.example>, rowan.lowell@acme.example, Ellis" -> the addresses, and the names given without one
 export const addresses = (s: string) => {
   const out: string[] = [], missing: string[] = []

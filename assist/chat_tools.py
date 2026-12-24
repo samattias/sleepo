@@ -10,18 +10,19 @@ Reading (never stored, nothing changes):
 Making files, only inside the conversation's own workspace folder (ASSIST_CHAT_WORKSPACE, set by chat.stream; it lives in
 ~/SleePO Workspace, outside OneDrive, and is deleted after RETENTION_DAYS):
 - ask-copy <path>          a working copy of a file into the workspace, so the original is never edited
-- ask-make <file> <format> a Word document from Markdown or HTML (macOS textutil), or an Excel workbook from CSV
+- ask-make <format> <file> a Word document or PowerPoint deck from Markdown, an Excel workbook from CSV, TSV or JSON, in the
+                           organisation's brand (assist/brand_docs.py, the org pack's `brand`); --plain leaves the brand
+                           out; a Word document from HTML, and rtf and odt, still go through macOS textutil
 """
-import csv
-import io
 import os
 import shutil
+import sqlite3
 import json
 import re
 import subprocess
+import threading
 import urllib.parse
 import zipfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import db
@@ -30,11 +31,7 @@ from .retention import RETENTION_DAYS
 HOME = Path.home()
 MAX = 60000
 FILE_ROOTS = [HOME / "Downloads", HOME / "Desktop", HOME / "Documents", HOME / "SleePO Workspace", HOME / "Library" / "CloudStorage"]
-EXCLUDED = re.compile(r"investigation|enqu[eê]te", re.I)   # excluded by design (assistant soul: Privacy and retention)
-W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
-A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+EXCLUDED = re.compile("investigation|enqu(e\u0302?|\u00ea)te", re.I)   # excluded by design (assistant soul: Privacy and retention)
 
 
 def _clip(s, n=MAX):
@@ -90,7 +87,8 @@ def _item(con, iid):
         to = ", ".join(a.get("name") or a.get("address", "") for a in json.loads(mm["to_json"] or "[]"))
         cc = ", ".join(a.get("name") or a.get("address", "") for a in json.loads(mm["cc_json"] or "[]"))
         head += [f"From address: {mm['from_address'] or ''}", f"To: {to}", f"Cc: {cc}", f"Folder: {mm['folder'] or ''}"]
-        body = mm["body_text"] or mm["preview"] or body
+        from .mailtext import readable
+        body = readable(mm["body_text"] or mm["preview"] or "") or body
         if not mm["body_text"]:
             head.append(f"(Only the preview is stored: full mail text is kept for {RETENTION_DAYS} days.)")
     cm = con.execute("SELECT * FROM chat_messages WHERE item_id=?", (iid,)).fetchone()
@@ -128,8 +126,23 @@ def _loop(con, lid):
 
 # ---------------------------------------------------------------- ask-file
 
+def personal_notes():
+    """The short ids in the file names of personal meetings' notes and transcripts: out of scope, so never read."""
+    try:
+        con = db.connect()
+        try:
+            return sorted({r[0] for r in con.execute("SELECT substr(i.external_id, -6) FROM meetings m JOIN items i ON i.id=m.note_item_id "
+                                                     "WHERE m.status='personal' AND length(i.external_id) >= 6")})
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+
+
 def allowed_path(path, roots=None):
-    """The resolved path when it is inside one of the roots and not excluded, else None."""
+    """The resolved path when it is inside one of the roots and neither excluded, hidden, a key file nor a personal
+    meeting's note, else None (the same rules as the chat's Read and Grep: assist/guard.py)."""
+    from . import guard
     p = Path(path).expanduser()
     try:
         p = p.resolve()
@@ -137,9 +150,14 @@ def allowed_path(path, roots=None):
         return None
     if EXCLUDED.search(str(p)):
         return None
+    if guard.SECRET.search(str(p)) or ("Granola Export" in str(p) and any(s in p.name for s in personal_notes())):
+        return None
+    ws = workspace()
     for root in roots or FILE_ROOTS:
         try:
-            p.relative_to(root.resolve())
+            rel = p.relative_to(root.resolve())
+            if any(x.startswith(".") for x in rel.parts) and not (ws and (p == ws or ws in p.parents)):
+                return None   # settings and keys; the chat's own working files (.plan.json) are in its workspace
             return p
         except (ValueError, OSError):
             continue
@@ -157,21 +175,22 @@ def ask_file(path):
         return f"No such file: {p}"
     if p.name.startswith("~$"):
         return f"{p.name} is an Office lock file (the document is open in Word, Excel or PowerPoint); read {p.name[2:]} instead."
+    from . import filetext
     ext = p.suffix.lower().lstrip(".")
     try:
         if ext == "xlsx" or ext == "xlsm":
-            text = _xlsx(p)
+            text = filetext.workbook(p)
         elif ext == "docx":
-            text = _docx(p)
+            text = filetext.docx(p)
         elif ext == "pptx":
-            text = _pptx(p)
+            text = filetext.pptx(p)
         elif ext == "pdf":
             from pypdf import PdfReader
             text = "\n\n".join(f"--- page {i + 1} ---\n{pg.extract_text() or ''}" for i, pg in enumerate(PdfReader(str(p)).pages[:200]))
         elif ext in ("md", "txt", "csv", "tsv", "json", "html", "htm"):
             text = p.read_text(errors="ignore")
         elif ext in ("doc", "rtf", "odt", "pages", "wordml", "webarchive"):
-            text = subprocess.run(["/usr/bin/textutil", "-convert", "txt", "-stdout", str(p)], capture_output=True, text=True, timeout=60).stdout
+            text = subprocess.run(["/usr/bin/textutil", "-convert", "txt", "-noload", "-stdout", str(p)], capture_output=True, text=True, timeout=60).stdout
         else:
             return f"Cannot read .{ext} files from the chat. Word, Excel, PowerPoint, PDF and text files work."
     except Exception as e:
@@ -179,76 +198,15 @@ def ask_file(path):
     return _clip(f"{p}\n\n{text}")
 
 
-def _col(ref):
-    n = 0
-    for ch in re.match(r"[A-Z]+", ref or "A").group(0):
-        n = n * 26 + ord(ch) - 64
-    return n - 1
-
-
-def _xlsx(p):
-    with zipfile.ZipFile(p) as z:
-        names = set(z.namelist())
-        shared = [("".join(t.text or "" for t in si.iter(S + "t"))) for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall(S + "si")] \
-            if "xl/sharedStrings.xml" in names else []
-        rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
-        out = []
-        for sh in ET.fromstring(z.read("xl/workbook.xml")).iter(S + "sheet"):
-            target = rels.get(sh.get(R + "id"), "")
-            part = target.lstrip("/") if target.startswith("/") else "xl/" + target
-            if part not in names:
-                continue
-            rows = []
-            for row in ET.fromstring(z.read(part)).iter(S + "row"):
-                cells = {}
-                for c in row.findall(S + "c"):
-                    t, v = c.get("t"), c.find(S + "v")
-                    if t == "s" and v is not None:
-                        val = shared[int(v.text)] if v.text and int(v.text) < len(shared) else ""
-                    elif t == "inlineStr":
-                        val = "".join(x.text or "" for x in c.iter(S + "t"))
-                    else:
-                        val = v.text if v is not None and v.text is not None else ""
-                    if val != "":
-                        cells[_col(c.get("r"))] = val.replace("\t", " ").replace("\n", " ")
-                if cells:
-                    rows.append("\t".join(cells.get(i, "") for i in range(max(cells) + 1)))
-            out.append(f"## Sheet: {sh.get('name')} ({len(rows)} rows; dates are Excel serial numbers)\n" + "\n".join(rows))
-        return "\n\n".join(out)
-
-
-def _docx(p):
-    with zipfile.ZipFile(p) as z:
-        body = ET.fromstring(z.read("word/document.xml")).find(W + "body")
-    out = []
-    for el in body:
-        if el.tag == W + "p":
-            text = "".join(t.text or "" for t in el.iter(W + "t"))
-            style = el.find(f"{W}pPr/{W}pStyle")
-            lvl = re.search(r"Heading(\d)", style.get(W + "val") or "") if style is not None else None
-            out.append(("#" * int(lvl.group(1)) + " " if lvl else "") + text)
-        elif el.tag == W + "tbl":
-            for tr in el.iter(W + "tr"):
-                out.append("| " + " | ".join("".join(t.text or "" for t in tc.iter(W + "t")) for tc in tr.findall(W + "tc")) + " |")
-    return "\n".join(out)
-
-
-def _pptx(p):
-    with zipfile.ZipFile(p) as z:
-        slides = sorted((n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
-        out = []
-        for i, n in enumerate(slides, 1):
-            paras = ["".join(t.text or "" for t in para.iter(A + "t")) for para in ET.fromstring(z.read(n)).iter(A + "p")]
-            out.append(f"--- slide {i} ---\n" + "\n".join(x for x in paras if x.strip()))
-        return "\n\n".join(out)
-
-
 # ---------------------------------------------------------------- making files (the conversation's workspace only)
+
+HERE = threading.local()   # .workspace: the folder of the conversation a tool call belongs to, when the tools run inside the server (assist/toolbox.py)
+
 
 def workspace():
     """The conversation's folder, and only if it really is one of SleePO's workspace folders."""
     from .claude_open import WORKSPACE
-    ws = os.environ.get("ASSIST_CHAT_WORKSPACE")
+    ws = getattr(HERE, "workspace", None) or os.environ.get("ASSIST_CHAT_WORKSPACE")
     if not ws or not Path(ws).is_dir():
         return None
     p = Path(ws).resolve()
@@ -277,7 +235,7 @@ def ask_copy(path):
     return f"Copied to {dst} (the original is untouched). Edit or rebuild the copy, never the original."
 
 
-def ask_make(path, fmt):
+def ask_make(path, fmt, plain=False):
     ws = workspace()
     if not ws:
         return "This conversation has no workspace folder."
@@ -287,26 +245,34 @@ def ask_make(path, fmt):
     fmt = fmt.lower().lstrip(".")
     ext = src.suffix.lower().lstrip(".")
     out = src.with_suffix("." + fmt)
-    if fmt in ("docx", "rtf", "odt"):
+    look = ""
+    if (fmt == "docx" and ext in ("md", "markdown", "txt")) or (fmt == "pptx" and ext in ("md", "markdown", "txt")) \
+            or (fmt == "xlsx" and ext in ("csv", "tsv", "json")):
+        from . import brand_docs
+        try:
+            out, look = brand_docs.make(src, fmt, out, plain_style=plain)
+        except Exception as e:   # a file that will not build says why; the chat fixes its source and tries again
+            return f"Could not make {out.name}: {type(e).__name__}: {str(e)[:300]}"
+        look = f", {look}"
+    elif fmt == "pptx":
+        return "Decks are made from a .md file: front matter for the cover, '# Part' for a divider, '## Title' for each slide."
+    elif fmt in ("docx", "rtf", "odt"):
         if ext not in ("md", "markdown", "html", "htm", "txt"):
             return "Word documents are made from a .md, .html or .txt file."
         html = src
         if ext in ("md", "markdown", "txt"):
             html = src.with_suffix(".tmp.html")
             html.write_text(md_to_html(src.read_text(errors="ignore"), src.stem))
-        r = subprocess.run(["/usr/bin/textutil", "-convert", fmt, "-output", str(out), str(html)], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["/usr/bin/textutil", "-convert", fmt, "-noload", "-output", str(out), str(html)], capture_output=True, text=True, timeout=60)
         if html != src:
             html.unlink(missing_ok=True)
         if r.returncode != 0:
             return f"Could not make {out.name}: {r.stderr.strip()[:300]}"
     elif fmt == "xlsx":
-        if ext not in ("csv", "tsv"):
-            return "Excel workbooks are made from a .csv or .tsv file (first row = headings)."
-        rows = list(csv.reader(io.StringIO(src.read_text(errors="ignore")), delimiter="\t" if ext == "tsv" else ","))
-        write_xlsx(out, rows, src.stem[:31])
+        return "Excel workbooks are made from a .csv or .tsv file (first row = headings) or a .json spec with sheets."
     else:
-        return "Formats: docx (from .md, .html or .txt), rtf, odt, xlsx (from .csv or .tsv)."
-    return f"Made {out} ({out.stat().st_size:,} bytes)."
+        return "Formats: docx (from .md, .txt or .html), pptx (from .md), xlsx (from .csv, .tsv or .json), rtf, odt."
+    return f"Made {out} ({out.stat().st_size:,} bytes{look})."
 
 
 def _inline(s):

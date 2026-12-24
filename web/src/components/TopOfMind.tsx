@@ -96,9 +96,9 @@ export function TopOfMind({ initiativeId, people }: { initiativeId?: number; peo
 function TopicRow({ t, n, people, inInitiative, busy, onDismiss, onTask, onPin }: { t: Topic; n: number; people?: Person[]; inInitiative: boolean; busy: boolean; onDismiss: () => void; onTask: () => void; onPin: () => void }) {
   const [open, setOpen] = useState(false)
   const where = t.initiative_slug
-    ? <Link to="/initiatives/$slug" params={{ slug: t.initiative_slug }} className="rounded-full border border-line px-2 py-px text-[11.5px] font-normal text-ink2 no-underline hover:border-ink">{t.initiative}</Link>
+    ? <Link to="/initiatives/$slug" params={{ slug: t.initiative_slug }} className="rounded-full border border-line px-2 py-px text-[12px] font-normal text-ink2 no-underline hover:border-ink">{t.initiative}</Link>
     : <span title={t.area_name ? 'A day-to-day area, not one of your bets' : 'Taking your time, but filed under none of your bets'}
-        className="rounded-full border border-dashed border-line px-2 py-px text-[11.5px] text-ink3">{t.area_name ?? 'No initiative'}</span>
+        className="rounded-full border border-dashed border-line px-2 py-px text-[12px] text-ink3">{t.area_name ?? 'No initiative'}</span>
   return (
     <li className={cn('group border-b border-line2 px-4 py-3 last:border-0', busy && 'opacity-50')}>
       <div className="flex items-start gap-3">
@@ -109,7 +109,7 @@ function TopicRow({ t, n, people, inInitiative, busy, onDismiss, onTask, onPin }
             <Link to="/topics/$id" params={{ id: String(t.id) }} title="Open the topic: who said what, where it came up, and act on it"
               className="text-left text-[14.5px] font-semibold leading-snug text-ink no-underline hover:underline">{t.title}</Link>
             {t.private && <span title="A people matter: private to you" className="text-ink3"><Lock size={12} aria-label="Private" /></span>}
-            {t.is_new && <span className="rounded-full bg-accent px-1.5 text-[10.5px] font-semibold text-onaccent">new</span>}
+            {t.is_new && <span className="rounded-full bg-accent px-1.5 text-[12px] font-semibold text-onaccent">new</span>}
             {!inInitiative && where}
           </div>
           {t.pinned && t.current === false && <p className="mt-0.5 text-[12px] text-ink3">Pinned · not in the latest run</p>}

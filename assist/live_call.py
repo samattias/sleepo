@@ -267,7 +267,9 @@ def prompt(con, question, note_id, event_id=None, history=()):
             pack = prep.context(con, event_id)
         except Exception:
             pack = ""
-        pack = pack[:40000]
+        from . import context   # cut by section, least useful first, not at character 40,000 (review of 14 Dec 2026, 4.6)
+        pack = context.fit(pack, 40000, keep=("the invite", "this meeting", "who's in the room", "context pack"),
+                           low=("related by topic", "your week", "earlier occurrences", "email addresses", "organisations in the room"))
     asked = "\n\n".join(f"{USER.first} asked: {h.get('q', '')}\nYou answered: {h.get('a', '')}" for h in list(history)[-6:] if h.get("q"))
     return (
         f"{USER.name} ({USER.role} at {USER.company}) is in a call right now and asks you something about it. Answer at once, "
